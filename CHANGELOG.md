@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Return known Cloudflare origin failures promptly instead of treating them as solvable challenges.
 - Stop stale DataDome answers after document navigation and preserve successful submission-triggered navigation.
 - Report persistent provider challenges without asserting a datacenter IP diagnosis.
+- Preserve ordinary MITM redirects and their cookies for the client. Keep credentialed requests out of shared challenge routing and forward write requests only once (#314).
 
 ### Changed
 - Clarify requested upstream proxy use in scrape logs and keep exhaustive incomplete WAF-provider details at debug level.

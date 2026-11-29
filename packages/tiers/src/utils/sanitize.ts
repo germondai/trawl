@@ -114,6 +114,11 @@ export const SUPPORTED_METHODS: readonly SupportedMethod[] = [
 ]
 
 const SUPPORTED_METHOD_SET: ReadonlySet<string> = new Set(SUPPORTED_METHODS)
+const SAFE_HTTP_METHODS: ReadonlySet<string> = new Set(["GET", "HEAD", "OPTIONS", "TRACE", "QUERY"])
+
+export function isSafeHttpMethod(method: string): boolean {
+  return SAFE_HTTP_METHODS.has(method)
+}
 
 export function isValidMethod(method: unknown): method is SupportedMethod {
   if (method === undefined) return true
