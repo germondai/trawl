@@ -52,9 +52,9 @@ proxy. An empty or invalid value uses the normal maximum of Tier 4.
 
 Set `MITM_ALWAYS_SCRAPE=true` for targets where the proxy's initial direct Tier 0 request is
 itself enough to trigger a temporary ban. This skips only proxy Tier 0: the normal scraper ladder
-starts at `SCRAPE_MIN_TIER` and escalates when necessary. To prevent both Tier 0 and Tier 1 traffic,
-set `MITM_ALWAYS_SCRAPE=true` together with `SCRAPE_MIN_TIER=2`. WebSocket upgrades remain direct
-relays.
+starts at `SCRAPE_MIN_TIER` and escalates safe requests when necessary. Methods that can change
+server state use a single Tier 1 HTTP attempt in this mode. If `SCRAPE_MIN_TIER` is above 1, the
+proxy rejects those requests before contacting the origin. WebSocket upgrades remain direct relays.
 
 Always-scrape mode also bypasses Tier 0's media and large-file streaming path. Do not enable it on
 a general download or media proxy: video, archives, Range requests, and other large responses may
@@ -70,7 +70,7 @@ Ordinary search redirects, login redirects and unrelated hosts remain direct res
 
 ## Optional HTTP 429 escalation
 
-Set `MITM_ESCALATE_429=true` to treat otherwise unrecognized HTTP 429 responses from proxy Tier 0 as blocked and try the existing scraper ladder. The flag is off by default, applies to HTTP and HTTPS proxy traffic, and does not change the native API, which already treats 429 as blocked. Recognized challenges retain their existing handling.
+Set `MITM_ESCALATE_429=true` to try the scraper ladder after an otherwise unrecognized HTTP 429 from a safe Tier 0 request. The flag is off by default, applies to HTTP and HTTPS proxy traffic, and does not change the native API, which already treats 429 as blocked. Recognized challenges retain their existing handling.
 
 A plain 429 does not mark the entire host as challenged in the routing cache. If scraping fails or returns another error response, the proxy forwards the original 429 body and headers, including `Retry-After`. Successful responses and ordinary downloads keep their direct forwarding path.
 

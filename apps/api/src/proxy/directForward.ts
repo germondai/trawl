@@ -298,6 +298,14 @@ async function readHttpResponse(
     }
   }
 
+  // The body of a redirect can contain HTML for clients that don't follow it.
+  // Only explicit header or destination evidence above can override Location.
+  const inspectBody = !skipChallengeDetection && !(status >= 300 && status < 400 && headers.location)
+  const detectBufferedChallenge = (body: Buffer, length = body.length): boolean => {
+    if (!inspectBody) return false
+    const preview = decodeForInspection(body.subarray(0, length), headers["content-encoding"])
+    return isChallengeWall(status, body.length, detectChallengeType(preview, headers, status), preview)
+  }
   const streamDecision = shouldStream(url, contentLength, contentType)
 
   const isChunked = (headers["transfer-encoding"] ?? "").toLowerCase().includes("chunked")
@@ -330,10 +338,6 @@ async function readHttpResponse(
     } catch (err) {
       return { mode: "error", error: err instanceof Error ? err : new Error(String(err)) }
     }
-    const previewText = decodeForInspection(body, headers["content-encoding"])
-    const challengeType = detectChallengeType(previewText, headers, status)
-    const challengeDetected =
-      !skipChallengeDetection && isChallengeWall(status, body.length, challengeType, previewText)
     return {
       mode: "buffer",
       status,
@@ -341,7 +345,7 @@ async function readHttpResponse(
       contentType,
       contentLength: body.length,
       body,
-      challengeDetected,
+      challengeDetected: detectBufferedChallenge(body),
     }
   }
 
@@ -387,11 +391,6 @@ async function readHttpResponse(
   }
   socket.destroy()
 
-  // Challenge detection on the buffered body. Bounded preview keeps this cheap.
-  const previewText = decodeForInspection(body.subarray(0, offset), headers["content-encoding"])
-  const challengeType = detectChallengeType(previewText, headers, status)
-  const challengeDetected = !skipChallengeDetection && isChallengeWall(status, body.length, challengeType, previewText)
-
   return {
     mode: "buffer",
     status,
@@ -399,7 +398,7 @@ async function readHttpResponse(
     contentType,
     contentLength,
     body: body.subarray(0, offset),
-    challengeDetected,
+    challengeDetected: detectBufferedChallenge(body, offset),
   }
 }
 

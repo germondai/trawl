@@ -53,10 +53,15 @@ small payloads-are buffered. Compressed `gzip`, `deflate`, and Brotli responses 
 for challenge inspection; the original bytes remain the response body. Chunked buffered responses
 are de-chunked before being returned.
 
-If an upstream error occurs after a non-safe request may have been sent, the proxy returns
-`502` instead of automatically submitting the operation again. Requests that failed before
-transmission and safe methods retain scraper fallback. Disconnecting the client closes its
-owned direct or streaming upstream connection.
+The proxy returns ordinary HTTP redirects and their `Set-Cookie` headers to the client, which
+can then follow `Location`. This also applies to the HTTP request in Tier 1. Browser tiers that
+handle a detected challenge may navigate internally.
+
+Methods that can change server state, such as `POST` and `PATCH`, return the response from a
+single outbound submission. The proxy returns `502` if forwarding fails after the request
+may have been sent. If the first connection failed before transmission, Tier 1 can forward
+it once. Safe methods retain scraper fallback. Disconnecting the client closes its upstream
+connection.
 
 ## Challenge escalation
 
@@ -84,8 +89,11 @@ require matching rendered content and styles. Passive injected scripts are ignor
 changed content, solved challenges, embedded documents, and complete HTML documents retain the rendered DOM.
 Binary responses use the raw response bytes when the winning tier exposes them.
 
-A hostname that produced a supported challenge wall is cached for five minutes. During that window,
-later requests for the hostname skip Tier 0 and go directly to the tiered solver.
+A hostname that produced a supported challenge wall can be cached for five minutes. During that
+window, later requests without credentials using safe methods can skip Tier 0. Requests with
+`Cookie` or `Authorization` and methods that can change server state use direct forwarding first.
+When `MITM_ALWAYS_SCRAPE` is enabled, those methods use one Tier 1 HTTP attempt instead. A minimum
+tier above 1 rejects that combination before sending the request.
 
 Challenge and CAPTCHA solving is best effort. A site can still reject the browser, require user
 interaction, bind clearance to an unsupported signal, or change its challenge implementation.

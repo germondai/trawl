@@ -44,6 +44,7 @@ export interface Tier1Result extends TierResult {
   // browser it acquires for the later tiers on this: DataDome needs a headful one.
   challenge?: ChallengeType
   explicitChallenge?: boolean
+  relayedResponse?: true
   effectiveUrl?: string
   html?: string
   body?: Uint8Array
@@ -59,6 +60,8 @@ export interface Tier1Result extends TierResult {
 // Methods that may carry a request body per RFC 7231/9341. CONNECT is excluded
 // (tunneling verb), TRACE/GET/HEAD/OPTIONS excluded (no body semantics).
 const METHODS_WITH_BODY = new Set(["POST", "PUT", "PATCH", "DELETE", "QUERY"])
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
+type HttpRelayMode = "redirects" | "response"
 
 const decodeResponseBody = (body: Uint8Array, contentEncoding?: string, maxOutputLength?: number): Uint8Array => {
   const encodings = (contentEncoding ?? "")
@@ -101,6 +104,7 @@ export async function runTier1(
   headersTimeoutMs?: number,
   observeResponse?: (evidence: WafEvidence) => void,
   networkProxy?: string,
+  relay?: HttpRelayMode,
 ): Promise<Tier1Result> {
   const start = Date.now()
   const deadline = start + timeoutMs
@@ -110,6 +114,7 @@ export async function runTier1(
     headers: Record<string, string> | undefined,
     cookies: HttpSessionCookies | null | undefined = sessionCookies,
     maxResponseBytes?: number,
+    relayMode?: HttpRelayMode,
   ) =>
     runTier1Once(
       target,
@@ -127,9 +132,11 @@ export async function runTier1(
       observeResponse,
       networkProxy,
       maxResponseBytes,
+      relayMode,
     )
-  const first = await once(url, extraHeaders)
+  const first = await once(url, extraHeaders, sessionCookies, undefined, relay)
   if (
+    first.relayedResponse ||
     !first.body ||
     first.body.length === 0 ||
     first.body.length > 262_144 ||
@@ -277,6 +284,7 @@ async function runTier1Once(
   observeResponse?: (evidence: WafEvidence) => void,
   networkProxy?: string,
   maxResponseBytes?: number,
+  relay?: HttpRelayMode,
 ): Promise<Tier1Result> {
   const start = Date.now()
   const headersAbort = headersTimeoutMs === undefined ? undefined : new AbortController()
@@ -309,6 +317,7 @@ async function runTier1Once(
     let currentMethod = m
     let currentBody = METHODS_WITH_BODY.has(m) ? body : undefined
     let redirected = false
+    let relayResponse = false
     let res: Response
     for (let redirects = 0; ; redirects++) {
       await validateOutboundUrl?.(currentUrl)
@@ -339,17 +348,26 @@ async function runTier1Once(
         res = await fetchHop(true)
       }
 
+      const location = res.headers.get("location")
+      relayResponse =
+        relay === "response" ||
+        (relay === "redirects" &&
+          !redirected &&
+          res.status >= 300 &&
+          res.status < 400 &&
+          location !== null &&
+          res.headers.get("cf-mitigated")?.toLowerCase() !== "challenge" &&
+          !isGoogleSorryUrl(URL.parse(location, currentUrl)?.href ?? ""))
+      // Relay only from the client's URL, so Location and cookie scope stay relative to it.
+      if (relayResponse) break
+
       try {
         sessionCookies?.update(res.headers, currentUrl)
       } catch (error) {
         await res.body?.cancel()
         throw error
       }
-      if (![301, 302, 303, 307, 308].includes(res.status)) {
-        break
-      }
-      const location = res.headers.get("location")
-      if (!location) break
+      if (!location || !REDIRECT_STATUSES.has(res.status)) break
       if (redirects >= (validateOutboundUrl || ignoreCertificateErrors || sessionCookies ? 9 : 19))
         throw new Error("Too many redirects")
       await res.body?.cancel()
@@ -401,6 +419,22 @@ async function runTier1Once(
         responseHeaders,
         contentType,
         body: new Uint8Array(),
+        statusCode: res.status,
+      }
+    }
+    if (relayResponse) {
+      const body = new Uint8Array(await res.arrayBuffer())
+      observeResponse?.({ statusCode: res.status, reasonPhrase: res.statusText, responseHeaders })
+      return {
+        tier: 1,
+        certificateError,
+        status: "success",
+        durationMs: Date.now() - start,
+        effectiveUrl: currentUrl,
+        relayedResponse: true,
+        body,
+        responseHeaders,
+        contentType,
         statusCode: res.status,
       }
     }
