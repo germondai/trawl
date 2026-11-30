@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 import type { BrowserHandle } from "@trawl/browser"
 import type { SessionData } from "@trawl/types"
 import { type OrchestratorDeps, ScrapeError, scrape } from "../src/orchestrator"
-import { ProxyPool } from "../src/utils/proxyRotator"
+import { ProxyPool, proxyIdentity } from "../src/utils/proxyRotator"
 import { tier1Transport } from "../src/utils/tier1Transport"
 
 function unusedBrowserDeps(overrides: Partial<OrchestratorDeps> = {}): OrchestratorDeps {
@@ -149,6 +149,47 @@ describe("explicit proxy routing", () => {
     expect(loadCalls).toBe(1)
     expect(released).toBeTrue()
   })
+
+  test.each([true, false])(
+    "checks the proxy identity of a session loaded after a wait, matching=%s",
+    async (matches) => {
+      const proxy = "http://proxy.example:8080"
+      const proxyId = proxyIdentity(proxy)
+      const keys: string[] = []
+      const handle = {
+        id: 7,
+        lease: 11,
+        waitedForSlot: true,
+        fingerprint: { userAgent: "browser", platform: "Linux x86_64", locale: "en-US", timezone: "UTC" },
+      } as BrowserHandle
+      const deps = unusedBrowserDeps({
+        acquireBrowser: async () => handle,
+        loadSession: async (key) => {
+          keys.push(key)
+          if (keys.length === 1) return
+          return {
+            cookies: [],
+            userAgent: "cached",
+            savedAt: 1,
+            proxyId: matches ? proxyId : proxyIdentity("http://other.example:8080"),
+          }
+        },
+      })
+      const result = await scrape({ url: "https://target.example/", skipHttp: true, maxTier: 3, proxy }, deps, {
+        tier2: async (...args) => {
+          expect(args[10]).toBe(proxy)
+          return { tier: 2, status: "success", durationMs: 1, html: "cached" }
+        },
+        tier3: async (_url, _handle, _timeout, route) => {
+          expect(route).toBe(proxy)
+          return { tier: 3, status: "success", durationMs: 1, html: "fresh" }
+        },
+      })
+      expect(keys).toEqual([`proxy:${proxyId}:target.example`, `proxy:${proxyId}:target.example`])
+      expect(result.tier).toBe(matches ? 2 : 3)
+      expect(result.sessionCached).toBe(matches)
+    },
+  )
 
   test("reuses a cached session only with the same explicit proxy credentials", async () => {
     const cache = new Map<string, SessionData>()
