@@ -453,6 +453,7 @@ export class BrowserPool {
     return new Promise((resolve, reject) => {
       let timer: ReturnType<typeof setTimeout> | undefined
       let settled = false
+      let waitedForSlot = false
       const finish = (outcome: "acquired" | "exhausted" | "cancelled") => {
         if (settled) return
         settled = true
@@ -482,7 +483,10 @@ export class BrowserPool {
           }
         }
         const entry = this.pickEntry(domain, browserId)
-        if (!entry) return
+        if (!entry) {
+          waitedForSlot = true
+          return
+        }
         finish("acquired")
         const now = Date.now()
         entry.busy = true
@@ -494,6 +498,7 @@ export class BrowserPool {
         resolve({
           id: entry.id,
           headful: this.virtualDisplay,
+          waitedForSlot,
           lease: entry.lease,
           context: entry.context,
           browser: entry.browser,

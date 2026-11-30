@@ -485,15 +485,22 @@ async function scrapeWithinBudget(
   const cacheAllowed = !privateRequest && !trustedProxyCa && !proxyHttpOnly
   const proxyId = explicitProxy ? proxyIdentity(explicitProxy) : undefined
   const cacheKey = callerProxy ? `proxy:${proxyId}:${domain}` : domain
-  let session = minTier <= 2 && cacheAllowed ? await deps.loadSession(cacheKey) : undefined
-  if (explicitProxy && session?.proxyId !== proxyId) session = undefined
-  const sessionProxy = session?.proxyId
-    ? (callerProxy ?? deps.proxyPool?.resolve(session.proxyId) ?? deps.residentialProxyPool?.resolve(session.proxyId))
-    : undefined
-  if (session?.proxyId && !sessionProxy) {
-    await deps.invalidateSession(cacheKey)
-    session = undefined
+  const readSessionForRequest = async () => {
+    const entry = await deps.loadSession(cacheKey)
+    if (!entry) return { missed: true }
+    if (explicitProxy && entry.proxyId !== proxyId) return { missed: false }
+    const proxy = entry.proxyId
+      ? (callerProxy ?? deps.proxyPool?.resolve(entry.proxyId) ?? deps.residentialProxyPool?.resolve(entry.proxyId))
+      : undefined
+    if (entry.proxyId && !proxy) {
+      await deps.invalidateSession(cacheKey)
+      return { missed: false }
+    }
+    return { missed: false, session: entry, proxy }
   }
+  const initialCache = minTier <= 2 && cacheAllowed ? await readSessionForRequest() : undefined
+  let session = initialCache?.session
+  let sessionProxy = initialCache?.proxy
   const safeMethod = !req.method || req.method === "GET" || req.method === "HEAD"
   const httpReplayPost = req.method === "POST" && req.httpReplay === true
   const replayJar = httpReplayPost ? HttpSessionCookies.fromClearance : HttpSessionCookies.from
@@ -677,6 +684,12 @@ async function scrapeWithinBudget(
   }
 
   try {
+    if (handle.waitedForSlot && initialCache?.missed && safeMethod && !ignoreCertificateErrors) {
+      // Another request may have populated the cache before handing over the slot.
+      const refreshed = await budget.run(readSessionForRequest)
+      session = refreshed.session
+      sessionProxy = refreshed.proxy
+    }
     // Tier 2: browser with cached session
     if (session && maxTier >= 2 && ignoreCertificateErrors) {
       // Tier 2 replays the cached session inside the pool's shared browser context, whose

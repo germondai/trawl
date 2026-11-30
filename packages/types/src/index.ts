@@ -48,6 +48,8 @@ export interface BrowserHandle {
   id: number
   /** Whether this lease belongs to a browser running behind a virtual display. */
   headful: boolean
+  /** Whether this checkout waited because a browser slot was unavailable. */
+  waitedForSlot?: boolean
   // Identifies this specific checkout. Pass it back to release() so a request that
   // outlived its checkout can't free a browser the pool has since reclaimed.
   lease: number
