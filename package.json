@@ -23,6 +23,7 @@
     "@biomejs/biome": "2.6.8"
   },
   "patchedDependencies": {
-    "camoufox@0.5.9": "patches/camoufox@0.5.9.patch"
+    "camoufox@0.5.9": "patches/camoufox@0.5.9.patch",
+    "playwright-core@1.62.1": "patches/playwright-core@1.62.1.patch"
   }
 }

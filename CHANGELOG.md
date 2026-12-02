@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- Preserve in-flight page requests reported before navigation commits when waiting for JavaScript content.
 - Accept dotted session IDs in `/v1`, native session APIs, MCP and the TypeScript client for hostname-based FlareSolverr clients (#310).
 - Reject recognized HTTP 200 access-denied and automated-access verification pages across HTTP and browser tiers.
 - Return known Cloudflare origin failures promptly instead of treating them as solvable challenges.

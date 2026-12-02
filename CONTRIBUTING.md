@@ -28,8 +28,9 @@ The scraper service runs on Bun. Its Docker runtime does not require Node.js.
 The browser workspace uses the official `camoufox` 0.5.9 launcher and Camoufox
 159.0-beta.43. Playwright Core stays at 1.62.1 because the launcher requires
 `<1.63`. The browser includes the eMudhra OneCRL revocations; the API images initialize
-those revocations before pooled use. Docker retains uBlock Origin 1.75.0:
-the bundled 1.75.4 fails JavaScript readiness checks, including explicit proxies.
+those revocations before pooled use. A scoped Playwright patch preserves in-flight
+requests Firefox reports before navigation commits. Docker retains uBlock Origin
+1.75.0: the bundled 1.75.4 exceeds readiness budgets in 1 GiB test containers.
 Docker also bundles the launcher's GeoIP data, fingerprint model and fontconfig,
 then seeds its writable cache at startup. The browser bundle can stay read-only;
 `/tmp` (or the configured user cache) must remain writable. A small Bun patch

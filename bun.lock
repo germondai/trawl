@@ -106,6 +106,7 @@
     },
   },
   "patchedDependencies": {
+    "playwright-core@1.62.1": "patches/playwright-core@1.62.1.patch",
     "camoufox@0.5.9": "patches/camoufox@0.5.9.patch",
   },
   "packages": {
