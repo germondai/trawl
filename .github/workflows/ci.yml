@@ -86,7 +86,10 @@ jobs:
               -v "$PWD/apps/api/src/mcpEgress.integration.test.ts:/app/apps/api/src/mcpEgress.integration.test.ts:ro" \
               --entrypoint /usr/bin/timeout trawl-smoke 100s \
               /usr/bin/env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/tmp TMPDIR=/tmp \
-              CAMOUFOX_INSTALL_DIR=/opt/camoufox METRICS_DB_PATH=:memory: \
+              CAMOUFOX_INSTALL_DIR=/opt/camoufox CAMOUFOX_EXECUTABLE_PATH=/opt/camoufox/camoufox \
+              CAMOUFOX_GEOIP_AUTO_UPDATE=0 CAMOUFOX_FPGEN_DATA=/opt/trawl-fpgen \
+              METRICS_DB_PATH=:memory: \
+              TRAWL_CAMOUFOX_CACHE_SEED_DIR=/opt/trawl-browser-cache \
               TRAWL_MCP_EGRESS_TESTS=1 TIER1_TRANSPORT="$transport" \
               bun test apps/api/src/mcpEgress.integration.test.ts
           done

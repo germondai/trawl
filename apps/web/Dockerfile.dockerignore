@@ -1,6 +1,8 @@
 **
 !package.json
 !bun.lock
+!patches/
+!patches/**
 !apps/
 !apps/*/
 !apps/*/package.json

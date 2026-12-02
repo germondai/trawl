@@ -1,11 +1,10 @@
-import { Camoufox } from "camoufox-js"
+import { Camoufox } from "camoufox"
 
 async function main() {
   console.log("[test] launching Camoufox...")
   const browser = await Camoufox({
     headless: true,
     geoip: true,
-    humanize: true,
     disable_coop: true,
     block_webrtc: true,
     iKnowWhatImDoing: true,

@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- Preserve in-flight page requests reported before navigation commits when waiting for JavaScript content.
 - Accept dotted session IDs in `/v1`, native session APIs, MCP and the TypeScript client for hostname-based FlareSolverr clients (#310).
 - Reject recognized HTTP 200 access-denied and automated-access verification pages across HTTP and browser tiers.
 - Return known Cloudflare origin failures promptly instead of treating them as solvable challenges.
@@ -17,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Recheck eligible browser sessions when a `GET` or `HEAD` waits for a slot after a cache miss (#315).
 
 ### Changed
+- Migrate to the official `camoufox` 0.5.9 launcher and Camoufox 159.0-beta.43 while retaining compatible Playwright Core 1.62.1 and uBlock Origin 1.75.0 in Docker. Preserve offline Docker startup, read-only browser data and early certificate revocation initialization.
 - Clarify requested upstream proxy use in scrape logs and keep exhaustive incomplete WAF-provider details at debug level.
 
 ## [1.12.0] - 2026-11-23

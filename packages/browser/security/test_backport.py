@@ -1,65 +1,64 @@
 import hashlib
 import importlib.util
-import json
 from pathlib import Path
+import struct
 import tempfile
 import unittest
 from unittest import mock
 from zipfile import ZipFile
 
 
-spec = importlib.util.spec_from_file_location("backport", Path(__file__).with_name("backport-onecrl.py"))
-backport = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(backport)
+spec = importlib.util.spec_from_file_location("prepare", Path(__file__).with_name("prepare-onecrl.py"))
+prepare = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(prepare)
 
 
-class BackportTests(unittest.TestCase):
-    def test_preserves_other_revocations_and_is_idempotent(self):
-        previous = {"id": "previous", "enabled": True}
-        original = json.dumps({"data": [previous], "timestamp": 1}).encode()
-        patched = backport.patch_bundle(original)
-        bundle = json.loads(patched)
-        self.assertIn(previous, bundle["data"])
-        self.assertEqual(len(bundle["data"]), 7)
-        self.assertEqual(backport.patch_bundle(patched), patched)
-        self.assertTrue(all(record["enabled"] for record in bundle["data"]))
+class OneCRLStartupTests(unittest.TestCase):
+    def make_archive(self, root, manifest, optimized):
+        archive = root / "browser/omni.ja"
+        archive.parent.mkdir()
+        with ZipFile(archive, "w") as target:
+            target.writestr(prepare.MANIFEST, manifest)
+            target.writestr("unrelated", b"unchanged")
+        if optimized:
+            data = archive.read_bytes()
+            end = data.rfind(b"PK\x05\x06")
+            record = list(struct.unpack_from("<4s4H2LH", data, end))
+            size, offset = record[5:7]
+            central = bytearray(data[offset:end])
+            cursor = 0
+            while cursor < len(central):
+                local_offset = struct.unpack_from("<L", central, cursor + 42)[0]
+                struct.pack_into("<L", central, cursor + 42, local_offset + 4 + size)
+                name, extra, comment = struct.unpack_from("<3H", central, cursor + 28)
+                cursor += 46 + name + extra + comment
+            record[6] = 4
+            archive.write_bytes(struct.pack("<L", 4 + size) + central + data[:offset] + struct.pack("<4s4H2LH", *record))
+        return archive
 
-    def test_unexpected_source_leaves_every_archive_unchanged(self):
+    def test_preserves_resources_in_standard_and_optimized_archives(self):
+        for optimized in (False, True):
+            with self.subTest(optimized=optimized), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                manifest = prepare.IDLE_INIT.encode()
+                archive = self.make_archive(root, manifest, optimized)
+                pinned = hashlib.sha256(manifest).hexdigest()
+                with mock.patch.object(prepare, "MANIFEST_SHA256", pinned):
+                    prepare.prepare(root)
+                with ZipFile(archive) as target:
+                    self.assertEqual(target.read("unrelated"), b"unchanged")
+                    self.assertEqual(target.read(prepare.MANIFEST), prepare.EARLY_INIT.encode())
+                self.assertEqual(list(root.rglob("*.patched")), [])
+
+    def test_unexpected_source_is_not_modified(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / "browser").mkdir()
-            with ZipFile(root / "omni.ja", "w") as target:
-                target.writestr(backport.MODULE, backport.MARKER)
-            with ZipFile(root / "browser/omni.ja", "w") as target:
-                target.writestr(backport.MANIFEST, "unexpected source")
-            original = {name: (root / name).read_bytes() for name in backport.PATCHES}
-            pinned = hashlib.sha256(backport.MARKER.encode()).hexdigest()
-            patches = {
-                "omni.ja": {backport.MODULE: (pinned, backport.patch_module)},
-                "browser/omni.ja": {backport.MANIFEST: (pinned, backport.patch_manifest)},
-            }
-            with mock.patch.object(backport, "PATCHES", patches):
-                with self.assertRaisesRegex(ValueError, "Unexpected pinned browser"):
-                    backport.backport(root)
-            self.assertEqual({name: (root / name).read_bytes() for name in original}, original)
+            archive = self.make_archive(root, b"unexpected source", True)
+            original = archive.read_bytes()
+            with self.assertRaisesRegex(ValueError, "Unexpected pinned browser"):
+                prepare.prepare(root)
+            self.assertEqual(archive.read_bytes(), original)
             self.assertEqual(list(root.rglob("*.patched")), [])
-
-    def test_rewrite_preserves_unrelated_resources(self):
-        with tempfile.TemporaryDirectory() as directory:
-            archive = Path(directory) / "omni.ja"
-            module, manifest = backport.MARKER.encode(), backport.IDLE_INIT.encode()
-            with ZipFile(archive, "w") as target:
-                target.writestr(backport.MODULE, module)
-                target.writestr(backport.MANIFEST, manifest)
-                target.writestr("unrelated", b"unchanged")
-            patched = backport.rewrite(archive, {
-                backport.MODULE: (hashlib.sha256(module).hexdigest(), backport.patch_module),
-                backport.MANIFEST: (hashlib.sha256(manifest).hexdigest(), backport.patch_manifest),
-            })
-            with ZipFile(patched) as target:
-                self.assertEqual(target.read("unrelated"), b"unchanged")
-                self.assertIn(b"OneCRLBlocklistClient.get()", target.read(backport.MODULE))
-                self.assertEqual(target.read(backport.MANIFEST), backport.EARLY_INIT.encode())
 
 
 if __name__ == "__main__":

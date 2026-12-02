@@ -56,11 +56,15 @@ describe.skipIf(process.env.TRAWL_BROWSER_SESSION_TESTS !== "1")("persistent bro
     await initPool({ poolSize: 1, headfulPoolSize: 0 })
     api = createApi()
   }, 120000)
+  // Pool close deadlines can exceed Bun's default five-second hook timeout.
   afterAll(async () => {
-    await api?.stop()
-    await shutdownPools()
-    fixture?.stop(true)
-  })
+    await api?.stop(true)
+    try {
+      await shutdownPools()
+    } finally {
+      await fixture?.stop(true)
+    }
+  }, 60000)
 
   test("native login persists through /v1, isolates sessions and never enters the shared cache", async () => {
     expect((await send("/sessions", { id: "login" })).status).toBe(201)

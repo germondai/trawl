@@ -50,17 +50,13 @@ user_pref("security.OCSP.enabled", 0);
   )
   const binary = join(Bun.env.CAMOUFOX_INSTALL_DIR || "/opt/camoufox", "camoufox")
   browserProcess = Bun.spawn(
-    [
-      binary,
-      "--headless",
-      "--no-remote",
-      "--profile",
-      profile,
-      "--marionette",
-      "--remote-allow-system-access",
-      "about:blank",
-    ],
-    { stdout: "ignore", stderr: "inherit" },
+    [binary, "--headless", "--no-remote", "--profile", profile, "--marionette", "about:blank"],
+    {
+      stdout: "ignore",
+      stderr: "inherit",
+      // Camoufox 159 requires this opt-in for privileged Marionette assertions.
+      env: { ...process.env, MOZ_REMOTE_ALLOW_SYSTEM_ACCESS: "1" },
+    },
   )
   const deadline = Date.now() + timeoutMs
   while (!socket) {
