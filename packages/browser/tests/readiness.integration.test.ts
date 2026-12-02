@@ -55,19 +55,18 @@ browserTests.each([false, true])("browser readiness with ad blocking=%s", (block
           await Bun.sleep(1600)
           return Response.json({ value: "loaded" })
         }
+        // The default case checks in-flight fetches, so start its request before load.
         return new Response(
           `<html><head><title>Owned document</title></head><body>
           <p>${"Real page content. ".repeat(20)}</p>
           <script>
-            window.addEventListener('error', event => console.error('[fixture-error]', event.message), true);
-            window.addEventListener('unhandledrejection', event => console.error('[fixture-rejection]', String(event.reason)), true);
-            console.log('[fixture-script-start]', location.pathname, typeof fetch);
             ${path === "/default" ? "" : "fetch('/pending').then(r => r.text()).catch(() => {});"}
-            setTimeout(async () => {
+            const loadContent = async () => {
               const data = await (await fetch('${path === "/default" ? "/api/slow" : "/api/content"}')).json();
               const node = document.createElement('h1'); node.id = 'ready'; node.textContent = data.value;
               document.body.append(node);
-            }, ${path === "/default" ? 0 : 200});
+            };
+            ${path === "/default" ? "void loadContent();" : "setTimeout(loadContent, 200);"}
           </script></body></html>`,
           { headers: { "content-type": "text/html", "cache-control": "no-store" } },
         )
@@ -92,8 +91,6 @@ browserTests.each([false, true])("browser readiness with ad blocking=%s", (block
     browser.on("context", (context) => {
       context.on("page", (page) => {
         page.on("load", () => note("page load"))
-        page.on("pageerror", (error) => note(`page error ${error.message}`))
-        page.on("console", (message) => note(`console ${message.type()} ${message.text().slice(0, 300)}`))
         page.on("request", (request) => note(`request ${new URL(request.url()).pathname}`))
         page.on("response", (response) => note(`response ${new URL(response.url()).pathname} ${response.status()}`))
         page.on("requestfinished", (request) => note(`finished ${new URL(request.url()).pathname}`))
@@ -160,10 +157,6 @@ browserTests.each([false, true])("browser readiness with ad blocking=%s", (block
 
     test(`Tier ${tier} captures ready content while an unrelated request remains open`, async () => {
       const result = await run(tier, "/", { contentWaitForSelector: "#ready", captureResponses: ["/api/content"] })
-      console.log(
-        "[proxy-js-probe]",
-        JSON.stringify({ tier, blockAds, status: result.status, reason: result.reason, events }),
-      )
       expect(result.status, details(result.reason)).toBe("success")
       expect(result.html).toContain('<h1 id="ready">loaded</h1>')
       expect(result.capturedResponses?.[0]?.body).toContain('"value":"loaded"')

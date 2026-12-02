@@ -96,9 +96,9 @@ jobs:
       - name: Diagnose proxied browser startup
         run: |
           diagnostic_status=0
-          for diagnostic_config in '1g bridge' '1g none' '2g bridge'; do
+          for diagnostic_config in '2g bridge'; do
             read -r diagnostic_memory diagnostic_network <<< "$diagnostic_config"
-            for diagnostic_attempt in 1 2; do
+            for diagnostic_attempt in 1 2 3; do
               printf '{"memory":"%s","network":"%s","attempt":%s}\n' "$diagnostic_memory" "$diagnostic_network" "$diagnostic_attempt"
               if docker run --rm --user=1000:1000 --network="$diagnostic_network" \
                 --memory="$diagnostic_memory" --memory-swap="$diagnostic_memory" --cpus=2 --shm-size=256m \
