@@ -159,7 +159,7 @@ completion, so iframe disappearance is not used as proof of success. See the
 | ---------------- | --------------------------------------------------------------------------------- | --------------------------------------------------------- |
 | Turnstile        | Existing shadow-DOM or frame checkbox interaction                                 | Widget response token                                     |
 | reCAPTCHA v2     | Checkbox or audio challenge                                                       | Existing response/checked-state checks                    |
-| hCaptcha         | Checkbox auto-pass; audio where the site offers it                                | Checked checkbox state; image grids remain unsupported    |
+| hCaptcha         | Checkbox auto-pass; configured vision model for image challenges; audio where offered | Checked checkbox state                                |
 | GeeTest slide    | Piece texture matching with screenshot fallback; up to three recalculated puzzles | Explicit verified widget state, never just a closed popup |
 | ALTCHA           | Native component verification or checkbox                                         | Verified state/response                                   |
 | Friendly Captcha | Native component or provider-frame start                                          | Completed response                                        |

@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Solve hCaptcha image challenges (click points, drag pieces, tile grids) with an optional OpenAI-compatible vision model configured by `VISION_URL`, `VISION_MODEL` and `VISION_API_KEY`. The solver sends the rendered puzzle (canvas at full resolution, or a window screenshot for grids), performs the returned clicks or drags with human-paced mouse input, snaps drags onto the piece found in the canvas, and submits each page only once the widget has registered the answer; without the variables the existing checkbox and audio paths are unchanged.
+
 ### Fixed
 - Accept dotted session IDs in `/v1`, native session APIs, MCP and the TypeScript client for hostname-based FlareSolverr clients (#310).
 - Reject recognized HTTP 200 access-denied and automated-access verification pages across HTTP and browser tiers.
@@ -18,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - Clarify requested upstream proxy use in scrape logs and keep exhaustive incomplete WAF-provider details at debug level.
+- Click the hCaptcha checkbox at a human pace: at least four seconds after page load, aimed off-centre, with a held press.
 
 ## [1.12.0] - 2026-11-23
 
