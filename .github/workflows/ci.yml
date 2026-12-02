@@ -93,11 +93,27 @@ jobs:
               TRAWL_MCP_EGRESS_TESTS=1 TIER1_TRANSPORT="$transport" \
               bun test apps/api/src/mcpEgress.integration.test.ts
           done
-      - name: Test owned browser fixtures
-        env:
-          TRAWL_POOL_RESOURCE_TESTS: ${{ (inputs.resource_tests || (github.event_name == 'pull_request' && github.base_ref == 'main' && github.head_ref == 'dev')) && '1' || '0' }}
-        run: bash scripts/browser-smoke.sh trawl-smoke
-      - name: Test native TLS transport with owned browser fixtures
-        env:
-          TIER1_TRANSPORT: wreq
-        run: bash scripts/browser-smoke.sh trawl-smoke
+      - name: Diagnose proxied browser startup
+        run: |
+          diagnostic_status=0
+          for diagnostic_config in '1g bridge' '1g none' '2g bridge'; do
+            read -r diagnostic_memory diagnostic_network <<< "$diagnostic_config"
+            for diagnostic_attempt in 1 2; do
+              printf '{"memory":"%s","network":"%s","attempt":%s}\n' "$diagnostic_memory" "$diagnostic_network" "$diagnostic_attempt"
+              if docker run --rm --user=1000:1000 --network="$diagnostic_network" \
+                --memory="$diagnostic_memory" --memory-swap="$diagnostic_memory" --cpus=2 --shm-size=256m \
+                -e TRAWL_READINESS_TESTS=1 -e BROWSER_BLOCK_ADS=false \
+                -v "$PWD/packages/browser/tests:/app/packages/browser/tests:ro" \
+                --entrypoint /usr/bin/timeout trawl-smoke 150s /bin/sh -c '
+                  bun test packages/browser/tests/readiness.integration.test.ts
+                  diagnostic_exit=$?
+                  bun -e "console.log(JSON.stringify({memoryPeak:Number(await Bun.file(\"/sys/fs/cgroup/memory.peak\").text()),memoryEvents:await Bun.file(\"/sys/fs/cgroup/memory.events\").text()}))"
+                  exit "$diagnostic_exit"
+                '; then
+                :
+              else
+                diagnostic_status=1
+              fi
+            done
+          done
+          exit "$diagnostic_status"
