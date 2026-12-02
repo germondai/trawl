@@ -29,10 +29,12 @@ This installs all workspace packages in one pass.
 The API uses [Camoufox](https://github.com/daijro/camoufox) - Firefox with fingerprint patching. Fetch the binary once:
 
 ```bash
-bun x camoufox-js fetch
+bun run --cwd packages/browser camoufox fetch official/159.0-beta.43
+bun run --cwd packages/browser camoufox sync
+bun run --cwd packages/browser camoufox set official/stable/159.0-beta.43
 ```
 
-This downloads the browser into the local cache. It only needs to run once per machine.
+These commands install and select the same browser release used by Docker. The explicit selection is required because the launcher's own default still points to an older release. Run them once per machine, and again when the pinned browser changes.
 
 ## 3. Start Redis
 

@@ -1,30 +1,30 @@
 import { existsSync } from "node:fs"
-import { join } from "node:path"
+import { basename, dirname, join } from "node:path"
 import type { BrowserFingerprint } from "@trawl/types"
 
-// Firefox 152 matches the pinned Camoufox 152.0.4 browser shipped in the image.
+// Firefox 159 matches the pinned Camoufox 159.0 browser shipped in the image.
 // The full upstream bundle carries fonts for all of these profiles.
 const ALL_FINGERPRINTS: ReadonlyArray<BrowserFingerprint> = [
   {
-    userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:152.0) Gecko/20100101 Firefox/152.0",
+    userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:159.0) Gecko/20100101 Firefox/159.0",
     platform: "Win32",
     locale: "en-US",
     timezone: "America/New_York",
   },
   {
-    userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:152.0) Gecko/20100101 Firefox/152.0",
+    userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:159.0) Gecko/20100101 Firefox/159.0",
     platform: "MacIntel",
     locale: "en-US",
     timezone: "America/Los_Angeles",
   },
   {
-    userAgent: "Mozilla/5.0 (X11; Linux x86_64; rv:152.0) Gecko/20100101 Firefox/152.0",
+    userAgent: "Mozilla/5.0 (X11; Linux x86_64; rv:159.0) Gecko/20100101 Firefox/159.0",
     platform: "Linux x86_64",
     locale: "en-US",
     timezone: "Europe/London",
   },
   {
-    userAgent: "Mozilla/5.0 (X11; Linux armv8; rv:152.0) Gecko/20100101 Firefox/152.0",
+    userAgent: "Mozilla/5.0 (X11; Linux armv8; rv:159.0) Gecko/20100101 Firefox/159.0",
     platform: "Linux armv8",
     locale: "en-US",
     timezone: "Asia/Tokyo",
@@ -37,12 +37,16 @@ const ALL_FINGERPRINTS: ReadonlyArray<BrowserFingerprint> = [
  * upstream all-OS behavior; our containers set it to their baked browser bundle.
  */
 export function resolveFingerprintPool(
-  installDir = process.env.CAMOUFOX_INSTALL_DIR,
+  installDir = process.env.CAMOUFOX_EXECUTABLE_PATH
+    ? dirname(process.env.CAMOUFOX_EXECUTABLE_PATH)
+    : process.env.CAMOUFOX_INSTALL_DIR,
 ): ReadonlyArray<BrowserFingerprint> {
   if (!installDir) return ALL_FINGERPRINTS
 
-  const hasWindowsFonts = existsSync(join(installDir, "fonts", "windows"))
-  const hasMacosFonts = existsSync(join(installDir, "fonts", "macos"))
+  // macOS app executables live in Contents/MacOS; their data lives in Resources.
+  const bundleDir = basename(installDir) === "MacOS" ? join(installDir, "..", "Resources") : installDir
+  const hasWindowsFonts = existsSync(join(bundleDir, "fonts", "windows")) || existsSync(join(bundleDir, "fonts", "W"))
+  const hasMacosFonts = existsSync(join(bundleDir, "fonts", "macos")) || existsSync(join(bundleDir, "fonts", "M"))
 
   return ALL_FINGERPRINTS.filter((fingerprint) => {
     if (fingerprint.platform === "Win32") return hasWindowsFonts

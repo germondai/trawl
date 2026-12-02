@@ -1,4 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { BrowserPool, PROXY_SAFETY_FIREFOX_PREFS } from "../src/pool"
 
 const pools: BrowserPool[] = []
@@ -405,7 +408,7 @@ describe("BrowserPool wedge recovery", () => {
     let launches = 0
     const factory = async () => {
       launches++
-      // Second launch (the restart) hangs - camoufox-js can block before Playwright's
+      // Second launch (the restart) hangs - Camoufox can block before Playwright's
       // own launch timeout ever applies.
       if (launches === 2) await NEVER()
       const browser: MockBrowser = {
@@ -604,6 +607,84 @@ describe("BrowserPool wedge recovery", () => {
 })
 
 describe("Firefox launch preferences", () => {
+  test.each([
+    { automatic: "0", present: true, downloads: 0 },
+    { automatic: "0", present: false, downloads: 1 },
+    { automatic: undefined, present: true, downloads: 1 },
+  ])("keeps bundled GeoIP offline without hiding missing data: %j", ({ automatic, present, downloads }) => {
+    const root = mkdtempSync(join(tmpdir(), "trawl-geoip-cache-"))
+    const script = `
+      import assert from "node:assert/strict"
+      import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs"
+      import { dirname, join } from "node:path"
+      import { tmpdir } from "node:os"
+      const root = process.env.HOME
+      delete process.env.CAMOUFOX_GEOIP_AUTO_UPDATE
+      ${automatic === undefined ? "" : `process.env.CAMOUFOX_GEOIP_AUTO_UPDATE = ${JSON.stringify(automatic)}`}
+      const { getGeolocation, getMmdbPath, geoipDeps } = await import("camoufox/dist/geolocation.js")
+      const database = getMmdbPath("ipv4")
+      const old = new Date(Date.now() - 20 * 86400000)
+      if (${present}) {
+        mkdirSync(dirname(database), { recursive: true })
+        writeFileSync(database, "fixture")
+        utimesSync(database, old, old)
+      }
+      let downloads = 0
+      geoipDeps.openDatabase = async () => ({ metadata: { buildEpoch: old }, get: () => ({ country: { iso_code: "US" }, location: { longitude: -122, latitude: 38, time_zone: "America/Los_Angeles" } }) })
+      const unavailable = new Error("offline download")
+      geoipDeps.downloadMmdb = async () => { downloads++; throw unavailable }
+      try {
+        ${downloads === 0 ? 'await getGeolocation("8.8.8.8")' : 'await assert.rejects(() => getGeolocation("8.8.8.8"), error => error === unavailable)'}
+        assert.equal(downloads, ${downloads})
+      } finally { rmSync(root, { recursive: true, force: true }) }
+    `
+    try {
+      const result = Bun.spawnSync({
+        cmd: [process.execPath, "-e", script],
+        cwd: import.meta.dir,
+        env: { ...process.env, HOME: root, XDG_CACHE_HOME: root, LOCALAPPDATA: root },
+      })
+      expect(result.exitCode, result.stderr.toString()).toBe(0)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  test("seeds a writable launcher cache before launch without replacing existing data", () => {
+    const script = `
+      import { mock } from "bun:test"
+      import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+      import { tmpdir } from "node:os"
+      import { join } from "node:path"
+      const root = mkdtempSync(join(tmpdir(), "trawl-launcher-cache-"))
+      const seed = join(root, "seed"), cache = join(root, "cache")
+      mkdirSync(seed); mkdirSync(cache)
+      writeFileSync(join(root, "bundled.mmdb"), "bundled")
+      symlinkSync(join(root, "bundled.mmdb"), join(seed, "database"))
+      writeFileSync(join(seed, "config"), "default")
+      writeFileSync(join(cache, "config"), "custom")
+      chmodSync(seed, 0o555)
+      process.env.TRAWL_CAMOUFOX_CACHE_SEED_DIR = seed
+      mock.module("camoufox", () => ({ INSTALL_DIR: cache, Camoufox: async () => {
+        if (readFileSync(join(cache, "database"), "utf8") !== "bundled") throw new Error("Missing bundled data")
+        if (!lstatSync(join(cache, "database")).isSymbolicLink()) throw new Error("Copied the database into writable memory")
+        if (readFileSync(join(cache, "config"), "utf8") !== "custom") throw new Error("Replaced custom data")
+        writeFileSync(join(cache, "generated"), "writable")
+        return { newContext: async () => ({ pages: () => [], addInitScript: async () => {}, close: async () => {} }), isConnected: () => true, close: async () => {} }
+      }}))
+      const { BrowserPool } = await import("../src/pool.ts")
+      const pools = [new BrowserPool({ poolSize: 1 }), new BrowserPool({ poolSize: 1, virtualDisplay: true })]
+      try { await Promise.all(pools.map(p => p.init())) }
+      finally {
+        await Promise.all(pools.map(p => p.shutdown()))
+        chmodSync(seed, 0o755)
+        rmSync(root, { recursive: true, force: true })
+      }
+    `
+    const result = Bun.spawnSync({ cmd: [process.execPath, "-e", script], cwd: import.meta.dir })
+    expect(result.exitCode, result.stderr.toString()).toBe(0)
+  })
+
   test.each(
     [false, true].flatMap((virtualDisplay) =>
       [undefined, "1.1.1.1", "2606:4700:4700::1111"].map((geoipIp) => ({ virtualDisplay, geoipIp })),
@@ -612,7 +693,7 @@ describe("Firefox launch preferences", () => {
     const script = `
       import { mock } from "bun:test"
       let options
-      mock.module("camoufox-js", () => ({ Camoufox: async (input) => {
+      mock.module("camoufox", () => ({ INSTALL_DIR: "/tmp/trawl-mock-cache", Camoufox: async (input) => {
         options = input
         return {
           newContext: async () => ({ pages: () => [], addInitScript: async () => {}, close: async () => {} }),
@@ -657,8 +738,8 @@ describe("Firefox launch preferences", () => {
   test.each([true, false])("preserves the launch error and identifies IP discovery failure=%s", (ipFailure) => {
     const script = `
       import { mock } from "bun:test"
-      const original = new Error(${JSON.stringify(ipFailure ? "Failed to get a public proxy IP address from any API endpoint." : "missing browser executable")})
-      mock.module("camoufox-js", () => ({ Camoufox: async () => { throw original } }))
+      const original = new Error(${JSON.stringify(ipFailure ? "Failed to get IP address: Connection refused" : "missing browser executable")})
+      mock.module("camoufox", () => ({ INSTALL_DIR: "/tmp/trawl-mock-cache", Camoufox: async () => { throw original } }))
       const { BrowserPool } = await import("../src/pool.ts")
       const pool = new BrowserPool({ poolSize: 1 })
       try { await pool.init(); throw new Error("Unexpected successful launch") }
@@ -838,7 +919,7 @@ describe("Optional ad blocking", () => {
     const script = `
       import { mock } from "bun:test"
       let excluded
-      mock.module("camoufox-js", () => ({ Camoufox: async (options) => {
+      mock.module("camoufox", () => ({ INSTALL_DIR: "/tmp/trawl-mock-cache", Camoufox: async (options) => {
         excluded = options.exclude_addons
         return { newContext: async () => ({ addInitScript: async () => {}, close: async () => {} }),
           isConnected: () => true, close: async () => {} }
@@ -1061,7 +1142,7 @@ describe("cold boot", () => {
         let launches = 0, active = 0, peak = 0;
         let release;
         const gate = new Promise(resolve => { release = resolve });
-        mock.module("camoufox-js", () => ({ Camoufox: async () => {
+        mock.module("camoufox", () => ({ INSTALL_DIR: "/tmp/trawl-mock-cache", Camoufox: async () => {
           launches++; active++; peak = Math.max(peak, active);
           await gate; active--;
           return {

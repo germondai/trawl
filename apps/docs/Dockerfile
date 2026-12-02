@@ -6,6 +6,7 @@ WORKDIR /app
 RUN apk add --no-cache git
 
 COPY package.json bun.lock ./
+COPY patches/ ./patches/
 COPY apps/api/package.json ./apps/api/
 COPY apps/web/package.json ./apps/web/
 COPY apps/docs/package.json ./apps/docs/

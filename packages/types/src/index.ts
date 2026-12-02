@@ -40,7 +40,7 @@ export interface BrowserFingerprint {
 }
 
 // A leased browser+context pair handed to a tier by @trawl/browser's BrowserPool.
-// `context`/`browser` are `any` - camoufox-js doesn't export Playwright's
+// `context`/`browser` are `any` - Camoufox doesn't export Playwright's
 // Browser/BrowserContext types, and browsers from Playwright vs patchright aren't
 // structurally assignable to each other, so `any` is the pragmatic escape hatch
 // (consumers call .newPage()/.newContext()/.cookies() etc directly on these fields).

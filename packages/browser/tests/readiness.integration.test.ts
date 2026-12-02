@@ -7,7 +7,9 @@ import type { CaptureOptions } from "../../tiers/src/utils/capture"
 import type { BrowserHandle } from "../src/index"
 import { launchAnubisBrowser } from "./helpers/anubisBrowser"
 
-describe.skipIf(process.env.TRAWL_READINESS_TESTS !== "1")("browser readiness with ongoing traffic", () => {
+const browserTests = describe.skipIf(process.env.TRAWL_READINESS_TESTS !== "1")
+
+browserTests.each([false, true])("browser readiness with ad blocking=%s", (blockAds) => {
   let browser: Browser
   let handle: BrowserHandle
   let server: ReturnType<typeof Bun.serve>
@@ -72,7 +74,7 @@ describe.skipIf(process.env.TRAWL_READINESS_TESTS !== "1")("browser readiness wi
         return fetch(url, { signal: request.signal, redirect: "manual" })
       },
     })
-    browser = await launchAnubisBrowser()
+    browser = await launchAnubisBrowser(blockAds)
     handle = {
       id: 1,
       lease: 1,
