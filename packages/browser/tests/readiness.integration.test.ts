@@ -60,9 +60,15 @@ browserTests.each([false, true])("browser readiness with ad blocking=%s", (block
           `<html><head><title>Owned document</title></head><body>
           <p>${"Real page content. ".repeat(20)}</p>
           <script>
+            window.addEventListener('error', event => console.error('[fixture-error]', event.message), true);
+            window.addEventListener('unhandledrejection', event => console.error('[fixture-rejection]', String(event.reason)), true);
+            console.log('[fixture-script-start]', location.pathname, typeof fetch);
             ${path === "/default" ? "" : "fetch('/pending').then(r => r.text()).catch(() => {});"}
             const loadContent = async () => {
-              const data = await (await fetch('${path === "/default" ? "/api/slow" : "/api/content"}')).json();
+              console.log('[fixture-fetch-start]', location.pathname);
+              const response = await fetch('${path === "/default" ? "/api/slow" : "/api/content"}');
+              console.log('[fixture-fetch-response]', location.pathname, response.status);
+              const data = await response.json();
               const node = document.createElement('h1'); node.id = 'ready'; node.textContent = data.value;
               document.body.append(node);
             };
@@ -91,6 +97,8 @@ browserTests.each([false, true])("browser readiness with ad blocking=%s", (block
     browser.on("context", (context) => {
       context.on("page", (page) => {
         page.on("load", () => note("page load"))
+        page.on("pageerror", (error) => note(`page error ${error.message}`))
+        page.on("console", (message) => note(`console ${message.type()} ${message.text().slice(0, 300)}`))
         page.on("request", (request) => note(`request ${new URL(request.url()).pathname}`))
         page.on("response", (response) => note(`response ${new URL(response.url()).pathname} ${response.status()}`))
         page.on("requestfinished", (request) => note(`finished ${new URL(request.url()).pathname}`))
@@ -115,11 +123,11 @@ browserTests.each([false, true])("browser readiness with ad blocking=%s", (block
     server?.stop(true)
   })
 
-  function run(tier: 2 | 3 | 4, path: string, capture: CaptureOptions = {}, timeout = 3000) {
+  async function run(tier: 2 | 3 | 4, path: string, capture: CaptureOptions = {}, timeout = 3000) {
     events.length = 0
     started = performance.now()
     const url = `http://${tier === 4 ? "trawl-fixture.test" : "127.0.0.1"}:${server.port}${path}`
-    return tier === 2
+    const result = await (tier === 2
       ? runTier2(
           url,
           handle,
@@ -145,8 +153,31 @@ browserTests.each([false, true])("browser readiness with ad blocking=%s", (block
             undefined,
             false,
             capture,
-          )
+          ))
+    console.log("[fixture-request-probe]", JSON.stringify({ tier, path, blockAds, status: result.status, events }))
+    return result
   }
+
+  test("diagnostic raw browser readiness", async () => {
+    if (!blockAds) return
+    for (let attempt = 1; attempt <= 5; attempt++) {
+      events.length = 0
+      started = performance.now()
+      const page = await handle.context.newPage()
+      try {
+        await page.goto(`http://127.0.0.1:${server.port}/default`, { waitUntil: "domcontentloaded" })
+        await page.waitForLoadState("networkidle", { timeout: 5000 })
+        note(`raw idle ready=${await page.locator("#ready").count()}`)
+        await page.waitForSelector("#ready", { timeout: 5000 })
+        note("raw selector ready")
+      } catch (error) {
+        note(`raw error ${String(error).slice(0, 300)}`)
+      } finally {
+        console.log("[raw-readiness-probe]", JSON.stringify({ attempt, blockAds, events }))
+        await page.close()
+      }
+    }
+  }, 40_000)
 
   for (const tier of [2, 3, 4] as const) {
     test(`Tier ${tier} preserves external application scripts`, async () => {
