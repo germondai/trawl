@@ -903,8 +903,9 @@ VISION_MODEL=qwen/qwen3-vl-235b-a22b-instruct
 - Both `VISION_URL` and `VISION_MODEL` must be set; otherwise the vision path stays off and the
   hCaptcha solver keeps its checkbox and audio behaviour.
 - When the checkbox does not pass on its own, the solver waits until the puzzle has rendered and
-  stopped changing, then sends it with the instruction text: the challenge canvas at its full drawing
-  resolution, or a screenshot of the challenge window for tile grids and puzzles with example images.
+  stopped changing, then sends a screenshot of the challenge window with the instruction text.
+  Canvas analysis also uses rendered screenshots, so Camoufox's fingerprint-protected canvas
+  readback cannot replace the puzzle with noise. Browser fingerprint protections stay enabled.
   The model answers with click points, drag moves or tile numbers on a 0-1000 grid.
 - TRAWL performs the answer with the browser mouse at a human pace (loose aim, held presses, short
   pauses), corrects a drag's start point onto the nearest piece found in the canvas pixels, and
@@ -916,7 +917,7 @@ VISION_MODEL=qwen/qwen3-vl-235b-a22b-instruct
   widget, and every model call is bounded by the remaining solver budget; a rate-limited endpoint
   (HTTP 429/502/503/504) is retried with the same image while time remains. Audio is still tried
   afterwards when the site offers it.
-- Canvas reads and screenshot areas are capped at 4,194,304 pixels. Encoded images sent to the
+- Decoded analysis images and screenshot areas are capped at 4,194,304 pixels. Encoded images sent to the
   model are limited to 4 MiB and model responses to 512,000 bytes. Oversized or incomplete
   data is rejected within the same solver budget; these limits need no extra configuration.
 - Success is the widget's checked state or a new `h-captcha-response` token on the page. A passed

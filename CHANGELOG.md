@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Add opt-in hCaptcha image solving through an OpenAI-compatible vision model (`VISION_URL`, `VISION_MODEL`, `VISION_API_KEY`). Support click points, drag pieces and tile grids with bounded image/response sizes, rendered-image checks and confirmation that the widget accepted input. Keep checkbox and audio solving available without a vision model (#318).
 
 ### Fixed
+- Read hCaptcha puzzle pixels from bounded browser screenshots so canvas fingerprint protection cannot replace the solver's input with noise (#318).
 - Preserve in-flight page requests reported before navigation commits when waiting for JavaScript content.
 - Accept dotted session IDs in `/v1`, native session APIs, MCP and the TypeScript client for hostname-based FlareSolverr clients (#310).
 - Reject recognized HTTP 200 access-denied and automated-access verification pages across HTTP and browser tiers.

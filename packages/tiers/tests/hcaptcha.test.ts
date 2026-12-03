@@ -68,10 +68,19 @@ test("hCaptcha looks for audio in the challenge iframe, not the checkbox iframe"
 
 // A challenge window at (100, 50) sized 500x600 on the page. The checkbox turns checked
 // once the answer is submitted.
-function visionFixture({ answerTaken = true, grid = false } = {}) {
+function visionFixture({
+  answerTaken = true,
+  grid = false,
+  renderedCanvas,
+}: {
+  answerTaken?: boolean
+  grid?: boolean
+  renderedCanvas?: Buffer
+} = {}) {
   const clicks: string[] = []
   const mouse: string[] = []
   let submitted = false
+  const screenshots: string[] = []
   const control = (name: string) => ({
     scrollIntoViewIfNeeded: async () => {},
     first() {
@@ -91,15 +100,35 @@ function visionFixture({ answerTaken = true, grid = false } = {}) {
     // On the last page; once an answer is in, the submit button is no longer a Skip.
     evaluate: async () => name !== ".button-submit" || !answerTaken,
     count: async () => (grid && name === ".task-image" ? 9 : 0),
-    nth: (index: number) => ({ boundingBox: async () => ({ x: 100 + index * 10, y: 200, width: 10, height: 10 }) }),
-    evaluateAll: async () => {
+    nth: (index: number) => ({
+      scrollIntoViewIfNeeded: async () => {},
+      boundingBox: async () =>
+        name === "canvas"
+          ? { x: 180, y: 150, width: 300, height: 200 }
+          : { x: 100 + index * 10, y: 200, width: 10, height: 10 },
+    }),
+    evaluateAll: async (_fn?: unknown, args?: unknown) => {
       if (name === ".task-image .image") return "loaded-grid"
+      if (name === "canvas" && renderedCanvas) {
+        if (args === undefined) return 0
+        // Protected canvas APIs return blank readback, not the visible puzzle.
+        return {
+          width: 37,
+          height: 25,
+          data: Buffer.alloc(37 * 25 * 4).toString("base64"),
+          rect: { left: 80, top: 100, width: 300, height: 200 },
+          frameWidth: 500,
+        }
+      }
       return undefined
     },
     screenshot: async () => Buffer.from(name),
   })
   const page = {
-    screenshot: async () => Buffer.from([0xff, 0xd8, 0xff]),
+    screenshot: async (options?: { type?: string }) => {
+      screenshots.push(options?.type ?? "png")
+      return options?.type === "png" && renderedCanvas ? renderedCanvas : Buffer.from([0xff, 0xd8, 0xff])
+    },
     waitForSelector: async () => ({}),
     frameLocator() {
       return {
@@ -133,7 +162,7 @@ function visionFixture({ answerTaken = true, grid = false } = {}) {
       },
     },
   } as unknown as Page
-  return { page, clicks, mouse }
+  return { page, clicks, mouse, screenshots }
 }
 
 function visionReply(answer: object) {
@@ -281,3 +310,23 @@ test("hCaptcha releases a dragged piece when cancelled", async () => {
   expect(await solveHcaptcha(page, 20_000, controller.signal)).toBeFalse()
   expect(mouse.at(-1)).toBe("up")
 })
+
+test("hCaptcha uses stable rendered pixels when canvas readback is protected", async () => {
+  const { PNG } = await import("pngjs")
+  const image = new PNG({ width: 300, height: 200 })
+  for (let y = 0; y < image.height; y++) {
+    for (let x = 0; x < image.width; x++) {
+      const at = (y * image.width + x) * 4
+      image.data.set([(x * 3) % 256, (y * 5) % 256, (x + y) % 256, 255], at)
+    }
+  }
+  visionReply({ type: "click", points: [[460, 400]] })
+  const { page, clicks, screenshots } = visionFixture({ renderedCanvas: PNG.sync.write(image) })
+  const reply = globalThis.fetch
+  globalThis.fetch = ((...args: Parameters<typeof fetch>) => {
+    expect(screenshots.filter((type) => type === "png").length).toBeGreaterThanOrEqual(2)
+    return reply(...args)
+  }) as unknown as typeof fetch
+  expect(await solveHcaptcha(page, 12_000)).toBeTrue()
+  expect(clicks).toContain(".button-submit")
+}, 20_000)

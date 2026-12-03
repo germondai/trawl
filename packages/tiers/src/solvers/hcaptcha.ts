@@ -13,7 +13,6 @@ import { sleep } from "../utils/deadline"
 // Site owners can disable the audio option per sitekey - when that happens and no vision
 // model is configured, the solver gives up cleanly and returns false.
 
-import { createHash } from "node:crypto"
 import type { FrameLocator, Locator, Page } from "patchright"
 import {
   type CanvasSample,
@@ -202,196 +201,96 @@ Reply with ONLY one JSON object, no prose, in one of these shapes:
 {"type":"grid","tiles":[1]} - only when the puzzle is a grid of separate images; 1-based tile numbers in reading order
 {"type":"unsupported"} - when you cannot solve it reliably`
 
-// Canvas puzzles are sent as the canvas itself, at its full drawing resolution, with the
-// instruction as text: twice the detail of a screenshot and no controls to confuse.
-const VISION_SYSTEM_CANVAS = `You solve hCaptcha visual puzzles. You receive the puzzle image and the instruction shown above it.
-Coordinates are integers from 0 to 1000 relative to the image: x=0 left edge, x=1000 right edge, y=0 top edge, y=1000 bottom edge.
-Hints for common puzzles:
-- "points where the line breaks": several coloured lines are drawn; a break is a short gap that interrupts ONE line, with pieces of that line on either side. Click the middle of each gap. A line's free end is not a break, and crossings are not breaks.
-- "piece in the missing spot" or "complete the image": drag the loose piece onto the hole of the same shape.
-- "shape/object that is different": click the centre of the single odd one out.
-Reply with ONLY one JSON object, no prose, in one of these shapes:
-{"type":"click","points":[{"x":0,"y":0}]} - click exactly the spots the instruction asks for, one point per required click
-{"type":"drag","moves":[{"from":{"x":0,"y":0},"to":{"x":0,"y":0}}]} - drag each movable piece from its center to where its center belongs
-{"type":"unsupported"} - when you cannot solve it reliably`
-
 type Box = { x: number; y: number; width: number; height: number }
 
-// Reads the largest canvas in the challenge frame back as RGBA, keeping every `step`-th
-// pixel. Undefined when there is no canvas or it cannot be read.
+// Read compositor pixels: Camoufox can replace getImageData/toDataURL with
+// fingerprint-protection noise even when the visible puzzle is unchanged.
 async function readCanvasSample(
+  page: Page,
   challenge: FrameLocator,
   step: number,
+  deadline: number,
 ): Promise<(CanvasSample & { frameWidth: number }) | undefined> {
-  const raw = await attempt(() =>
-    challenge.locator("canvas").evaluateAll(
-      (canvases, { step, maxPixels }) => {
-        let canvas: HTMLCanvasElement | undefined
-        let area = 0
-        for (const candidate of canvases as HTMLCanvasElement[]) {
-          const r = candidate.getBoundingClientRect()
-          if (r.width * r.height > area) {
-            area = r.width * r.height
-            canvas = candidate
-          }
+  const left = () => Math.max(1, Math.min(2000, deadline - Date.now()))
+  if (Date.now() >= deadline) return
+  const index = await attempt(() =>
+    challenge.locator("canvas").evaluateAll((canvases) => {
+      let index = -1
+      let area = 0
+      for (const [i, canvas] of canvases.entries()) {
+        const rect = canvas.getBoundingClientRect()
+        if (rect.width * rect.height > area) {
+          index = i
+          area = rect.width * rect.height
         }
-        if (!canvas?.width || !canvas.height) return undefined
-        const { width, height } = canvas
-        if (width * height > maxPixels) return undefined
-        let data: Uint8ClampedArray | undefined
-        try {
-          data = canvas.getContext("2d", { willReadFrequently: true })?.getImageData(0, 0, width, height).data
-        } catch {}
-        if (!data) {
-          // A WebGL canvas has no 2D context; copying it onto one still exposes the pixels.
-          try {
-            const copy = document.createElement("canvas")
-            copy.width = width
-            copy.height = height
-            const context = copy.getContext("2d")
-            context?.drawImage(canvas, 0, 0)
-            data = context?.getImageData(0, 0, width, height).data
-          } catch {}
-        }
-        if (!data) return undefined
-        const w = Math.floor(width / step)
-        const h = Math.floor(height / step)
-        const out = new Uint8Array(w * h * 4)
-        for (let y = 0; y < h; y++) {
-          for (let x = 0; x < w; x++) {
-            const from = (y * step * width + x * step) * 4
-            const to = (y * w + x) * 4
-            out[to] = data[from]
-            out[to + 1] = data[from + 1]
-            out[to + 2] = data[from + 2]
-            out[to + 3] = data[from + 3]
-          }
-        }
-        let binary = ""
-        for (let i = 0; i < out.length; i += 0x8000) binary += String.fromCharCode(...out.subarray(i, i + 0x8000))
-        const r = canvas.getBoundingClientRect()
-        return {
-          width: w,
-          height: h,
-          data: btoa(binary),
-          rect: { left: r.left, top: r.top, width: r.width, height: r.height },
-          frameWidth: innerWidth,
-        }
-      },
-      { step, maxPixels: MAX_HCAPTCHA_PIXELS },
-    ),
+      }
+      return index
+    }),
   )
+  if (index === undefined || index < 0) return
+  const canvas = challenge.locator("canvas").nth(index)
+  const box = await attempt(() => canvas.boundingBox({ timeout: left() }))
+  const frame = await attempt(() => page.locator(CHALLENGE_FRAME).first().boundingBox({ timeout: left() }))
   if (
-    !raw ||
-    !Number.isSafeInteger(raw.width) ||
-    !Number.isSafeInteger(raw.height) ||
-    raw.width <= 0 ||
-    raw.height <= 0 ||
-    raw.width * raw.height > MAX_HCAPTCHA_PIXELS ||
-    raw.data.length > 4 * Math.ceil((raw.width * raw.height * 4) / 3)
+    !box ||
+    !frame ||
+    !(box.width > 0 && box.height > 0) ||
+    !Number.isFinite(box.width * box.height) ||
+    box.width * box.height > MAX_HCAPTCHA_PIXELS ||
+    Date.now() >= deadline
   )
     return
-  const pixels = Buffer.from(raw.data, "base64")
-  if (pixels.length !== raw.width * raw.height * 4) return
-  return { ...raw, pixels }
-}
-
-// The puzzle part of the largest canvas as a JPEG at drawing resolution, with its place in
-// the frame.
-// Undefined when the challenge shows example images (the model needs the whole window
-// then) or the canvas cannot be read.
-async function readCanvasImage(challenge: FrameLocator): Promise<{ image: Buffer; rect: ClientRect } | undefined> {
-  const raw = await attempt(() =>
-    challenge.locator("canvas").evaluateAll(
-      (canvases, { maxPixels, maxBytes }) => {
-        const examples = document.querySelector(".challenge-example, .examples")
-        if (
-          examples &&
-          [...examples.querySelectorAll("*")].some((node) => {
-            const r = node.getBoundingClientRect()
-            return r.width > 8 && r.height > 8
-          })
-        )
-          return undefined
-        let canvas: HTMLCanvasElement | undefined
-        let area = 0
-        for (const candidate of canvases as HTMLCanvasElement[]) {
-          const r = candidate.getBoundingClientRect()
-          if (r.width * r.height > area) {
-            area = r.width * r.height
-            canvas = candidate
-          }
-        }
-        if (!canvas?.width || !canvas.height) return undefined
-        const { width, height } = canvas
-        if (width * height > maxPixels) return undefined
-        // The canvas spans the whole window, header included; only its opaque part is the
-        // puzzle. Crop to it so the model sees nothing else.
-        let data: Uint8ClampedArray | undefined
-        try {
-          data = canvas.getContext("2d", { willReadFrequently: true })?.getImageData(0, 0, width, height).data
-        } catch {}
-        if (!data) {
-          try {
-            const copy = document.createElement("canvas")
-            copy.width = width
-            copy.height = height
-            const context = copy.getContext("2d")
-            context?.drawImage(canvas, 0, 0)
-            data = context?.getImageData(0, 0, width, height).data
-          } catch {}
-        }
-        if (!data) return undefined
-        let minX = width
-        let minY = height
-        let maxX = -1
-        let maxY = -1
-        for (let y = 0; y < height; y += 2) {
-          for (let x = 0; x < width; x += 2) {
-            if (data[(y * width + x) * 4 + 3] <= 8) continue
-            if (x < minX) minX = x
-            if (x > maxX) maxX = x
-            if (y < minY) minY = y
-            if (y > maxY) maxY = y
-          }
-        }
-        if (maxX < minX) return undefined
-        maxX = Math.min(width - 1, maxX + 1)
-        maxY = Math.min(height - 1, maxY + 1)
-        const cropWidth = maxX - minX + 1
-        const cropHeight = maxY - minY + 1
-        let url: string | undefined
-        try {
-          const crop = document.createElement("canvas")
-          crop.width = cropWidth
-          crop.height = cropHeight
-          const context = crop.getContext("2d")
-          if (!context) return undefined
-          context.fillStyle = "#fff"
-          context.fillRect(0, 0, cropWidth, cropHeight)
-          context.drawImage(canvas, minX, minY, cropWidth, cropHeight, 0, 0, cropWidth, cropHeight)
-          url = crop.toDataURL("image/jpeg", 0.9)
-        } catch {}
-        if (!url || url.length < 1000 || url.length > 24 + 4 * Math.ceil(maxBytes / 3)) return undefined
-        const r = canvas.getBoundingClientRect()
-        const sx = r.width / width
-        const sy = r.height / height
-        return {
-          url,
-          rect: { left: r.left + minX * sx, top: r.top + minY * sy, width: cropWidth * sx, height: cropHeight * sy },
-        }
-      },
-      { maxPixels: MAX_HCAPTCHA_PIXELS, maxBytes: MAX_VISION_IMAGE_BYTES },
-    ),
+  const image = await attempt(() =>
+    page.screenshot({
+      clip: box,
+      type: "png",
+      scale: "css",
+      timeout: left(),
+      // Hide DOM underneath transparent canvas pixels without changing layout.
+      style: "* { visibility: hidden !important } iframe, canvas { visibility: visible !important }",
+    }),
   )
-  if (!raw?.url.startsWith("data:image/jpeg;base64,")) return
-  return { image: Buffer.from(raw.url.slice("data:image/jpeg;base64,".length), "base64"), rect: raw.rect }
+  if (
+    !image ||
+    image.length < 24 ||
+    image.length > MAX_VISION_IMAGE_BYTES ||
+    image.toString("hex", 0, 8) !== "89504e470d0a1a0a"
+  )
+    return
+  const width = image.readUInt32BE(16),
+    height = image.readUInt32BE(20)
+  if (!width || !height || width * height > MAX_HCAPTCHA_PIXELS || Date.now() >= deadline) return
+  const { PNG } = await import("pngjs")
+  const decoded = await attempt(async () => PNG.sync.read(image))
+  if (!decoded || Date.now() >= deadline) return
+  const w = Math.floor(width / step),
+    h = Math.floor(height / step)
+  if (!w || !h) return
+  const pixels = new Uint8ClampedArray(w * h * 4)
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const from = (y * step * width + x * step) * 4
+      pixels.set(decoded.data.subarray(from, from + 4), (y * w + x) * 4)
+    }
+  }
+  return {
+    width: w,
+    height: h,
+    pixels,
+    rect: { left: box.x - frame.x, top: box.y - frame.y, width: box.width, height: box.height },
+    frameWidth: frame.width,
+  }
 }
 
 // Waits until the puzzle has rendered and stopped changing: a grid when every tile has its
 // image, a canvas when it is not blank and its content is unchanged for half a second.
 // Returns false when it never got there; a canvas that cannot be read gets the plain pause.
-async function waitForPuzzle(challenge: FrameLocator, deadline: number, signal: AbortSignal): Promise<boolean> {
+async function waitForPuzzle(
+  page: Page,
+  challenge: FrameLocator,
+  deadline: number,
+  signal: AbortSignal,
+): Promise<boolean> {
   const until = Math.min(deadline, Date.now() + PUZZLE_READY_MS)
   const grid = ((await attempt(() => challenge.locator(".task-image").count())) ?? 0) > 1
   let last: string | number | undefined
@@ -437,7 +336,7 @@ async function waitForPuzzle(challenge: FrameLocator, deadline: number, signal: 
         ),
       )
     } else {
-      const sample = await readCanvasSample(challenge, 8)
+      const sample = await readCanvasSample(page, challenge, 8, until)
       if (!sample) {
         if (last === undefined && since === 0) {
           await sleep(1200, signal)
@@ -517,16 +416,16 @@ async function performVisionAnswer(
   challenge: FrameLocator,
   frame: Locator,
   frameAtShot: Box,
-  area: Box,
   answer: Exclude<VisionAnswer, { type: "unsupported" }>,
   signal: AbortSignal,
+  deadline: number,
 ): Promise<"staged" | "unstaged"> {
   // The model saw the window where the image was taken; follow it if it moved since.
   const now = await attempt(() => frame.boundingBox())
   const dx = now && now.width > 0 ? now.x - frameAtShot.x : 0
   const dy = now && now.width > 0 ? now.y - frameAtShot.y : 0
   const origin = { x: frameAtShot.x + dx, y: frameAtShot.y + dy }
-  const box = { ...area, x: area.x + dx, y: area.y + dy }
+  const box = { ...frameAtShot, x: origin.x, y: origin.y }
   const at = (point: { x: number; y: number }) => ({
     x: box.x + point.x * box.width,
     y: box.y + point.y * box.height,
@@ -551,7 +450,7 @@ async function performVisionAnswer(
     const elements = await draggableBoxes(challenge)
     let pieces: (ClientRect | undefined)[] = elements.length ? local.map((point) => snapToBox(point, elements)) : []
     if (!elements.length) {
-      const sample = await readCanvasSample(challenge, 2)
+      const sample = await readCanvasSample(page, challenge, 2, deadline)
       pieces = sample ? locatePieces(sample, local, sample.frameWidth).map((piece) => piece?.box) : []
     }
     const grabs = answer.moves.map((_, index) => {
@@ -676,8 +575,9 @@ async function solveHcaptchaVision(
       console.log("[hcaptcha] vision: no visual challenge to solve")
       return false
     }
+    await attempt(() => frame.scrollIntoViewIfNeeded({ timeout: Math.max(1, Math.min(2000, left())) }))
     // Images fade in after the canvas appears; a puzzle that stays blank is replaced.
-    if (!(await waitForPuzzle(challenge, deadline, signal))) {
+    if (!(await waitForPuzzle(page, challenge, deadline, signal))) {
       if (await solved()) {
         console.log("[hcaptcha] solved via vision ✓")
         return true
@@ -701,10 +601,6 @@ async function solveHcaptchaVision(
     )
       .replace(/\s+/g, " ")
       .trim()
-    // Grids and puzzles with examples go as a screenshot of the window; other canvas
-    // puzzles as the canvas itself. `box` is the area the model's coordinates refer to.
-    const grid = ((await attempt(() => challenge.locator(".task-image").count())) ?? 0) > 1
-    const canvasShot = grid || !instruction ? undefined : await readCanvasImage(challenge)
     await attempt(() => frame.scrollIntoViewIfNeeded({ timeout: Math.max(1, Math.min(2000, left())) }))
     const frameBox = await attempt(() => frame.boundingBox())
     if (
@@ -715,39 +611,24 @@ async function solveHcaptchaVision(
       frameBox.width * frameBox.height > MAX_HCAPTCHA_PIXELS
     )
       return false
-    const image =
-      canvasShot?.image ??
-      (await attempt(() =>
-        page.screenshot({
-          clip: frameBox,
-          type: "jpeg",
-          quality: 85,
-          scale: "css",
-          timeout: Math.max(1, Math.min(5000, left())),
-        }),
-      ))
+    const image = await attempt(() =>
+      page.screenshot({
+        clip: frameBox,
+        type: "jpeg",
+        quality: 85,
+        scale: "css",
+        timeout: Math.max(1, Math.min(5000, left())),
+      }),
+    )
     if (!image || image.byteLength > MAX_VISION_IMAGE_BYTES) {
       console.log("[hcaptcha] vision: challenge window could not be captured")
       return false
     }
-    const box = canvasShot
-      ? {
-          x: frameBox.x + canvasShot.rect.left,
-          y: frameBox.y + canvasShot.rect.top,
-          width: canvasShot.rect.width,
-          height: canvasShot.rect.height,
-        }
-      : frameBox
-
     const answer = await askVision(
       image,
       "image/jpeg",
-      canvasShot ? VISION_SYSTEM_CANVAS : VISION_SYSTEM,
-      canvasShot
-        ? `Instruction: "${instruction}". Solve it.`
-        : instruction
-          ? `Instruction shown: "${instruction}". Solve it.`
-          : "Solve this challenge.",
+      VISION_SYSTEM,
+      instruction ? `Instruction shown: "${instruction}". Solve it.` : "Solve this challenge.",
       signal,
       Math.min(VISION_CALL_MAX_MS, left() - 3000),
     )
@@ -764,7 +645,7 @@ async function solveHcaptchaVision(
           : answer.tiles.length
     console.log(`[hcaptcha] vision screen ${screen}: ${answer.type} x${size} for "${instruction.slice(0, 80)}"`)
 
-    if ((await performVisionAnswer(page, challenge, frame, frameBox, box, answer, signal)) === "unstaged") {
+    if ((await performVisionAnswer(page, challenge, frame, frameBox, answer, signal, deadline)) === "unstaged") {
       console.log(`[hcaptcha] vision screen ${screen}: the widget did not take the answer, requesting another`)
       await refreshChallenge(challenge, deadline, signal)
       continue
@@ -801,28 +682,10 @@ async function isChecked(checkbox: FrameLocator, waitMs = 0): Promise<boolean> {
     .catch(() => false)
 }
 
-// Identifies the puzzle image currently drawn, to notice when the challenge moves on.
-// Reads the canvas when it can; otherwise compares screenshots of it.
+// Notice a new rendered puzzle without depending on canvas readback permissions.
 async function canvasSignature(page: Page, challenge: FrameLocator, timeoutMs: number): Promise<string | undefined> {
-  if (timeoutMs <= 0) return
-  const deadline = Date.now() + timeoutMs
-  const sample = await readCanvasSample(challenge, 8)
-  if (sample) return `px:${summarizeCanvas(sample).signature}`
-  const canvas = challenge.locator("canvas").first()
-  if (!((await attempt(() => canvas.count())) ?? 0)) return
-  const box = await attempt(() => canvas.boundingBox({ timeout: Math.max(1, Math.min(2000, deadline - Date.now())) }))
-  if (!box || !(box.width > 0 && box.height > 0) || box.width * box.height > MAX_HCAPTCHA_PIXELS) return
-  const shot = await attempt(() =>
-    page.screenshot({
-      clip: box,
-      type: "png",
-      scale: "css",
-      timeout: Math.max(1, Math.min(2000, deadline - Date.now())),
-    }),
-  )
-  return shot && shot.byteLength <= MAX_VISION_IMAGE_BYTES
-    ? `shot:${createHash("sha1").update(shot).digest("hex")}`
-    : undefined
+  const sample = await readCanvasSample(page, challenge, 8, Date.now() + Math.max(0, timeoutMs))
+  return sample ? `px:${summarizeCanvas(sample).signature}` : undefined
 }
 
 // After a submit, waits until the widget is checked (true), or the challenge shows a

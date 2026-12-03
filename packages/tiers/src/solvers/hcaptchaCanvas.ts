@@ -1,7 +1,7 @@
 // Pixel analysis for hCaptcha's canvas challenges.
 //
-// The challenge frame draws every puzzle on one canvas. The solver reads it back as a
-// sampled RGBA image (every `step`-th canvas pixel) and uses these helpers to tell when
+// The solver samples a compositor screenshot of the challenge canvas as an
+// RGBA image (every `step`-th rendered pixel) and uses these helpers to tell when
 // the puzzle has actually rendered, to notice when it changes, and to correct the start
 // point of a drag: a vision model names roughly where a piece is, and the piece itself
 // is the nearest compact blob of saturated colour or strong edges around that point.

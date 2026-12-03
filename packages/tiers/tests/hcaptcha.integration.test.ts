@@ -52,7 +52,12 @@ browserTests("hCaptcha with owned browser fixtures", () => {
     await browser?.close()
   })
 
-  async function fixture(kind: "checkbox" | "click" | "drag" | "grid", accept = true, tileFails = false) {
+  async function fixture(
+    kind: "checkbox" | "click" | "drag" | "grid",
+    accept = true,
+    tileFails = false,
+    delayPaint = false,
+  ) {
     calls = 0
     grid = kind === "grid"
     tilesReleased = false
@@ -71,15 +76,19 @@ browserTests("hCaptcha with owned browser fixtures", () => {
     }
     answer =
       kind === "drag"
-        ? { type: "drag", moves: [{ from: [167, 725], to: [800, 250] }] }
+        ? { type: "drag", moves: [{ from: [260, 490], to: [640, 300] }] }
         : kind === "grid"
           ? { type: "grid", tiles: [1, 3] }
-          : { type: "click", points: [[500, 500]] }
+          : { type: "click", points: [[460, 400]] }
     context = await browser.newContext({ viewport: { width: 900, height: 700 } })
     context.setDefaultTimeout(5000)
     serveFixture = async (request) => {
       const url = new URL(request.url)
       let body: string
+      if (url.pathname === "/paint-ready") {
+        await tilesPending
+        return new Response("ready")
+      }
       if (url.pathname === "/tile.svg") {
         if (tileFails) return new Response("Missing tile", { status: 404 })
         await tilesPending
@@ -102,17 +111,19 @@ browserTests("hCaptcha with owned browser fixtures", () => {
         .draggable { position:absolute;left:120px;top:230px;width:30px;height:30px;background:red; }
         .button-submit { position:absolute;left:300px;top:400px;background:rgb(120,120,120); }
       </style><div class="prompt-text">Select the fixture target</div>
+      ${delayPaint ? '<div style="position:absolute;left:80px;top:100px;width:300px;height:200px;background:linear-gradient(90deg,red,blue,green,yellow)"></div>' : ""}
       ${kind === "grid" ? `<div style="position:absolute;top:100px">${Array.from({ length: 3 }, () => '<div class="task-image"><div class="image"></div></div>').join("")}</div>` : '<canvas width="600" height="400"></canvas>'}
       ${kind === "drag" ? '<div class="draggable"></div>' : ""}
       <button class="button-submit">Skip</button><button class="refresh button">Refresh</button>
       <script>
-        window.submissions = 0; window.refreshes = 0;
+        document.body.dataset.submissions = '0'; document.body.dataset.refreshes = '0';
         const submit = document.querySelector('.button-submit');
         function stage() { ${accept ? "submit.textContent = 'Verify'; submit.style.backgroundColor = 'rgb(20,120,220)'" : ""} }
         const canvas = document.querySelector('canvas');
         if (canvas) {
           const ctx = canvas.getContext('2d');
-          for (let x=0;x<600;x++) { ctx.fillStyle = 'hsl('+x+',80%,50%)'; ctx.fillRect(x,0,1,400); }
+          const paint = () => { for (let x=0;x<600;x++) { ctx.fillStyle = 'hsl('+x+',80%,50%)'; ctx.fillRect(x,0,1,400); } };
+          ${delayPaint ? "fetch('/paint-ready').then(paint)" : "paint()"};
           canvas.onclick = event => { if (Math.abs(event.offsetX-150)<10 && Math.abs(event.offsetY-100)<10) stage() };
         }
         const selected = new Set();
@@ -123,8 +134,8 @@ browserTests("hCaptcha with owned browser fixtures", () => {
         const piece = document.querySelector('.draggable');
         if (piece) piece.onmousedown = () => { grabbed = true };
         document.onmouseup = event => { if(grabbed && Math.abs(event.clientX-320)<10 && Math.abs(event.clientY-150)<10) stage(); grabbed = false };
-        submit.onclick = () => { window.submissions++; if(submit.textContent === 'Verify') parent.postMessage('solved','*') };
-        document.querySelector('.refresh').onclick = () => { window.refreshes++ };
+        submit.onclick = () => { document.body.dataset.submissions = String(Number(document.body.dataset.submissions) + 1); if(submit.textContent === 'Verify') parent.postMessage('solved','*') };
+        document.querySelector('.refresh').onclick = () => { document.body.dataset.refreshes = String(Number(document.body.dataset.refreshes) + 1) };
       </script>`
       else
         body = `<!doctype html><style>body{height:2400px}iframe{border:0}</style>
@@ -171,9 +182,23 @@ browserTests("hCaptcha with owned browser fixtures", () => {
       expect(calls).toBe(1)
       expect(prematureCall).toBeFalse()
       const challenge = page.frameLocator('iframe[src*="frame=challenge"]')
-      expect(await challenge.locator("body").evaluate(() => (window as any).submissions)).toBe(1)
+      expect(await challenge.locator("body").getAttribute("data-submissions")).toBe("1")
     }, 30_000)
   }
+
+  test("waits for canvas paint even with a colourful example underneath", async () => {
+    const page = await fixture("click", true, false, true)
+    const solving = solveHcaptcha(page, 25_000)
+    await page
+      .frameLocator('iframe[src*="frame=challenge"]')
+      .locator("canvas")
+      .waitFor({ state: "visible", timeout: 10_000 })
+    await Bun.sleep(4000)
+    expect(calls).toBe(0)
+    releaseTiles()
+    expect(await solving).toBeTrue()
+    expect(calls).toBe(1)
+  }, 30_000)
 
   test("does not submit a grid answer ignored by the widget", async () => {
     const page = await fixture("grid", false)
@@ -181,11 +206,8 @@ browserTests("hCaptcha with owned browser fixtures", () => {
     expect(await solveHcaptcha(page, 15_000)).toBeFalse()
     expect(calls).toBeGreaterThan(0)
     expect(
-      await page
-        .frameLocator('iframe[src*="frame=challenge"]')
-        .locator("body")
-        .evaluate(() => (window as any).submissions),
-    ).toBe(0)
+      await page.frameLocator('iframe[src*="frame=challenge"]').locator("body").getAttribute("data-submissions"),
+    ).toBe("0")
   }, 20_000)
 
   test("does not send unloaded grid tiles to the model", async () => {
