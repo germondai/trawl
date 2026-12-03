@@ -2,14 +2,14 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js"
 import { PoolExhaustedError } from "@trawl/browser"
 import { type OrchestratorDeps, RequestValidationError, ScrapeError, scrape } from "@trawl/tiers"
-import type { ScrapeRequest, ScrapeResult } from "@trawl/types"
+import type { CapturedRequest, ScrapeRequest, ScrapeResult } from "@trawl/types"
 import { Elysia } from "elysia"
 import * as z from "zod/v4"
 import pkg from "../../package.json"
 import { MCP_ALLOWED_ORIGINS } from "../config"
-import { getDeps, getPool, publicEgress } from "../deps"
+import { getDeps, getPool, publicEgress, validatePublicUrl } from "../deps"
 import { type MetricsStore, metrics } from "../metrics"
-import { assertPublicHttpUrl, parsePublicHttpUrl } from "../outbound-policy"
+import { parsePublicHttpUrl } from "../outbound-policy"
 import { extractPage, pageMetadata as metadata, READ_MAX_CHARACTERS, readPage } from "../pageContent"
 import { extractionOptionsShape, prepareExtractionRequest, readOptionsShape } from "../pageContent/options"
 import { runLoggedScrape } from "../requestLogging"
@@ -35,7 +35,8 @@ type McpScrapeInput = Pick<
   | "detectWaf"
   | "redirectChain"
 >
-type RunScrape = (input: McpScrapeInput) => Promise<ScrapeResult>
+type RequestContext = Pick<CapturedRequest, "parameters"> & { operation: Exclude<CapturedRequest["operation"], "eval"> }
+type RunScrape = (input: McpScrapeInput, context?: RequestContext) => Promise<ScrapeResult>
 
 interface McpRouteOptions {
   allowedOrigins?: string[]
@@ -135,15 +136,15 @@ function createServer(poolReady: () => boolean, runScrape: RunScrape, metricsSto
     },
   )
 
-  const runSafe = async (input: McpScrapeInput) => {
+  const runSafe = async (input: McpScrapeInput, context?: RequestContext) => {
     const started = Date.now()
     let scraperStarted = false
     try {
-      await assertPublicHttpUrl(input.url)
+      await validatePublicUrl(input.url)
       if (!poolReady()) throw new Error("Browser pool initializing, retry in a few seconds")
       scraperStarted = true
-      const result = await runScrape(input)
-      await assertPublicHttpUrl(result.url)
+      const result = await runScrape(input, context)
+      await validatePublicUrl(result.url)
       return result
     } catch (error) {
       if (!scraperStarted) {
@@ -254,7 +255,7 @@ function createServer(poolReady: () => boolean, runScrape: RunScrape, metricsSto
     },
     async ({ format = "markdown", maxCharacters = MCP_HTML_MAX_CHARS, ...input }) => {
       try {
-        const result = await runSafe(input)
+        const result = await runSafe(input, { operation: "read", parameters: { ...input, format, maxCharacters } })
         const { text, ...structuredContent } = readPage(result, { format, maxCharacters })
         return { content: [{ type: "text", text }], structuredContent: { ...structuredContent, content: text } }
       } catch (error) {
@@ -296,6 +297,10 @@ function createServer(poolReady: () => boolean, runScrape: RunScrape, metricsSto
             ...(render === undefined ? {} : { render }),
             ...(waitForSelector ? { contentWaitForSelector: waitForSelector } : {}),
           }),
+          {
+            operation: "extract",
+            parameters: { ...input, render, contentWaitForSelector: waitForSelector, itemSelector, fields, maxItems },
+          },
         )
         const extracted = extractPage(result, { itemSelector, fields, maxItems })
         return {
@@ -419,7 +424,11 @@ function createServer(poolReady: () => boolean, runScrape: RunScrape, metricsSto
   return server
 }
 
-export function runMcpScrape(input: McpScrapeInput, deps: OrchestratorDeps = getDeps()): Promise<ScrapeResult> {
+export function runMcpScrape(
+  input: McpScrapeInput,
+  deps: OrchestratorDeps = getDeps(),
+  context?: RequestContext,
+): Promise<ScrapeResult> {
   return runLoggedScrape(
     "mcp",
     input,
@@ -433,6 +442,13 @@ export function runMcpScrape(input: McpScrapeInput, deps: OrchestratorDeps = get
       networkProxy: deps.networkProxy ?? ((upstream?: string) => publicEgress.proxyFor(upstream)),
     },
     scrape,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    context,
   )
 }
 
@@ -440,7 +456,7 @@ export function mcpRoute({
   allowedOrigins = MCP_ALLOWED_ORIGINS,
   poolReady = () => Boolean(getPool()),
   metricsStore = metrics,
-  runScrape = runMcpScrape,
+  runScrape = (input, context) => runMcpScrape(input, undefined, context),
 }: McpRouteOptions = {}) {
   const origins = new Set(allowedOrigins)
   const handle = async (request: Request): Promise<Response> => {

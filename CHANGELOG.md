@@ -7,6 +7,169 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Add system, light and dark app appearance preferences, including native window and Android system bar appearance.
+- Keep smooth scrolling enabled for regular trackpad gestures while isolating horizontal predictive navigation.
+- Keep predictive navigation previews stable through neutral, release and direction changes, with a small edge tolerance for trackpad drift.
+- Complete macOS predictive navigation when a swipe is released past halfway, animating the remaining distance.
+- Add a local health API latency benchmark to the CLI.
+- Present log severity and component labels in a consistent bracketed style in the interactive CLI and clear the temporary server startup message on completion.
+
+### Added
+
+- Add named CLI server profiles, a persistent default and per-command server selection with `--server` or `TRAWL_SERVER`.
+
+- Add interactive headless runtime installation, update and removal through the CLI. Automatic downloads verify the matching GitHub release archive before activation.
+
+- Let the desktop new-request button and page-search handle snap back after dragging, with optional synthesized pickup and release sounds, also used for request tabs. Use the same synthesized sound style for drag, sidebar and overlays.
+
+- Add a desktop workspace context menu for navigation, page search, refresh, and copying selected text.
+
+- Play a rising sound during the hold-to-quit gesture when interface sounds are enabled.
+- Adjust desktop interface zoom with Cmd/Ctrl+= and Cmd/Ctrl+- or from App settings. The header menu offers zoom, reset and page search.
+
+- Add interaction sounds and native haptic feedback for Android and compatible Mac trackpads, with independent controls in App settings.
+- Give light tactile feedback at Android scroll boundaries, on request-tab reordering, and when a macOS trackpad history preview reaches its edge. Preview both directions during macOS trackpad swipes.
+
+- Preview previous app pages during Android Predictive Back and restore the current page when the gesture is cancelled.
+
+- Add instance-scoped Cloudflare, Google, Quad9 and AdGuard DNS-over-HTTPS presets plus custom IP/TCP or HTTPS servers for direct HTTP and browser traffic, including Android. Preserve upstream-proxy DNS, public-only address checks and inherited defaults.
+- Localize desktop and Android interfaces in English, Czech, Slovak, Polish, German and French. Default to System with English fallback; bundle offline catalogs, flags, locale-aware formatting, native menu/notification labels and language-reactive error messages while preserving technical names and user content.
+- Add a localized contextual app tour across responsive pages, with highlighted controls, safe viewport positioning, persistent navigation actions, scrollable explanations and reopening from App settings or the command palette. Avoid transient card jumps while switching tour steps.
+- Retain measured request execution spans, tier/escalation reasons, session ownership and optional eval-input captures under existing authenticated retention limits. Refresh session activity automatically and support server-side pagination with compatibility for older instances.
+- Keep request summaries above detail tabs, show captured headers and cookies in their own views, and group HTML, Markdown, Raw and screenshots under Response. Use shared replay/copy actions, consistent code blocks and stable dialog dimensions.
+- Add phone bottom navigation with a raised New request action, one header actions menu, compact Logs filters/footer and a save bar above navigation. Keep Android TV on the desktop layout and restrict setting categories to the selected runtime's capabilities.
+- Add reversible desktop trackpad history gestures, workspace find, request-tab drag/keyboard ordering, type-to-focus search/URL entry and mobile pull-to-refresh with a dedicated indicator. Coordinate drawer dragging with scrolling and keep tooltips above the workspace.
+- Add preset/custom DNS controls, filesystem pickers, file/directory drops, truncated setting hints and a two-state sidebar toggle. Recognize customized resource profiles without changing unrelated environment overrides.
+- Keep Android server execution in a private foreground-service process with bounded same-app Binder control, restoration without reopening the Activity, optional live activities and preserved Stop/Restart actions. Remove unused notification boot/wake declarations and narrow camera FileProvider sharing.
+- Prepare signed desktop updates and Android update downloads with package/version/signing checks, explicit system installation, progress and release-feed tooling. Add optional Xiaomi Focus/HyperIsland support with standard-notification fallback; release-feed publication remains a release task.
+- Preserve dark macOS application branding and proportional window resizing between displays. Track generated frontend changes for every native target to prevent stale packaged Android interfaces.
+
+- Apply distinct browser-tag colors and shared explanatory tooltips, including explicit catalog metadata for Deprecated and Nightly. Keep experimental or deprecated builds out of Latest and Recommended selection.
+
+- Add Android arm64-v8a and armeabi-v7a builds with a native HTTP/System WebView runtime, private authenticated local API, bounded history and a foreground server/task notification with Stop/Restart actions.
+- Keep native workbench requests running when the app enters the background and send system completion/error notifications for background requests and desktop browser downloads.
+
+- Queue additional browser downloads behind three active slots and expose a floating progress/cancel panel on other desktop pages. Resume interrupted pinned archives on retry, clean explicitly cancelled downloads, and prune abandoned download/staging data after 24 hours when idle.
+- List unsupported and unknown managed browser installations with removal controls while preventing their activation.
+
+- Show browser download progress and measured time estimates in each version row, with cancellation, up to three background downloads, navigation persistence and completion/error toasts. Keep server lifecycle controls available and stage active-version repairs for explicit application after stopping.
+- Render the configured Quit shortcut as keycaps and prioritize Escape cancellation over nested controls and shortcut recording.
+
+- Simplify desktop browser management to automatically detected TRAWL installations in fixed managed folders. Remove external linking, directory selection and import controls; leave previously linked files untouched.
+- Show Offline for stopped local logs and identify only the local connection with a small monitor icon.
+- Keep multiple managed Camoufox builds with per-version install, activation, repair and removal. Preserve existing active builds during additional installations and include stored versions in resource accounting.
+- Add resource profile previews and reversible draft changes for Standard and Economy. Preserve browser pool size, listener and cache configuration; remove High performance and saved Custom presets without changing existing environment overrides.
+
+- Add saved connection editing with token preservation/replacement/removal and confirmed deletion. Combine desktop/runtime storage accounting into one row, support uploads and file drops directly in multipart value fields, and extend smooth wheel scrolling to nested app views.
+- Keep offline HTML previews visible when a page hides its document root until JavaScript runs, while retaining hidden child content and the existing script/network isolation.
+
+- Include dialogs, settings categories and request tabs in desktop Back/Forward navigation while keeping Ctrl-Tab for main pages and text undo/redo unchanged. Focus confirmation actions on opening and allow arrow keys to switch dialog actions.
+- Add managed capture cleanup and metrics journal cleanup, a binary-body file drop zone, and isolated HTML previews that retain supported page styles while blocking scripts and network resources.
+
+- Add a desktop command palette for pages, actions, instances and server settings, with an editable Command/Control-K shortcut that preserves existing custom bindings.
+
+- Add a Retina macOS installer background with TRAWL branding and drag-to-Applications layout. Use application tooltips throughout desktop controls and align all three macOS window controls during titlebar relayouts.
+
+- Add tray instance selection and scoped Open/Start-Stop/Restart shortcuts, Ctrl-Tab page cycling, and keyboard shortcut recording with keycap previews and Escape cancellation. Stabilize page transitions and request-dialog geometry, center empty sessions, animate the sidebar wordmark and hide macOS window controls while the mobile menu is open.
+
+- Add editable desktop keyboard shortcuts with conflict checks and native menu synchronization, Command-N requests and a Lenis preference. Clarify tray Start/Stop/Restart actions, add Server settings to tray, and refine sidebar order/header, full-height Sessions, category scrolling and instance popover alignment.
+
+- Add configurable macOS quit gestures and Dock/menu bar visibility, native settings/page shortcuts, Lenis pane scrolling and pagination scroll-to-top. Center sidebar navigation, align preference controls and improve session search, status and creation.
+
+- Refine desktop sidebar spacing and grouping, translucent headers, responsive request filters, centered search actions and request dialogs. Add capacity gauges, period-wide response maxima, a single tray server toggle and App settings with Command-comma. Extend the verified macOS arm64 browser catalog with Camoufox 156 builds .33, .36 and .39.
+
+- Add request-history search, filters, sorting and centered pagination, colored/filterable logs with scroll-aware following, and visible saved request inputs with copy/replay actions. Refine desktop tabs, settings, sidebar spacing, centered translucent headers and transitions.
+- Support Camoufox 156.0.1-beta.32 alongside the default 152 build on macOS Apple Silicon, and import compatible existing installations through bounded copying and verified security resources.
+
+- Add desktop request pagination, request-first inspector tabs with bounded diagnostic metadata, and a tabbed request editor. Improve settings search and expiring links, modal sizing, sidebar alignment, mouse history navigation and guarded macOS hold-to-quit. Omit the unused Node SQLite fallback from the bundled Bun runtime.
+
+- Add bounded request draft tabs, reset confirmation, direct links to individual settings, a supported-browser catalog and optional privacy-limited usage sharing with a separate aggregate collector. Keep reporting disabled and unconfigured by default.
+- Use small request/HTML capture defaults for desktop-owned instances with authenticated observability, preserve explicit opt-outs and default new desktop profiles to continuing in the tray.
+
+- Add opt-in JSON request capture beside saved responses, using the same private storage quota and retention. Show saved inputs in desktop request details and open them in the workbench for review before replay, preserving existing drafts.
+- Add desktop session management, automatically loaded session choices, grouped navigation, a sidebar keyboard shortcut, local CPU/RAM and storage inspection, and measured browser installation/removal progress.
+- Add opt-in authenticated inspection of existing browser pages, bounded single/live desktop previews and explicit headed debug sessions using the separate configured pool. Preserve page ownership, viewport profiles and normal session cleanup.
+- Add optional bounded request HTML/screenshots, authenticated artifact downloads and offline desktop previews. Keep capture disabled by default, preserve HTTP-only execution and make saved content independent of later target availability.
+- Add a desktop request workbench using the native client, with JSON bodies, sessions, output helpers, bounded authenticated native transport, explicit cancellation semantics and links to retained request details. Keep instance drafts in memory and bound response/diagnostic previews.
+- Add opt-in authenticated instance settings, paginated request history with durable IDs, and independent request/log SSE streams. The unpublished SDK and desktop support live metadata, read-only remote settings and bounded reconnectable subscriptions; existing dashboard routes remain available.
+- Prepare the unpublished CLI, standalone native runtime and Tauri desktop application for v2, with shared configuration, verified browser setup, local lifecycle controls and remote dashboard connections.
+- Add grouped, searchable desktop settings and a framed workspace with a collapsible sidebar. Add managed browser status, repair, compatible version updates and uninstall while preserving settings/history and rejecting active browser replacement.
+- Add guarded desktop page history, a stable animated sidebar, bundled Urbanist, DOM-aligned macOS window controls, display-aware frame restoration and generation-scoped startup recovery. Preserve tray WebView destruction and prevent placeholder configuration from being saved during startup.
+- Add interactive desktop activity inspection, a browser-capacity breakdown, copyable instance addresses and request metadata details without recording response content. Overview previews the five latest requests with a Show all action opening Requests.
+- Add typed dashboard metrics to the client. Native distributions remain in development; platform validation and signing are required before release.
+
+### Changed
+
+- Integrate the v1.13.0 proxy replay, redirect and queued-session fixes, official Docker browser launcher and release CI while preserving managed native browser selection.
+
+- Refresh compatible dependencies for Nuxt, native Rust components, Android Gradle tooling, Redis, and nginx. CLI and SDK start at version 1.0.0.
+- Clarify requested upstream proxy use in scrape logs and keep exhaustive incomplete WAF-provider details at debug level.
+
+
+- Use `com.trawltools.trawl` as the native application ID. Android installs this build separately from previews using the former ID.
+
+- Move website and documentation URLs to trawltools.com and prepare the SDK and CLI under the @trawltools npm scope.
+
+- Expose and validate session cache health and CAPTCHA metrics in the SDK while accepting responses from older servers.
+
+- Hide the native menu bar on Linux and Windows and integrate Windows window controls into the TRAWL workspace header.
+
+- Open verified Android update links in the browser and remove the in-app APK installer permission.
+
+- Refresh Bun, frontend, cryptography, Tauri, native HTTP/parser, Go and Android dependencies with their lockfiles. Use Bun 1.4.5, Rust 1.100.0 and nginx 1.31.9; retain browser/compiler and Android toolchain compatibility pins and preserve Mozilla certificate trust during the Reqwest migration.
+- Label the default verified browser Recommended and the latest supported platform build Latest. Replace browser storage navigation with cache-retention information and confirmed download-cache cleanup that keeps installed browsers and works while the server runs.
+- Keep Escape-cancelled Quit holds cancelled until shortcut release, including repeated delivery of the held quit key.
+
+- Save connection order without global loading or server refresh and remove empty browser confirmation bodies. Allow Escape to cancel hold-to-quit immediately after shortcut release.
+
+- Add separate saved-connection edit dialogs, local instance renaming and shared instance ordering across the app and numbered tray menu. Group metrics and journals in storage accounting. Use consistent custom scrollbars with hover expansion and platform overlay idle behavior, and display configured shortcuts as tooltip keycaps.
+- Refresh desktop page data in place, retaining content, filters, drafts and scroll position while reading fresh data. Replace section refresh controls with the main action, dismiss popovers and selects before Back navigation without reopening them on Forward, round setting highlights at card edges, and cancel pending Quit gestures with Escape.
+
+- Center sidebar branding within its full header, align request-table checkboxes and managed-storage labels/actions, and add links from storage entries to their management pages. Open target headers immediately and add input examples with a shorter Bulk toggle.
+
+- Tighten Requests pagination spacing, align the sidebar divider with the pane header, and use disabled cursors consistently. Unify request-tab styling, move editor help into a popover, and add editable Key/Value/Description rows with bulk/raw modes, URL-encoded/multipart file bodies, binary uploads, GraphQL, HTTP-only Basic/Bearer/API-key target authentication and isolated HTML response previews. Preserve exact target bytes, isolate target credentials, strip credential headers on cross-origin redirects and check older-instance capabilities. Add file-manager actions and confirmed cleanup for managed storage. Keep open macOS windows in the Dock and Command-Tab when menu-bar-only visibility is selected, restoring background visibility on close.
+- Center desktop pane titles over translucent headers, group shortcut settings into App and Tray with compact keycaps, and animate New request above the settings save bar. Add Command-Up/Down group navigation in the command palette and preserve its highlighted item through unchanged status polls.
+- Use Command-S for desktop Start/Stop, Command-B for the sidebar and Command-Shift-R for Restart; add editable Command-1–9 tray instance shortcuts. Migrate the previous sidebar default while preserving custom bindings. Keep the logo inside the collapsing sidebar, move its Search divider above the trigger, size shortcut recorders to their keycaps, fill stopped Requests like Overview, and show the palette sidebar icon.
+- Keep tray instance selection in the background when the window is closed, and gray the tray logo while the local server is stopped. Center the stopped Overview in a full-height card and move smooth scrolling to the end of Application behavior.
+
+### Fixed
+
+- Preserve managed-browser certificate data and launcher selection when integrating v1.13.0. Align shared vision settings and secret redaction, Nuxt dependencies, and the documented Android build toolchain.
+- Accept dotted session IDs in `/v1`, native session APIs, MCP and the TypeScript client for hostname-based FlareSolverr clients (#310).
+- Reject recognized HTTP 200 access-denied and automated-access verification pages across HTTP and browser tiers.
+- Return known Cloudflare origin failures promptly instead of treating them as solvable challenges.
+- Stop stale DataDome answers after document navigation and preserve successful submission-triggered navigation.
+- Report persistent provider challenges without asserting a datacenter IP diagnosis.
+
+
+- Center the Windows workspace header and distinguish the server stop action from the window controls. Brand the Windows installer and keep request helper processes hidden on Windows.
+
+- Record local server startup milestones in the process log. Check only the active browser before starting the engine.
+
+- Report the packaged CLI version and keep Debian and AppImage updater entries separate.
+
+- Start the Linux desktop shell when WebKitGTK advertises Android compatibility in its user agent.
+
+- Finish macOS startup while its window is hidden, avoiding a visibility/readiness deadlock, keep native controls available on the recovery screen, and preserve the tray when closing an unprepared window unless quitting is configured.
+- Keep the app tour aligned when asynchronous content moves its target, preserve its step across Android backgrounding, and reveal the workspace after a fresh startup/resume snapshot instead of intermediate server and metrics states.
+- Compact phone request headings into one row with icon actions, separate Android WebView descriptions from their connection action, keep managed-storage entries on one row when space permits, and tighten application-update spacing.
+- Check Android application feeds directly without consuming the GitHub Releases API quota, distinguish missing feeds from access/rate-limit errors, and preserve branded Finder layout when packaging macOS DMGs in CI mode.
+- Include the shared configuration catalog in both Docker API runtime variants so the server can initialize DNS and instance settings.
+- Respect Android system bars, display cutouts and keyboard insets, and let Back dismiss the keyboard first. Keep foreground services independent of the recent-app task, restore controls when reopening it, expose Android background/battery settings, and inset the transparent launcher mark on a dark adaptive background.
+- Close mobile navigation menus on Back without reopening them when returning to an earlier page.
+
+- Cancel a held macOS Quit gesture from Escape key state even when a system shortcut consumes the Escape event; keep cancellation latched until the held shortcut is released.
+
+- Animate desktop scrollbar thumbs without changing their bounds, keep the Logs footer height stable, and use consistent columns for live events and process logs. Make saved instance addresses clickable in the system browser and identify Local/Remote connections.
+
+- Keep sidebar icons clear of scrollbars in short windows, improve small-screen menu layout and footer spacing, center its logo, and place Close on the right. Start the main scrollbar below the header, compact shortcut recorders, synchronize sidebar brand motion, and correlate macOS window drags with their original active-window mouse gesture.
+- Distinguish managed browser warmup from a failed startup, retain readiness through native status queries and avoid launching a management subprocess on each startup poll. Preserve the transparent Dock logo on macOS.
+- Wait through a closing control-status connection after acknowledged local-server shutdown so tray Restart can complete reliably.
+- Wait for the managed API to finish initialization before reporting startup success in the CLI and desktop. Preserve actionable native startup errors and keep initializing processes protected by the lifecycle lock.
+- Route the desktop application's native Quit command through unsaved-settings confirmation and owned-server cleanup, matching tray Quit behavior.
+- Restore desktop macOS window-control alignment after completed native titlebar layouts, including live corner resizing, without correcting individual buttons mid-layout.
+- Allow container clients to reach managed loopback instances through the exact Docker and OrbStack host aliases while retaining cross-origin browser and Host validation.
+
 ## [1.13.0] - 2026-12-03
 
 ### Added

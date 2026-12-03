@@ -1,0 +1,12 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "desktop-theme",
+  "description": "Apply the user's appearance preference to the local desktop window.",
+  "platforms": ["macOS", "linux", "windows"],
+  "windows": ["main"],
+  "permissions": [
+    "core:window:allow-set-theme",
+    "core:window:allow-set-background-color",
+    "core:webview:allow-set-webview-background-color"
+  ]
+}

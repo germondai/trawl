@@ -10,7 +10,7 @@ useSchemaOrg([
     name: "TRAWL",
     description,
     applicationCategory: "DeveloperApplication",
-    operatingSystem: "Linux, Docker",
+    operatingSystem: "macOS, Windows, Linux, Android",
     license: "https://www.gnu.org/licenses/agpl-3.0.html",
     author: {
       "@type": "Person",
@@ -33,6 +33,7 @@ useSchemaOrg([
     <main id="main-content" tabindex="-1">
       <HeroSection />
       <EcosystemBanner />
+      <AppsSection />
       <StatsBar />
       <FeaturesGrid />
       <TierFlow />

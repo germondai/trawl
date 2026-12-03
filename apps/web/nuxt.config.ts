@@ -3,6 +3,8 @@ import { siteDescription as description, siteTitle as title } from "./app/utils/
 export default defineNuxtConfig({
   compatibilityDate: "2026-06-23",
 
+  runtimeConfig: { public: { docsUrl: "https://docs.trawltools.com" } },
+
   modules: ["@nuxt/fonts", "@nuxtjs/color-mode", "@nuxtjs/seo", "@vueuse/motion/nuxt"],
 
   alias: {
@@ -27,7 +29,7 @@ export default defineNuxtConfig({
   },
 
   site: {
-    url: "https://trawl.germondai.com",
+    url: "https://trawltools.com",
     name: "TRAWL",
     description,
     defaultLocale: "en",
@@ -89,7 +91,7 @@ export default defineNuxtConfig({
         siteName: "TRAWL",
         separator: "-",
       },
-      link: [{ rel: "icon", type: "image/png", sizes: "512x512", href: "/favicon.png" }],
+      link: [{ rel: "icon", type: "image/png", sizes: "512x512", href: "/trawl-mark.png" }],
     },
   },
 })

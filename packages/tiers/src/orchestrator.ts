@@ -4,6 +4,7 @@ import type {
   BlockedEvidence,
   CaptchaOutcome,
   Cookie,
+  ExecutionStage,
   ScrapeRequest,
   ScrapeResult,
   SessionData,
@@ -35,7 +36,9 @@ import {
   requireContentTypeForBody,
   sanitizeHeaders,
 } from "./utils/sanitize"
+import { prepareTargetRequest } from "./utils/targetRequest"
 import { tier1UserAgent } from "./utils/tier1Transport"
+import { traceStage } from "./utils/trace"
 import { snapshotWafEvidence, type WafEvidence, wafUnavailable } from "./utils/waf"
 
 // Bounds how many distinct proxies a single request will try per tier before giving up -
@@ -79,8 +82,11 @@ export interface AcquireOptions {
 }
 
 export interface OrchestratorDeps {
+  observePage?: CaptureOptions["observePage"]
+  captureHistory?: CaptureOptions["historySnapshot"]
   signal?: AbortSignal
   sessions?: BrowserSessions
+  requestId?: string
   acquireBrowser(domain: string, budgetMs?: number, options?: AcquireOptions): Promise<BrowserHandle>
   releaseBrowser(handle: BrowserHandle): void
   loadSession(domain: string): Promise<SessionData | undefined>
@@ -97,8 +103,10 @@ export interface OrchestratorDeps {
   defaultMaxTimeout?: number
   externalCaptcha?: ExternalCaptchaOptions
   onTierAttempt?: (result: TierResult) => void
+  onStage?: (stage: ExecutionStage) => void
   validateOutboundUrl?: (url: string) => Promise<void>
   networkProxy?: (upstream?: string) => Promise<string>
+  directNetworkProxy?: (upstream?: string) => Promise<string>
   // Resolves the host a plain HTTP fetch of a URL ends on, for the crossed-landing guard.
   // Only consulted for requests that set `ignoreCertificateErrors`; defaults to a real
   // fetch through the same egress the scrape used.
@@ -148,6 +156,23 @@ export async function scrape(
   runners: OrchestratorRunners = {},
 ): Promise<ScrapeResult> {
   const started = Date.now()
+  if (deps.onStage) {
+    const observed =
+      <Args extends unknown[], Result>(tier: number, run: (...args: Args) => Promise<Result>) =>
+      (...args: Args) =>
+        traceStage("tier", () => run(...args), deps.onStage, tier)
+    runners = {
+      ...runners,
+      tier1: observed(1, runners.tier1 ?? runTier1),
+      tier2: observed(2, runners.tier2 ?? runTier2),
+      tier3: observed(3, runners.tier3 ?? runTier3),
+      tier4: observed(
+        4,
+        runners.tier4 ??
+          (async (...args: Parameters<typeof runTier4>) => (await import("./tiers/4")).runTier4(...args)),
+      ),
+    }
+  }
   req = { ...req, detectWaf: deps.wafDetectionEnabled !== false && (req.detectWaf ?? Boolean(deps.detectWaf)) }
   const budget = new RequestBudget(req.maxTimeout ?? deps.defaultMaxTimeout ?? 60_000, deps.signal)
   const attempts: TierResult[] = []
@@ -236,6 +261,8 @@ async function scrapeWithinBudget(
   observeResponse?: (evidence: WafEvidence & { tier: TierResult["tier"] }) => void,
 ): Promise<ScrapeResult> {
   const totalStart = Date.now()
+  const target = prepareTargetRequest(req)
+  req = { ...req, url: target.url }
   const namedSession = req.sessionId ? deps.sessions?.options(req.sessionId) : undefined
   if (req.sessionId && !deps.sessions) throw new RequestValidationError("Browser sessions are unavailable", 503)
   if (namedSession) {
@@ -251,7 +278,9 @@ async function scrapeWithinBudget(
     req = { ...req, proxy: namedSession.proxy, ignoreCertificateErrors: namedSession.ignoreCertificateErrors }
   }
   const networkProxy =
-    deps.networkProxy ?? (req.sessionId ? deps.sessions?.publicNetworkProxy(req.sessionId) : undefined)
+    deps.networkProxy ??
+    (req.sessionId ? deps.sessions?.publicNetworkProxy(req.sessionId) : undefined) ??
+    deps.directNetworkProxy
   const maxTimeout = req.maxTimeout ?? deps.defaultMaxTimeout ?? 60_000
   // A MITM write gets one HTTP attempt even when the deployment skips Tier 0.
   const proxyHttpOnly = deps.trustedProxyHeaders && !isSafeHttpMethod(req.method ?? "GET")
@@ -283,6 +312,8 @@ async function scrapeWithinBudget(
   // run one at a time, so they always land on the attempt that produced them.
   let pendingCaptchas: CaptchaOutcome[] = []
   const capture: CaptureOptions = {
+    historySnapshot: deps.captureHistory,
+    observePage: deps.observePage,
     captchaOutcomes: (outcomes) => pendingCaptchas.push(...outcomes),
     networkProxy,
     anubisDetected: false,
@@ -316,15 +347,24 @@ async function scrapeWithinBudget(
     mhtml: req.mhtml,
   }
 
-  const sanitizedHeaders = deps.trustedProxyHeaders ? proxySanitizeHeaders(req.headers) : sanitizeHeaders(req.headers)
+  const sanitizedHeaders = {
+    ...(deps.trustedProxyHeaders ? proxySanitizeHeaders(req.headers) : sanitizeHeaders(req.headers)),
+  }
+  if (target.credential) {
+    for (const name of Object.keys(sanitizedHeaders))
+      if (name.toLowerCase() === target.credential.name.toLowerCase()) delete sanitizedHeaders[name]
+    sanitizedHeaders[target.credential.name] = target.credential.value
+  }
   if (deps.trustedProxyHeaders && sanitizedHeaders) {
     delete sanitizedHeaders.host
     delete sanitizedHeaders["content-length"]
   }
-  requireContentTypeForBody(sanitizedHeaders, Boolean(req.body))
+  requireContentTypeForBody(sanitizedHeaders, Boolean(target.body))
   const proxyAuthorization = deps.trustedProxyHeaders ? sanitizedHeaders?.authorization : undefined
   const privateRequest =
-    importedCookies || Boolean(deps.trustedProxyHeaders && (sanitizedHeaders?.cookie || proxyAuthorization))
+    Boolean(req.targetAuth) ||
+    importedCookies ||
+    Boolean(deps.trustedProxyHeaders && (sanitizedHeaders?.cookie || proxyAuthorization))
   const browserHeaders = deps.trustedProxyHeaders ? sanitizeHeaders(req.headers) : sanitizedHeaders
   if (deps.trustedProxyHeaders && sanitizedHeaders?.cookie) {
     const secure = new URL(req.url).protocol === "https:"
@@ -427,7 +467,7 @@ async function scrapeWithinBudget(
                 req.proxy as string,
                 browserHeaders,
                 req.method,
-                req.body,
+                target.body,
                 deps.validateOutboundUrl,
                 req.screenshot,
                 sessionCapture,
@@ -440,7 +480,7 @@ async function scrapeWithinBudget(
                 namedSession?.proxy,
                 browserHeaders,
                 req.method,
-                req.body,
+                target.body,
                 deps.validateOutboundUrl,
                 req.screenshot,
                 sessionCapture,
@@ -477,6 +517,7 @@ async function scrapeWithinBudget(
         }
       },
       Boolean(deps.networkProxy),
+      deps.requestId,
     )
   }
 
@@ -535,9 +576,7 @@ async function scrapeWithinBudget(
     const clientUserAgent =
       (deps.trustedProxyHeaders && sanitizedHeaders?.["user-agent"]) || tier1UserAgent(tier1Fingerprint.userAgent)
     const tier1Runner = runners.tier1 ?? runTier1
-    const tier1NetworkProxy = deps.networkProxy
-      ? await budget.run(async () => deps.networkProxy?.(tier1Proxy))
-      : undefined
+    const tier1NetworkProxy = networkProxy ? await budget.run(async () => networkProxy(tier1Proxy)) : undefined
     const fetchHttp = (userAgent: string, jar?: HttpSessionCookies) => {
       const boundedReplay = Boolean(jar) && !httpReplayPost
       const httpTimeout = boundedReplay
@@ -547,7 +586,7 @@ async function scrapeWithinBudget(
         req.url,
         { ...sanitizedHeaders, "User-Agent": userAgent },
         req.method,
-        req.body,
+        target.body,
         tier1Proxy,
         deps.validateOutboundUrl,
         ignoreCertificateErrors,
@@ -561,6 +600,7 @@ async function scrapeWithinBudget(
         observeResponse ? (evidence) => observeResponse({ ...evidence, tier: 1 }) : undefined,
         tier1NetworkProxy,
         deps.trustedProxyHeaders ? (proxyHttpOnly ? "response" : "redirects") : undefined,
+        target.credential?.name,
       )
     }
     let jar = httpSession
@@ -709,7 +749,7 @@ async function scrapeWithinBudget(
         remaining,
         browserHeaders,
         req.method,
-        req.body,
+        target.body,
         deps.validateOutboundUrl,
         req.screenshot,
         capture,
@@ -726,7 +766,7 @@ async function scrapeWithinBudget(
           maxTimeout - (Date.now() - totalStart),
           browserHeaders,
           req.method,
-          req.body,
+          target.body,
           deps.validateOutboundUrl,
           req.screenshot,
           capture,
@@ -814,7 +854,7 @@ async function scrapeWithinBudget(
           proxy3,
           browserHeaders,
           req.method,
-          req.body,
+          target.body,
           deps.validateOutboundUrl,
           req.screenshot,
           tier3Capture,
@@ -831,7 +871,7 @@ async function scrapeWithinBudget(
             proxy3,
             browserHeaders,
             req.method,
-            req.body,
+            target.body,
             deps.validateOutboundUrl,
             req.screenshot,
             tier3Capture,
@@ -931,7 +971,7 @@ async function scrapeWithinBudget(
         proxy4,
         browserHeaders,
         req.method,
-        req.body,
+        target.body,
         deps.validateOutboundUrl,
         req.screenshot,
         capture,
@@ -948,7 +988,7 @@ async function scrapeWithinBudget(
           proxy4,
           browserHeaders,
           req.method,
-          req.body,
+          target.body,
           deps.validateOutboundUrl,
           req.screenshot,
           capture,

@@ -33,7 +33,7 @@ function deps(minTier: 3 | 4): OrchestratorDeps {
 }
 
 async function request(d: OrchestratorDeps, runners: Runners, proxy: unknown = {}) {
-  const metrics = new MetricsStore(false)
+  const metrics = new MetricsStore(true, ":memory:", true)
   const app = v1Route({
     poolReady: () => true,
     cookieFallback: false,
@@ -49,7 +49,13 @@ async function request(d: OrchestratorDeps, runners: Runners, proxy: unknown = {
         body: JSON.stringify({ cmd: "request.get", url: target, maxTimeout: 10000, proxy }),
       }),
     )
-    return { status: response.status, body: await response.json() }
+    const requestId = response.headers.get("x-trawl-request-id")
+    return {
+      status: response.status,
+      body: await response.json(),
+      requestId,
+      history: metrics.request(requestId ?? ""),
+    }
   } finally {
     metrics.close()
   }
@@ -166,5 +172,7 @@ test("/v1 fails closed when every configured proxy is cooling down", async () =>
   })
   expect(result.status).toBe(503)
   expect(result.body.message).toBe("proxy-connection-failed")
+  expect(result.requestId).toBeTruthy()
+  expect(result.history).toMatchObject({ id: result.requestId, statusCode: 503, source: "flaresolverr" })
   expect(called).toBe(false)
 })

@@ -22,6 +22,7 @@ Requirements depend on the workspace:
 - **API and shared packages:** Bun 1.4.5 is the runtime and package manager.
 - **Web and docs:** Node.js 26.14.0 runs the Nuxt and VitePress build tools; Bun installs dependencies.
 - **Integration tests:** Docker provides Redis and the Linux browser environment.
+- **Native preview:** Rust and Go build the standalone runtime; Tauri additionally needs the platform's WebView development libraries. See [native development](packages/runtime/README.md) and [desktop setup](apps/desktop/README.md).
 
 The scraper service runs on Bun. Its Docker runtime does not require Node.js.
 
@@ -37,7 +38,10 @@ then seeds its writable cache at startup. The browser bundle can stay read-only;
 adds `CAMOUFOX_GEOIP_AUTO_UPDATE=0`, set by both images so browser restarts keep
 using the bundled data without requiring a network refresh. Local managed installs
 retain automatic GeoIP updates.
-The web workspace uses TypeScript 6.0.3 because vue-tsc
+Managed native installations retain `camoufox-js` 0.13.0 for the catalogued legacy
+builds. The runtime selects that launcher explicitly; Docker and other direct API
+launches use the official launcher by default.
+Web and desktop workspaces use TypeScript 6.0.3 because vue-tsc
 needs its JavaScript compiler API; the API and shared packages use TypeScript 7.
 
 Docker builds the native PoW solver with Rust 1.100.1 and checks its protocol vectors
@@ -45,6 +49,21 @@ and runtime ABI. It builds the offline WAF worker with Go 1.27.4. Rod requires `
 removed in `got` 0.43.0, and the constructor API removed in `fetchup` 0.4.0; keep
 `got` at 0.42.4 and `fetchup` at 0.3.0. The module retains Go 1.26 as its minimum
 language version.
+
+Native dependency maintenance also covers the four Cargo lockfiles and Android's
+Gradle dependencies. The current native toolchain is Rust 1.100.0. Reqwest 0.13
+keeps the bundled Mozilla root certificates through an explicit client builder;
+it does not switch API, update or DNS requests to platform certificate trust.
+JNI 0.22 callbacks borrow their environment explicitly and retain global Java
+references behind `Arc` while background calls are pending.
+
+Android uses Kotlin 2.4.21, Gradle 9.7.0 and AGP 9.3.1. Keep the Tauri 2 legacy
+DSL opt-outs until its Android template supports the replacement DSL. Newer
+AGP 9.5.2 and Gradle 9.9.2 are outside Kotlin 2.4.21's fully supported range;
+see the [Kotlin compatibility matrix](https://kotlinlang.org/docs/gradle-configure-project.html).
+The Android Jackson BOM aligns the mapper and Tauri's JSON-org module on the
+latest 2.x line. Tauri's `Invoke` constructor exposes the `com.fasterxml.jackson`
+mapper type; Jackson 3 uses a different package and is not a drop-in replacement.
 
 ```bash
 git clone https://github.com/germondai/trawl.git
@@ -75,11 +94,13 @@ We use [Biome](https://biomejs.dev/) for both:
 bun run check       # read-only format, lint, and import-order check
 bun run fix         # apply safe Biome fixes and formatting
 bun run typecheck   # typecheck TypeScript workspaces, including browser/tier tests
-bun run build       # production-build the web and docs apps
+bun run build       # build SDK, CLI, desktop frontend, web and docs
 bun run verify      # full release gate: check, types, tests, and builds
 ```
 
 CI runs `bun run verify` on every PR.
+
+Native work also uses the five-target `Native distributions` workflow. Local commands are `bun run build:native` and `bun run dev:desktop`; they do not publish anything. Check disk and memory before native builds and keep `CARGO_BUILD_JOBS=2` on shared development machines. The SDK/CLI npm namespace and public native releases remain pending.
 
 ### Browser integration tests
 

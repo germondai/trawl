@@ -6,7 +6,12 @@ import { solvePageCaptchas } from "../solvers"
 import { hasBaxiaNcWidget, solveBaxiaNc } from "../solvers/baxiaNc"
 import { waitForBaxiaNavigation } from "../utils/baxiaWait"
 import { reportBlocked } from "../utils/blockedEvidence"
-import { captureBrowserDocument, waitForBrowserLoad } from "../utils/browserCapture"
+import {
+  captureBrowserDocument,
+  captureHistorySnapshot,
+  observeBrowserPage,
+  waitForBrowserLoad,
+} from "../utils/browserCapture"
 import { persistentBrowserWall } from "../utils/browserWall"
 import { widgetOutcomes } from "../utils/captchaOutcomes"
 import { attachPageCapture, type CaptureOptions } from "../utils/capture"
@@ -62,7 +67,7 @@ async function runBrowserTierTask<T extends 3 | 4>(
   proxyUrl?: string,
   extraHeaders?: Record<string, string>,
   method?: string,
-  body?: string,
+  body?: string | Buffer<ArrayBuffer>,
   validateOutboundUrl?: OutboundUrlValidator,
   screenshot?: boolean,
   capture: CaptureOptions = {},
@@ -84,6 +89,7 @@ async function runBrowserTierTask<T extends 3 | 4>(
       `tier${tier} context cleanup timed out`,
     ))
   let disown = () => {}
+  let stopObserving: (() => void) | undefined
   // Request captures and overrides must not outlive their operation on a kept page.
   const pageTeardowns: Array<() => unknown> = []
   try {
@@ -103,6 +109,7 @@ async function runBrowserTierTask<T extends 3 | 4>(
       await context.addCookies(normalizeInputCookies(capture.cookies, url))
     }
     const page = capture.sessionPage ?? (await context.newPage())
+    if (capture.observePage) stopObserving = observeBrowserPage(page, tier, handle, capture, budget)
     const storageRestore =
       !capture.sessionPage && capture.sessionStorage?.size
         ? await restoreSessionStorage(page, capture.sessionStorage)
@@ -358,6 +365,8 @@ async function runBrowserTierTask<T extends 3 | 4>(
 
     captured ??= await captureResponse(mainResponse.response)
 
+    if (capture.historySnapshot) await captureHistorySnapshot(page, tier, capture, budget, shot)
+
     return {
       tier,
       status: "success",
@@ -388,6 +397,7 @@ async function runBrowserTierTask<T extends 3 | 4>(
             : String(err),
     }
   } finally {
+    stopObserving?.()
     if (capture.sessionPage) {
       for (const teardown of pageTeardowns) await Promise.resolve(teardown()).catch(() => {})
     }

@@ -16,6 +16,46 @@ const deps = (): OrchestratorDeps => ({
 })
 
 describe("request logging", () => {
+  test("nested scraping reuses an overflowed outer observation without duplicate starts", async () => {
+    const store = new MetricsStore(true, ":memory:", true)
+    const held = Array.from({ length: 256 }, (_, index) =>
+      store.startRequest(`held-${index}`, "native", "https://owned.example"),
+    )
+    const finish = store.startRequest("overflowed-outer", "flaresolverr", "https://owned.example")
+    const output = spyOn(console, "log").mockImplementation(() => {})
+    try {
+      await runLoggedScrape(
+        "flaresolverr",
+        { url: "https://owned.example" },
+        deps(),
+        async () => ({
+          url: "https://owned.example",
+          html: "ok",
+          cookies: [],
+          userAgent: "fixture",
+          statusCode: 200,
+          tier: 1,
+          sessionCached: false,
+          timings: [],
+          totalMs: 1,
+        }),
+        "overflowed-outer",
+        store,
+        undefined,
+        finish,
+      )
+      const starts = store.events
+        .snapshot(500)
+        .entries.filter(({ data }) => data.type === "started" && data.request.id === "overflowed-outer")
+      expect(starts).toHaveLength(1)
+      expect(store.history().activeTruncated).toBe(false)
+    } finally {
+      output.mockRestore()
+      finish?.()
+      for (const release of held) release?.()
+      store.close()
+    }
+  })
   test("logs WAF metadata and records provider metrics on success and failure", async () => {
     const store = new MetricsStore()
     const lines: string[] = []
@@ -390,4 +430,47 @@ describe("request logging", () => {
     }
     expect(applyDomainProfile(req).skipHttp).toBeUndefined()
   })
+})
+
+test("real HTTP scraping records measured tier spans and verification", async () => {
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: () => new Response("Measured response", { headers: { "content-type": "text/plain" } }),
+  })
+  const store = new MetricsStore(true, ":memory:", true)
+  try {
+    const result = await runLoggedScrape(
+      "native",
+      { url: `http://127.0.0.1:${server.port}/`, maxTier: 1, detectWaf: false },
+      {
+        acquireBrowser: async () => {
+          throw Error("HTTP request must not acquire a browser")
+        },
+        releaseBrowser: () => {},
+        loadSession: async () => undefined,
+        saveSession: async () => {},
+        invalidateSession: async () => {},
+      },
+      undefined,
+      "measured-request",
+      store,
+      undefined,
+      undefined,
+      undefined,
+    )
+    expect(result.statusCode).toBe(200)
+    const entry = store.request("measured-request")
+    if (!entry) throw Error("Request was not retained")
+    expect(
+      entry.diagnostics?.stages?.some(
+        (stage) => stage.kind === "tier" && stage.tier === 1 && stage.status === "success",
+      ),
+    ).toBe(true)
+    expect(entry.diagnostics?.verification?.every((check) => check.status === "passed")).toBe(true)
+    expect(store.snapshot(60).requests).toBe(1)
+  } finally {
+    store.close()
+    server.stop(true)
+  }
 })

@@ -1,4 +1,4 @@
-# @trawl/client
+# @trawltools/client
 
 A typed HTTP client for TRAWL's native API. Uses ofetch and standard Web APIs in
 Node.js 22+, Bun, Deno 2 and modern browsers. Both ESM and CommonJS exports include
@@ -12,16 +12,16 @@ The first npm publication is a separate release step. From the repository root:
 bun install --frozen-lockfile
 bun --cwd packages/client build
 npm pack ./packages/client --ignore-scripts
-npm install ./trawl-client-0.1.0.tgz
+npm install ./trawltools-client-1.0.0.tgz
 ```
 
-After publication, install with `npm install @trawl/client`, `bun add @trawl/client`
-or `deno add npm:@trawl/client`.
+After publication, install with `npm install @trawltools/client`, `bun add @trawltools/client`
+or `deno add npm:@trawltools/client`.
 
 ## Scrape
 
 ```ts
-import { Trawl } from "@trawl/client"
+import { Trawl } from "@trawltools/client"
 
 const trawl = new Trawl({ baseURL: "http://localhost:8191" })
 const page = await trawl.scrape({
@@ -63,9 +63,18 @@ String bodies are forwarded unchanged and still need an explicit target
 Content-Type when non-empty. Use strings for form-encoded, XML or other raw text.
 FormData, binary buffers, streams and other non-plain objects are not automatically
 encoded; unsupported or unserializable bodies reject with TypeError before sending.
-The native HTTP API continues to receive a string body; this convenience belongs
-to the SDK. Constructor headers authenticate the API connection, separately from
+The native HTTP API receives a string body; this convenience belongs
+to the SDK. For explicit binary input, send a canonical base64 string with
+`bodyEncoding: "base64"` and a target Content-Type. POST supports browser replay;
+other binary methods require `maxTier: 1` without browser state. Check the instance
+capabilities before using this feature. Constructor headers authenticate the API connection, separately from
 the target headers in the scrape options.
+
+Target Basic, Bearer and API-key authentication use `targetAuth` with explicit
+`maxTier: 1`, independently of constructor `apiKey`. Browser sessions, imported
+cookies, skipHttp and screenshots cannot be combined with target Auth. Header
+credentials are stripped on cross-origin redirects, and authenticated requests
+do not share clearance sessions. See the native API reference for the union and limits.
 
 ## Read, extract and browser helpers
 
@@ -180,7 +189,7 @@ immediate cancellation on the server. Automatic retries are disabled for every m
 ## Errors and instance information
 
 ```ts
-import { TrawlError } from "@trawl/client"
+import { TrawlError } from "@trawltools/client"
 
 try {
   await trawl.scrape({ url: "https://example.com", blockedEvidence: true })
@@ -207,3 +216,41 @@ JSON API. Core SDK operations target TRAWL 1.9.1 and newer. The new `read()` and
 `extract()` endpoints require the server changes currently under Unreleased;
 earlier releases return HTTP 404. The client does not silently repeat the operation
 through another endpoint.
+
+## Dashboard metrics
+
+```ts
+const snapshot = await trawl.metrics(60)
+console.log(snapshot.requests, snapshot.averageMs)
+```
+
+The server must have its dashboard enabled. Supply its dashboard token as `apiKey` when required. Supported ranges in minutes: 15, 60, 1440, 10080, 43200. Keep credentials in backend code; frontend connections need an appropriate authenticated proxy.
+
+`maximumMs`, when supplied by a compatible metrics endpoint, is the longest request in the selected period, including rows outside the recent-event preview.
+
+## Instance observability
+
+The unpublished client also supports `capabilities()`, read-only `settings()`,
+`requests.list()` / `requests.get()` / `requests.events()` and
+`logs.list()` / `logs.events()`. These require compatible server support and the
+appropriate observability token. Stream iterators accept an AbortSignal and replay
+cursor, report reset events explicitly, and close when the caller exits the iterator.
+See the instance observability API reference for replay and retention limits.
+
+When `capabilities().requestQuery` is true, `requests.list({ page: 2, limit: 20,
+search: 'example.test', source: 'native', result: 'success', tier: 3,
+sort: 'slowest' })` searches the retained history and returns a filtered `total`.
+Use `before` separately for cursor pagination on older instances.
+
+When `capabilities().captures` is true, `requests.captures(id)` returns saved-content
+metadata and `requests.artifact(id, 'html' | 'screenshot' | 'request', { signal })` downloads its
+bytes. Capture is opt-in on the server. Downloads are bounded to 8 MiB with a 15-second
+default deadline and no retries. Treat saved HTML as untrusted; these methods do not
+render it or contact the target again.
+
+Existing-page inspection is separate from a new scrape: `browser.list()` returns
+observed operation/session main pages and `browser.preview(pageId, { signal })`
+returns a bounded JPEG of that page. The host must explicitly enable authenticated
+browser inspection. Previews do not acquire or navigate a browser. Visible sessions
+can use the existing `sessions.create({ headful: true, keepPage: true })` API when
+the host's separate headed pool and graphical environment support it.
