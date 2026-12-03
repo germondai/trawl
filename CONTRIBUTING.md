@@ -29,8 +29,8 @@ The browser workspace uses the official `camoufox` 0.5.9 launcher and Camoufox
 159.0-beta.43. Playwright Core stays at 1.62.1 because the launcher requires
 `<1.63`. The browser includes the eMudhra OneCRL revocations; the API images initialize
 those revocations before pooled use. A scoped Playwright patch preserves in-flight
-requests Firefox reports before navigation commits. Docker retains uBlock Origin
-1.75.0: the bundled 1.75.4 exceeds readiness budgets in 1 GiB test containers.
+requests Firefox reports before navigation commits. Docker uses Camoufox's bundled
+uBlock Origin and its packaged filter settings, including disabled filter auto-updates.
 Docker also bundles the launcher's GeoIP data, fingerprint model and fontconfig,
 then seeds its writable cache at startup. The browser bundle can stay read-only;
 `/tmp` (or the configured user cache) must remain writable. A small Bun patch
@@ -199,7 +199,7 @@ suite in browser smoke checks. Regular PRs keep the shorter suite. Run the CI
 workflow manually with `resource_tests` enabled for the same checks before
 preparing a release, or use `TRAWL_POOL_RESOURCE_TESTS=1 bash scripts/browser-smoke.sh trawl-smoke`
 with an already built image. The resource suite runs with a 1 GiB memory/swap
-limit; session and shutdown suites retain their existing 2 GiB limit.
+limit; session, shutdown, terminal-response and readiness suites use 2 GiB.
 
 External CAPTCHA integration tests use owned widgets, a local provider API fixture
 and real Camoufox. They never submit a paid task:
@@ -217,8 +217,9 @@ They do not establish live 2Captcha success rates.
 ### Docker browser smoke tests
 
 CI builds the standard runtime and exercises owned HTTP fixtures with a 1 GiB
-container limit, or 2 GiB for persistent session tests so the memory guard does
-not evict their contexts. These tests cover delayed JavaScript content, readiness
+container limit, or 2 GiB for session, shutdown, terminal-response and readiness
+suites. Readiness tests wait until the bundled ad blocker blocks an owned ad fixture
+and allows its control script before measuring page readiness. These tests cover delayed JavaScript content, readiness
 with ongoing traffic, raw text, redirects, and native/FlareSolverr sessions. They
 do not contact CAPTCHA providers or establish live bypass success rates.
 

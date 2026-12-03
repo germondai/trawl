@@ -33,8 +33,9 @@ do
   if [[ "$suite" == apps/api/src/browserSessions.integration.test.ts || "$suite" == apps/api/src/shutdown.integration.test.ts || "$suite" == apps/api/src/terminalResponses.integration.test.ts ]]; then
     memory_limit=2g
   fi
-  # Catch root-owned browser caches baked into runtime images.
+  # Ad-blocked readiness runs need headroom; also catch root-owned browser caches.
   if [[ "$suite" == packages/browser/tests/readiness.integration.test.ts ]]; then
+    memory_limit=2g
     runtime_user=1000:1000
   fi
   docker run --rm --user="$runtime_user" --memory="$memory_limit" --memory-swap="$memory_limit" --shm-size=256m \
