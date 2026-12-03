@@ -98,7 +98,7 @@ bun run build       # build SDK, CLI, desktop frontend, web and docs
 bun run verify      # full release gate: check, types, tests, and builds
 ```
 
-CI runs `bun run verify` on every PR.
+CI runs `bun run verify` on every PR. Workspace typechecks run sequentially to bound the combined memory use of the Nuxt applications.
 
 Native work also uses the five-target `Native distributions` workflow. Local commands are `bun run build:native` and `bun run dev:desktop`; they do not publish anything. Check disk and memory before native builds and keep `CARGO_BUILD_JOBS=2` on shared development machines. The SDK/CLI npm namespace and public native releases remain pending.
 

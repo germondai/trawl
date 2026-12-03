@@ -14,7 +14,7 @@
     "format": "biome format . --write",
     "check": "biome check .",
     "fix": "biome check . --write",
-    "typecheck": "bun --filter '*' typecheck",
+    "typecheck": "bun run --sequential --filter '*' typecheck",
     "test": "bun test",
     "build": "bun --cwd packages/client build && bun --cwd packages/cli build && bun --cwd apps/desktop build && bun --cwd apps/web build && bun --cwd apps/docs build",
     "verify": "bun run check && bun --cwd packages/client build && bun run typecheck && bun run test && bun run build",
