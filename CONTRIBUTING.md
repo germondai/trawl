@@ -194,12 +194,21 @@ TRAWL_POOL_RESOURCE_TESTS=1 BROWSER_BLOCK_ADS=false BROWSER_HARDWARE_CONCURRENCY
 The fixtures simulate a challenge page; they do not establish live CAPTCHA
 success rates. Heavy browser workloads may require a larger memory limit.
 
-Release PRs from `dev` to `main` and release publishing include this resource
-suite in browser smoke checks. Regular PRs keep the shorter suite. Run the CI
-workflow manually with `resource_tests` enabled for the same checks before
-preparing a release, or use `TRAWL_POOL_RESOURCE_TESTS=1 bash scripts/browser-smoke.sh trawl-smoke`
-with an already built image. The resource suite runs with a 1 GiB memory/swap
-limit; session, shutdown, terminal-response and readiness suites use 2 GiB.
+PRs run formatting, typechecks, tests, builds and packed-client checks. Branch
+pushes do not repeat CI. Full browser checks run once in the release pipeline,
+including resource tests, on the built standard AMD64 image with Bun and wreq.
+Both standard and baseline images are built once for AMD64 and ARM64, then checked
+with non-root/read-only startup and `/v1` fixtures. Only their tested digests are
+promoted to versioned and rolling tags after every build and check succeeds.
+Baseline-only publishing uses the same pipeline and tests its AMD64 image instead.
+
+Nightly builds test the built standard AMD64 image; scheduled runs skip an unchanged
+dev commit when a published nightly or stable image already contains both platform
+revisions. Existing images are retagged by digest; manual runs can rebuild them.
+Run CI manually with `resource_tests` enabled for the full browser suite, or use
+`TRAWL_POOL_RESOURCE_TESTS=1 bash scripts/browser-checks.sh trawl-smoke` with an
+already built image. Resource tests run once, with a 1 GiB memory/swap limit;
+session, shutdown, terminal-response and readiness suites use 2 GiB.
 
 External CAPTCHA integration tests use owned widgets, a local provider API fixture
 and real Camoufox. They never submit a paid task:

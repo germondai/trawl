@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Recheck eligible browser sessions when a `GET` or `HEAD` waits for a slot after a cache miss (#315).
 
 ### Changed
+- Run full browser verification once per release pipeline, build each image variant/platform once, and publish only tested digests. Avoid repeated branch-push CI and unchanged scheduled nightly builds.
 - Refresh compatible dependencies and build images, including Nuxt 4.7.1, Nuxt SEO 6.1.0, Node.js 26.14.0, Rust 1.100.1, Redis 8.12.0 and Nginx 1.31.10. Preserve the sitemap stylesheet when updating Nuxt SEO.
 - Migrate to the official `camoufox` 0.5.9 launcher and Camoufox 159.0-beta.43 while retaining compatible Playwright Core 1.62.1. Use Camoufox's bundled uBlock Origin and filter settings in Docker (#317). Preserve offline Docker startup, read-only browser data and early certificate revocation initialization.
 - Clarify requested upstream proxy use in scrape logs and keep exhaustive incomplete WAF-provider details at debug level.

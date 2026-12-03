@@ -31,6 +31,8 @@ do
   memory_limit=1g
   runtime_user=0:0
   if [[ "$suite" == packages/tiers/tests/hcaptcha.integration.test.ts ]]; then
+    # This isolated suite never loads Tier 1; the transport rerun adds no coverage.
+    if [[ "${TIER1_TRANSPORT:-bun}" == wreq ]]; then continue; fi
     docker run --rm --network none --read-only --tmpfs /tmp:rw,size=256m \
       --user=1000:1000 --memory=2g --memory-swap=2g --shm-size=256m --cpus=2 --pids-limit=512 \
       --ulimit nofile=1024:1024 --ulimit fsize=16777216:16777216 \

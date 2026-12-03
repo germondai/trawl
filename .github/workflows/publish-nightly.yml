@@ -35,13 +35,20 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      packages: write
     outputs:
       sha: ${{ steps.revision.outputs.sha }}
       short-sha: ${{ steps.revision.outputs.short-sha }}
+      published: ${{ steps.revision.outputs.published }}
     steps:
       - uses: actions/checkout@v7
         with:
           ref: dev
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
       - name: Resolve dev revision
         id: revision
         shell: bash
@@ -49,16 +56,39 @@ jobs:
           sha=$(git rev-parse HEAD)
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "short-sha=${sha:0:7}" >> "$GITHUB_OUTPUT"
+          published=false
+          if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
+            image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/trawl"
+            for tag in "nightly-${sha:0:7}" latest; do
+              if docker buildx imagetools inspect \
+                --format '{"digest":"{{.Manifest.Digest}}","images":{{json .Image}}}' \
+                "$image:$tag" > /tmp/nightly-image.json 2>/dev/null &&
+                jq -e --arg sha "$sha" '
+                  .images["linux/amd64"].config.Labels["org.opencontainers.image.revision"] == $sha and
+                  .images["linux/arm64"].config.Labels["org.opencontainers.image.revision"] == $sha
+                ' /tmp/nightly-image.json > /dev/null; then
+                digest=$(jq -r '.digest' /tmp/nightly-image.json)
+                [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+                docker buildx imagetools create -t "$image:nightly" -t "$image:nightly-${sha:0:7}" "$image@$digest"
+                published=true
+                break
+              fi
+            done
+          fi
+          echo "published=$published" >> "$GITHUB_OUTPUT"
 
   verify:
+    if: ${{ needs.revision.outputs.published != 'true' }}
     needs: revision
     permissions:
       contents: read
     uses: ./.github/workflows/ci.yml
     with:
       ref: ${{ needs.revision.outputs.sha }}
+      resource_tests: false
 
   build:
+    timeout-minutes: 45
     needs: [revision, verify]
     strategy:
       matrix:
@@ -107,12 +137,27 @@ jobs:
           file: apps/api/Dockerfile
           platforms: ${{ matrix.platform }}
           push: true
-          labels: ${{ steps.meta.outputs.labels }}
+          labels: |
+            ${{ steps.meta.outputs.labels }}
+            org.opencontainers.image.revision=${{ needs.revision.outputs.sha }}
           outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true
           cache-from: type=gha,scope=trawl-nightly-${{ matrix.platform }}
           cache-to: type=gha,scope=trawl-nightly-${{ matrix.platform }},mode=max
           secrets: |
             GITHUB_TOKEN=${{ secrets.GITHUB_TOKEN }}
+
+      - name: Test built runtime
+        env:
+          TEST_IMAGE: ${{ env.IMAGE }}@${{ steps.build.outputs.digest }}
+        run: |
+          docker pull "$TEST_IMAGE"
+          bash scripts/runtime-smoke.sh "$TEST_IMAGE"
+
+      - name: Test browser fixtures once
+        if: ${{ matrix.platform == 'linux/amd64' }}
+        env:
+          TEST_IMAGE: ${{ env.IMAGE }}@${{ steps.build.outputs.digest }}
+        run: bash scripts/browser-checks.sh "$TEST_IMAGE"
 
       - name: Export digest
         run: |
