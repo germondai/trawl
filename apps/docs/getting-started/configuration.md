@@ -218,8 +218,8 @@ not replace browser CAPTCHA solving or guarantee higher success. The addon adds
 native memory and worker threads. Select it for workloads that benefit from it.
 
 Proxy routing, TLS verification, request deadlines and encoded response bytes
-are preserved. Native cancellation stops the caller's read immediately, but native
-resources can remain until the original HTTP deadline. A rejected clearance replay
+are preserved. With node-wreq 3.2.2, cancelling a response also interrupts its pending
+native body read and releases the connection. A rejected clearance replay
 keeps its shorter HTTP deadline before browser fallback.
 
 The MITM listener's direct Tier 0 forwarding is unchanged. Set

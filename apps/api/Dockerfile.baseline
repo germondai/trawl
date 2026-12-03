@@ -77,7 +77,7 @@ RUN strip --strip-unneeded /opt/camoufox/camoufox /opt/camoufox/camoufox-bin \
  && find /opt/camoufox -type f \( -name '*.so*' -o -name 'firefox-bin' \) -exec strip --strip-unneeded {} +
 
 # Build against the baseline libc and generic CPU target for both image variants.
-FROM rust:1.100.0-slim-bookworm AS powsolve
+FROM rust:1.100.1-slim-bookworm AS powsolve
 WORKDIR /src
 COPY native/powsolve/ ./
 RUN cargo fetch --locked
