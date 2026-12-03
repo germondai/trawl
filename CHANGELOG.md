@@ -7,7 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Add opt-in hCaptcha image solving through an OpenAI-compatible vision model (`VISION_URL`, `VISION_MODEL`, `VISION_API_KEY`). Support click points, drag pieces and tile grids with bounded image/response sizes, rendered-image checks and confirmation that the widget accepted input. Keep checkbox and audio solving available without a vision model (#318).
+
 ### Fixed
+- Read hCaptcha puzzle pixels from bounded browser screenshots so canvas fingerprint protection cannot replace the solver's input with noise (#318).
 - Preserve in-flight page requests reported before navigation commits when waiting for JavaScript content.
 - Accept dotted session IDs in `/v1`, native session APIs, MCP and the TypeScript client for hostname-based FlareSolverr clients (#310).
 - Reject recognized HTTP 200 access-denied and automated-access verification pages across HTTP and browser tiers.
@@ -20,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Migrate to the official `camoufox` 0.5.9 launcher and Camoufox 159.0-beta.43 while retaining compatible Playwright Core 1.62.1. Use Camoufox's bundled uBlock Origin and filter settings in Docker (#317). Preserve offline Docker startup, read-only browser data and early certificate revocation initialization.
 - Clarify requested upstream proxy use in scrape logs and keep exhaustive incomplete WAF-provider details at debug level.
+- Click the hCaptcha checkbox at a human pace, with a pause capped by the remaining solve budget, off-centre aim and a held press. Scroll it into view and release held mouse input on cancellation.
 
 ## [1.12.0] - 2026-11-23
 

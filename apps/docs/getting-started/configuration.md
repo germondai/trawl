@@ -883,6 +883,59 @@ The API container already includes ffmpeg. Bare-metal installations must make `f
 `PATH` or set `FFMPEG_PATH`. These values are read only by CAPTCHA solving; ordinary scrapes do not
 contact the configured STT service. Treat `STT_API_KEY` as a secret and avoid committing it to `.env`.
 
+## CAPTCHA vision model
+
+hCaptcha image challenges (click the points, drag the piece, pick the tiles) have no audio or
+algorithmic path. TRAWL can hand them to a vision model you run or rent:
+
+| Variable         | Default | Purpose                                                            |
+| ---------------- | ------- | ------------------------------------------------------------------ |
+| `VISION_URL`     | -       | OpenAI-compatible chat completions endpoint that accepts images    |
+| `VISION_API_KEY` | -       | Optional bearer token sent only to `VISION_URL`                    |
+| `VISION_MODEL`   | -       | Model name sent to `VISION_URL`; required together with the URL    |
+
+```ini
+VISION_URL=https://openrouter.ai/api/v1/chat/completions
+VISION_API_KEY=sk-...
+VISION_MODEL=qwen/qwen3-vl-235b-a22b-instruct
+```
+
+- Both `VISION_URL` and `VISION_MODEL` must be set; otherwise the vision path stays off and the
+  hCaptcha solver keeps its checkbox and audio behaviour.
+- When the checkbox does not pass on its own, the solver waits until the puzzle has rendered and
+  stopped changing, then sends a screenshot of the challenge window with the instruction text.
+  Canvas analysis also uses rendered screenshots, so Camoufox's fingerprint-protected canvas
+  readback cannot replace the puzzle with noise. Browser fingerprint protections stay enabled.
+  The model answers with click points, drag moves or tile numbers on a 0-1000 grid.
+- TRAWL performs the answer with the browser mouse at a human pace (loose aim, held presses, short
+  pauses), corrects a drag's start point onto the nearest piece found in the canvas pixels, and
+  presses the challenge's own Next/Verify button one page at a time. If the widget still offers
+  Skip, the answer did not register: drags are retried from other points inside the piece, and
+  click answers (which would only toggle placed points off if repeated) request a new puzzle.
+- An answer the model marks as unsupported, a reply that is not valid JSON, or a puzzle that stays
+  blank requests a new challenge instead of guessing. At most eight challenge pages are attempted per
+  widget, and every model call is bounded by the remaining solver budget; a rate-limited endpoint
+  (HTTP 429/502/503/504) is retried with the same image while time remains. Audio is still tried
+  afterwards when the site offers it.
+- Decoded analysis images and screenshot areas are capped at 4,194,304 pixels. Encoded images sent to the
+  model are limited to 4 MiB and model responses to 512,000 bytes. Oversized or incomplete
+  data is rejected within the same solver budget; these limits need no extra configuration.
+- Success is the widget's checked state or a new `h-captcha-response` token on the page. A passed
+  widget does not bypass the site's own risk checks.
+- Before the first click, the solver pauses according to the time since page load and aims off
+  the checkbox's centre. The pause is capped at a quarter of the remaining solve budget.
+- Choose a model with good visual grounding (pointing at coordinates). Qwen-VL class models work
+  well; general chat models often name the right object but miss its position. Each page costs one
+  model call, typically 5-20 seconds, so budget `maxTimeout` accordingly.
+- Prefer a model without extended reasoning. "Thinking" variants spend 40 seconds or more per page,
+  which exhausts the solver budget; in testing they rarely answered within the 45-second call limit.
+- Replies are read leniently: JSON wrapped in prose or code fences, a bare list of points, a missing
+  `type`, or a click point that lost its `"y"` key are still understood. Anything else requests a
+  new puzzle.
+
+Screenshots of the challenge leave the host only when these variables are set. Treat
+`VISION_API_KEY` as a secret.
+
 ## Proxies
 
 ### `PROXY_URL`

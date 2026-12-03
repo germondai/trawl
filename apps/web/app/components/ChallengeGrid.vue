@@ -103,7 +103,7 @@ const challenges = [
   },
   {
     name: "hCaptcha",
-    local: "Auto-pass and audio where offered; no image-grid solver",
+    local: "Auto-pass, audio where offered, image challenges with a configured vision model",
     external: "No external catalogue entry",
     group: "CAPTCHA widgets",
     description: "Auto-pass, audio or an interactive image grid",

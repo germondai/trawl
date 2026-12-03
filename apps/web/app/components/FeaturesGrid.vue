@@ -40,7 +40,7 @@ const features = [
     title: "Built-in CAPTCHA solvers",
     badge: "local first",
     featured: false,
-    desc: "Turnstile, reCAPTCHA v2 audio, hCaptcha auto-pass/audio, GeeTest Slide, ALTCHA, Friendly Captcha and CAP. Support depends on the widget variant.",
+    desc: "Turnstile, reCAPTCHA v2 audio, hCaptcha auto-pass/audio/vision model, GeeTest Slide, ALTCHA, Friendly Captcha and CAP. Support depends on the widget variant.",
   },
   {
     icon: "↝",
