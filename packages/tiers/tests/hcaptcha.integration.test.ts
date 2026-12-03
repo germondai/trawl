@@ -1,8 +1,10 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test"
 import type { Page } from "patchright"
-import type { Browser, BrowserContext } from "playwright-core"
 import { launchAnubisBrowser } from "../../browser/tests/helpers/anubisBrowser"
 import { solveHcaptcha } from "../src/solvers/hcaptcha"
+
+type Browser = Awaited<ReturnType<typeof launchAnubisBrowser>>
+type BrowserContext = Awaited<ReturnType<Browser["newContext"]>>
 
 const browserTests = describe.skipIf(process.env.TRAWL_HCAPTCHA_TESTS !== "1")
 
