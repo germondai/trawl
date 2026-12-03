@@ -1,0 +1,189 @@
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test"
+import type { Page } from "patchright"
+import type { Browser, BrowserContext } from "playwright-core"
+import { launchAnubisBrowser } from "../../browser/tests/helpers/anubisBrowser"
+import { solveHcaptcha } from "../src/solvers/hcaptcha"
+
+const browserTests = describe.skipIf(process.env.TRAWL_HCAPTCHA_TESTS !== "1")
+
+browserTests("hCaptcha with owned browser fixtures", () => {
+  let browser: Browser
+  let context: BrowserContext
+  let server: ReturnType<typeof Bun.serve>
+  let calls = 0
+  let answer: object
+  let releaseTiles = () => {}
+  let tilesReleased = false
+  let grid = false
+  let prematureCall = false
+  const env = { VISION_URL: process.env.VISION_URL, VISION_MODEL: process.env.VISION_MODEL }
+
+  beforeAll(async () => {
+    browser = await launchAnubisBrowser(false)
+    server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(request) {
+        const body = (await request.json()) as { messages: { content: unknown }[] }
+        expect(JSON.stringify(body)).toContain("data:image/jpeg;base64,")
+        calls++
+        if (grid && !tilesReleased) prematureCall = true
+        return Response.json({ choices: [{ message: { content: JSON.stringify(answer) } }] })
+      },
+    })
+  }, 30_000)
+
+  afterEach(async () => {
+    releaseTiles()
+    await context?.close()
+    for (const [key, value] of Object.entries(env)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  })
+
+  afterAll(async () => {
+    server?.stop(true)
+    await browser?.close()
+  })
+
+  async function fixture(kind: "checkbox" | "click" | "drag" | "grid", accept = true, tileFails = false) {
+    calls = 0
+    grid = kind === "grid"
+    tilesReleased = false
+    prematureCall = false
+    const tilesPending = new Promise<void>((resolve) => {
+      releaseTiles = () => {
+        tilesReleased = true
+        resolve()
+      }
+    })
+    process.env.VISION_URL = `http://127.0.0.1:${server.port}/vision`
+    process.env.VISION_MODEL = "owned-fixture"
+    if (kind === "checkbox") {
+      delete process.env.VISION_URL
+      delete process.env.VISION_MODEL
+    }
+    answer =
+      kind === "drag"
+        ? { type: "drag", moves: [{ from: [167, 725], to: [800, 250] }] }
+        : kind === "grid"
+          ? { type: "grid", tiles: [1, 3] }
+          : { type: "click", points: [[500, 500]] }
+    context = await browser.newContext({ viewport: { width: 900, height: 700 } })
+    await context.route("**/*", async (route) => {
+      const url = new URL(route.request().url())
+      let body: string
+      if (url.pathname === "/tile.svg") {
+        if (tileFails) return route.abort()
+        await tilesPending
+        return route.fulfill({
+          contentType: "image/svg+xml",
+          body: '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="100" height="100" fill="blue"/></svg>',
+        })
+      }
+      if (url.pathname === "/widget")
+        body = `<!doctype html><button id="checkbox" aria-checked="false" style="width:40px;height:40px">Check</button><script>
+        const checkbox = document.querySelector('#checkbox');
+        checkbox.onclick = () => ${kind === "checkbox" ? "checkbox.setAttribute('aria-checked','true')" : "parent.postMessage('challenge','*')"};
+        onmessage = event => { if (event.data === 'solved') checkbox.setAttribute('aria-checked','true') };
+      </script>`
+      else if (url.pathname === "/challenge")
+        body = `<!doctype html><style>
+        body { margin:0; } canvas { position:absolute;left:80px;top:100px;width:300px;height:200px; }
+        .task-image { display:inline-block;width:90px;height:90px;margin:5px; }
+        .image { width:100%;height:100%;background-image:url('/tile.svg'); }
+        .draggable { position:absolute;left:120px;top:230px;width:30px;height:30px;background:red; }
+        .button-submit { position:absolute;left:300px;top:400px;background:rgb(120,120,120); }
+      </style><div class="prompt-text">Select the fixture target</div>
+      ${kind === "grid" ? `<div style="position:absolute;top:100px">${Array.from({ length: 3 }, () => '<div class="task-image"><div class="image"></div></div>').join("")}</div>` : '<canvas width="600" height="400"></canvas>'}
+      ${kind === "drag" ? '<div class="draggable"></div>' : ""}
+      <button class="button-submit">Skip</button><button class="refresh button">Refresh</button>
+      <script>
+        window.submissions = 0; window.refreshes = 0;
+        const submit = document.querySelector('.button-submit');
+        function stage() { ${accept ? "submit.textContent = 'Verify'; submit.style.backgroundColor = 'rgb(20,120,220)'" : ""} }
+        const canvas = document.querySelector('canvas');
+        if (canvas) {
+          const ctx = canvas.getContext('2d');
+          for (let x=0;x<600;x++) { ctx.fillStyle = 'hsl('+x+',80%,50%)'; ctx.fillRect(x,0,1,400); }
+          canvas.onclick = event => { if (Math.abs(event.offsetX-150)<10 && Math.abs(event.offsetY-100)<10) stage() };
+        }
+        const selected = new Set();
+        document.querySelectorAll('.task-image').forEach((tile, index) => tile.onclick = () => {
+          selected.add(index+1); if(selected.size === 2 && selected.has(1) && selected.has(3)) stage();
+        });
+        let grabbed = false;
+        const piece = document.querySelector('.draggable');
+        if (piece) piece.onmousedown = () => { grabbed = true };
+        document.onmouseup = event => { if(grabbed && Math.abs(event.clientX-320)<10 && Math.abs(event.clientY-150)<10) stage(); grabbed = false };
+        submit.onclick = () => { window.submissions++; if(submit.textContent === 'Verify') parent.postMessage('solved','*') };
+        document.querySelector('.refresh').onclick = () => { window.refreshes++ };
+      </script>`
+      else
+        body = `<!doctype html><style>body{height:2400px}iframe{border:0}</style>
+        <iframe src="http://hcaptcha.com/widget" style="position:absolute;left:40px;top:1300px;width:80px;height:80px"></iframe>
+        <iframe id="challenge" src="http://hcaptcha.com/challenge?frame=challenge" style="display:none;position:absolute;left:150px;top:1400px;width:500px;height:500px"></iframe>
+        <textarea name="h-captcha-response"></textarea><script>
+          onmessage = event => {
+            if(event.data === 'challenge') document.querySelector('#challenge').style.display = 'block';
+            if(event.data === 'solved') {
+              document.querySelector('iframe').contentWindow.postMessage('solved','*');
+              document.querySelector('textarea').value = 'owned-fixture-response-token-123456';
+            }
+          };
+        </script>`
+      return route.fulfill({ contentType: "text/html", body })
+    })
+    const page = await context.newPage()
+    await page.goto("http://trawl-fixture.test/", { waitUntil: "domcontentloaded" })
+    return page as unknown as Page
+  }
+
+  test("scrolls to an offscreen checkbox with vision disabled", async () => {
+    const page = await fixture("checkbox")
+    expect(await solveHcaptcha(page, 10_000)).toBeTrue()
+    expect(calls).toBe(0)
+  }, 15_000)
+
+  for (const kind of ["click", "drag", "grid"] as const) {
+    test(`registers ${kind} input before verification`, async () => {
+      const page = await fixture(kind)
+      const solving = solveHcaptcha(page, 25_000)
+      if (kind === "grid") {
+        await page
+          .frameLocator('iframe[src*="frame=challenge"]')
+          .locator(".task-image")
+          .first()
+          .waitFor({ state: "visible" })
+        await Bun.sleep(4000)
+        expect(calls).toBe(0)
+        releaseTiles()
+      }
+      expect(await solving).toBeTrue()
+      expect(calls).toBe(1)
+      expect(prematureCall).toBeFalse()
+      const challenge = page.frameLocator('iframe[src*="frame=challenge"]')
+      expect(await challenge.locator("body").evaluate(() => (window as any).submissions)).toBe(1)
+    }, 30_000)
+  }
+
+  test("does not submit a grid answer ignored by the widget", async () => {
+    const page = await fixture("grid", false)
+    releaseTiles()
+    expect(await solveHcaptcha(page, 15_000)).toBeFalse()
+    expect(calls).toBeGreaterThan(0)
+    expect(
+      await page
+        .frameLocator('iframe[src*="frame=challenge"]')
+        .locator("body")
+        .evaluate(() => (window as any).submissions),
+    ).toBe(0)
+  }, 20_000)
+
+  test("does not send unloaded grid tiles to the model", async () => {
+    const page = await fixture("grid", true, true)
+    expect(await solveHcaptcha(page, 15_000)).toBeFalse()
+    expect(calls).toBe(0)
+  }, 20_000)
+})

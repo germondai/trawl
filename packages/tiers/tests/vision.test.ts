@@ -220,3 +220,82 @@ describe("askVision", () => {
     expect(await pending).toBeUndefined()
   })
 })
+
+test("vision cancels terminal error bodies", async () => {
+  setEnv({ VISION_URL: "http://vision.test/x", VISION_MODEL: "m" })
+  let cancelled = false
+  globalThis.fetch = (async () =>
+    new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode("error"))
+        },
+        cancel() {
+          cancelled = true
+        },
+      }),
+      { status: 400 },
+    )) as unknown as typeof fetch
+  expect(await vision.askVision(new Uint8Array([1]), "image/png", "s", "u")).toBeUndefined()
+  expect(cancelled).toBeTrue()
+})
+
+test("vision bounds declared and streamed response sizes", async () => {
+  setEnv({ VISION_URL: "http://vision.test/x", VISION_MODEL: "m" })
+  globalThis.fetch = (async () =>
+    new Response(JSON.stringify({ choices: [{ message: { content: '{"type":"unsupported"}' } }] }), {
+      headers: { "content-length": "512001" },
+    })) as unknown as typeof fetch
+  expect(await vision.askVision(new Uint8Array([1]), "image/png", "s", "u")).toBeUndefined()
+  let cancelled = false
+  globalThis.fetch = (async () =>
+    new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(new Uint8Array(512001))
+        },
+        cancel() {
+          cancelled = true
+        },
+      }),
+    )) as unknown as typeof fetch
+  expect(await vision.askVision(new Uint8Array([1]), "image/png", "s", "u")).toBeUndefined()
+  expect(cancelled).toBeTrue()
+})
+
+test("vision rejects oversized images before sending them", async () => {
+  setEnv({ VISION_URL: "http://vision.test/x", VISION_MODEL: "m" })
+  let calls = 0
+  globalThis.fetch = (async () => {
+    calls++
+    return reply('{"type":"unsupported"}')
+  }) as unknown as typeof fetch
+  expect(await vision.askVision(new Uint8Array(4 * 1024 * 1024 + 1), "image/png", "s", "u")).toBeUndefined()
+  expect(calls).toBe(0)
+})
+
+test("vision cancels a stalled response body at the deadline", async () => {
+  setEnv({ VISION_URL: "http://vision.test/x", VISION_MODEL: "m" })
+  let cancelled = false
+  globalThis.fetch = (async () =>
+    new Response(
+      new ReadableStream({
+        cancel() {
+          cancelled = true
+        },
+      }),
+    )) as unknown as typeof fetch
+  expect(await vision.askVision(new Uint8Array([1]), "image/png", "s", "u", undefined, 50)).toBeUndefined()
+  expect(cancelled).toBeTrue()
+})
+
+test("vision does not shorten a provider's Retry-After to fit the budget", async () => {
+  setEnv({ VISION_URL: "http://vision.test/x", VISION_MODEL: "m" })
+  let calls = 0
+  globalThis.fetch = (async () => {
+    calls++
+    return new Response("limited", { status: 429, headers: { "retry-after": "60" } })
+  }) as unknown as typeof fetch
+  expect(await vision.askVision(new Uint8Array([1]), "image/png", "s", "u", undefined, 20_000)).toBeUndefined()
+  expect(calls).toBe(1)
+})

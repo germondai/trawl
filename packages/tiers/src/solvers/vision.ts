@@ -38,21 +38,51 @@ export type VisionAnswer =
   | { type: "unsupported" }
 
 const MAX_POINTS = 12
+export const MAX_VISION_IMAGE_BYTES = 4 * 1024 * 1024
+const MAX_RESPONSE_BYTES = 512_000
 const RETRY_STATUSES = new Set([429, 502, 503, 504])
 const MAX_ATTEMPTS = 3
 // Do not start a retry that could not finish: a model call takes seconds.
 const MIN_CALL_MS = 3000
 
-// Retry-After in seconds or as an HTTP date; otherwise back off 2s, 4s. Capped at 10s.
+async function responseJson(response: Response, signal: AbortSignal): Promise<unknown> {
+  if (Number(response.headers.get("content-length")) > MAX_RESPONSE_BYTES || !response.body)
+    throw new Error("Invalid vision response size")
+  const reader = response.body.getReader()
+  const chunks: Uint8Array[] = []
+  let size = 0
+  const abort = () => {
+    void reader.cancel().catch(() => {})
+  }
+  signal.addEventListener("abort", abort, { once: true })
+  try {
+    signal.throwIfAborted()
+    while (true) {
+      const next = await reader.read()
+      signal.throwIfAborted()
+      if (next.done) break
+      size += next.value.byteLength
+      if (size > MAX_RESPONSE_BYTES) throw new Error("Vision response limit exceeded")
+      chunks.push(next.value)
+    }
+    return JSON.parse(Buffer.concat(chunks).toString("utf8"))
+  } finally {
+    signal.removeEventListener("abort", abort)
+    await reader.cancel().catch(() => {})
+    reader.releaseLock()
+  }
+}
+
+// Honour Retry-After; a delay outside the call budget is rejected by the caller.
 function retryDelay(header: string | null, attempt: number): number {
-  const seconds = Number(header)
+  const seconds = header?.trim() ? Number(header) : NaN
   const fromHeader = Number.isFinite(seconds)
     ? seconds * 1000
     : header && Number.isFinite(Date.parse(header))
       ? Date.parse(header) - Date.now()
       : NaN
   const delay = Number.isFinite(fromHeader) && fromHeader >= 0 ? fromHeader : 2000 * attempt
-  return Math.min(10_000, Math.max(250, delay))
+  return Math.max(250, delay)
 }
 
 // Models are asked for integers on a 0-1000 grid (the native grounding scale of Qwen-VL
@@ -199,11 +229,12 @@ export async function askVision(
   timeoutMs = 45_000,
 ): Promise<VisionAnswer | undefined> {
   const { url, key, model } = visionConfig()
-  if (!url || !model || signal?.aborted || timeoutMs <= 0) return
+  if (!url || !model || signal?.aborted || timeoutMs <= 0 || image.byteLength > MAX_VISION_IMAGE_BYTES) return
   const headers: Record<string, string> = { "Content-Type": "application/json" }
   if (key) headers.Authorization = `Bearer ${key}`
   const deadline = Date.now() + timeoutMs
   const timeout = AbortSignal.timeout(Math.max(1, timeoutMs))
+  const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout
   const payload = JSON.stringify({
     model,
     temperature: 0,
@@ -218,13 +249,13 @@ export async function askVision(
       },
     ],
   })
+  let res: Response | undefined
   try {
-    let res: Response
     for (let attempt = 1; ; attempt++) {
       res = await fetch(url, {
         method: "POST",
         headers,
-        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+        signal: requestSignal,
         body: payload,
       })
       // A rate-limited or briefly unavailable endpoint is retried with the same screenshot:
@@ -234,13 +265,13 @@ export async function askVision(
       if (Date.now() + wait > deadline - MIN_CALL_MS) break
       console.log(`[vision] endpoint answered HTTP ${res.status}, retrying in ${Math.round(wait / 100) / 10}s`)
       await res.body?.cancel().catch(() => {})
-      await sleep(wait, signal)
+      await sleep(wait, requestSignal)
     }
     if (!res.ok) {
       console.log(`[vision] endpoint answered HTTP ${res.status}`)
       return
     }
-    const body = (await res.json()) as { choices?: { message?: { content?: unknown } }[] }
+    const body = (await responseJson(res, requestSignal)) as { choices?: { message?: { content?: unknown } }[] }
     const content = body.choices?.[0]?.message?.content
     const text = Array.isArray(content)
       ? content.map((part) => (part as { text?: string })?.text ?? "").join("")
@@ -251,5 +282,7 @@ export async function askVision(
   } catch (err) {
     if (!signal?.aborted) console.log("[vision] request failed:", err instanceof Error ? err.message : err)
     return
+  } finally {
+    await res?.body?.cancel().catch(() => {})
   }
 }

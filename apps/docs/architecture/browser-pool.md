@@ -125,12 +125,11 @@ Windows/macOS/Linux pool; this keeps the claimed OS and measurable fonts consist
 configuration.
 
 ```typescript
-import { Camoufox } from 'camoufox-js'
+import { Camoufox } from 'camoufox'
 
 const browser = await Camoufox({
   headless: true,
   geoip: true,
-  humanize: true,
 })
 ```
 

@@ -25,6 +25,19 @@ export interface LocatedPiece {
   box: ClientRect
 }
 
+export const MAX_HCAPTCHA_PIXELS = 4_194_304
+
+function validImage(img: RgbaImage): boolean {
+  return (
+    Number.isSafeInteger(img.width) &&
+    Number.isSafeInteger(img.height) &&
+    img.width > 0 &&
+    img.height > 0 &&
+    img.width * img.height <= MAX_HCAPTCHA_PIXELS &&
+    img.pixels.length >= img.width * img.height * 4
+  )
+}
+
 const ALPHA_VISIBLE = 40
 // A rendered photo has many colours; a placeholder or fade-in frame has a handful.
 const MIN_DISTINCT_COLORS = 24
@@ -60,8 +73,7 @@ function opaqueBounds(img: RgbaImage) {
  * sample pixels, used to count distinct colours.
  */
 export function summarizeCanvas(img: RgbaImage, colorStride = 1): { blank: boolean; signature: number } {
-  if (img.width <= 0 || img.height <= 0 || img.pixels.length < img.width * img.height * 4)
-    return { blank: true, signature: 0 }
+  if (!validImage(img)) return { blank: true, signature: 0 }
   let signature = 2166136261
   for (let row = 0; row < SIGNATURE_ROWS; row++) {
     const y = Math.min(img.height - 1, Math.floor(((row + 0.5) * img.height) / SIGNATURE_ROWS))
@@ -203,7 +215,7 @@ function brightPatchNear(sample: CanvasSample, target: { x: number; y: number },
   }
   const tx = Math.round((target.x - rect.left) / scaleX)
   const ty = Math.round((target.y - rect.top) / scaleY)
-  if (patch(tx, ty)) return null
+  if (tx < 0 || ty < 0 || tx >= width || ty >= height || patch(tx, ty)) return null
   const radius = Math.ceil(radiusPx / scaleX)
   // Flood outwards through non-bright pixels; reaching the search edge means not enclosed.
   const limit = radius * 2
@@ -212,7 +224,14 @@ function brightPatchNear(sample: CanvasSample, target: { x: number; y: number },
   let enclosed = true
   for (let cell = stack.pop(); cell; cell = stack.pop()) {
     const [x, y] = cell
-    if (Math.abs(x - tx) >= limit || Math.abs(y - ty) >= limit) {
+    if (
+      x <= 0 ||
+      y <= 0 ||
+      x >= width - 1 ||
+      y >= height - 1 ||
+      Math.abs(x - tx) >= limit ||
+      Math.abs(y - ty) >= limit
+    ) {
       enclosed = false
       break
     }
@@ -232,8 +251,8 @@ function brightPatchNear(sample: CanvasSample, target: { x: number; y: number },
   if (enclosed) return null
   let best: { x: number; y: number } | null = null
   let bestDistance = Infinity
-  for (let y = ty - radius; y <= ty + radius; y++) {
-    for (let x = tx - radius; x <= tx + radius; x++) {
+  for (let y = Math.max(0, ty - radius); y <= Math.min(height - 1, ty + radius); y++) {
+    for (let x = Math.max(0, tx - radius); x <= Math.min(width - 1, tx + radius); x++) {
       const distance = Math.hypot((x - tx) * scaleX, (y - ty) * scaleY)
       if (distance <= radiusPx && distance < bestDistance && patch(x, y)) {
         bestDistance = distance
@@ -259,7 +278,7 @@ export function locatePieces(
   frameWidth = REFERENCE_FRAME_WIDTH,
 ): (LocatedPiece | null)[] {
   const { width, height, rect } = sample
-  if (!targets.length || width <= 2 || height <= 2 || rect.width <= 0 || rect.height <= 0)
+  if (!validImage(sample) || !targets.length || width <= 2 || height <= 2 || rect.width <= 0 || rect.height <= 0)
     return targets.map(() => null)
   const scaleX = rect.width / width
 

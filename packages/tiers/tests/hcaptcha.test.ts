@@ -31,6 +31,7 @@ function fixture(autoPass: boolean) {
         },
         locator(control: string) {
           return {
+            scrollIntoViewIfNeeded: async () => {},
             click: async () => {
               clicks.push(control)
             },
@@ -67,11 +68,12 @@ test("hCaptcha looks for audio in the challenge iframe, not the checkbox iframe"
 
 // A challenge window at (100, 50) sized 500x600 on the page. The checkbox turns checked
 // once the answer is submitted.
-function visionFixture({ answerTaken = true } = {}) {
+function visionFixture({ answerTaken = true, grid = false } = {}) {
   const clicks: string[] = []
   const mouse: string[] = []
   let submitted = false
   const control = (name: string) => ({
+    scrollIntoViewIfNeeded: async () => {},
     first() {
       return this
     },
@@ -88,10 +90,16 @@ function visionFixture({ answerTaken = true } = {}) {
     textContent: async () => "Please click on the TWO points where the line breaks",
     // On the last page; once an answer is in, the submit button is no longer a Skip.
     evaluate: async () => name !== ".button-submit" || !answerTaken,
-    count: async () => 0,
+    count: async () => (grid && name === ".task-image" ? 9 : 0),
+    nth: (index: number) => ({ boundingBox: async () => ({ x: 100 + index * 10, y: 200, width: 10, height: 10 }) }),
+    evaluateAll: async () => {
+      if (name === ".task-image .image") return "loaded-grid"
+      return undefined
+    },
     screenshot: async () => Buffer.from(name),
   })
   const page = {
+    screenshot: async () => Buffer.from([0xff, 0xd8, 0xff]),
     waitForSelector: async () => ({}),
     frameLocator() {
       return {
@@ -189,3 +197,87 @@ test("hCaptcha asks for another puzzle when the widget does not take the clicks,
   expect(mouse.filter((event) => event === "down")).toHaveLength(refreshes)
   expect(clicks).not.toContain(".button-submit")
 }, 20_000)
+
+test("hCaptcha scrolls an offscreen checkbox into view before physical input", async () => {
+  const events: string[] = []
+  let scrolled = false
+  const checkbox = {
+    scrollIntoViewIfNeeded: async () => {
+      scrolled = true
+      events.push("scroll")
+    },
+    boundingBox: async () => ({ x: 10, y: scrolled ? 10 : 2000, width: 30, height: 30 }),
+  }
+  let checked = false
+  const widget = {
+    locator: (selector: string) =>
+      selector === "#checkbox"
+        ? checkbox
+        : {
+            waitFor: async () => {
+              if (!checked) throw new Error("not checked")
+            },
+          },
+  }
+  const page = {
+    waitForSelector: async () => ({}),
+    evaluate: async () => 10_000,
+    frameLocator: () => ({ first: () => widget }),
+    mouse: {
+      move: async (_x: number, y: number) => {
+        checked = y < 100
+        events.push("move")
+      },
+      down: async () => {},
+      up: async () => {},
+    },
+  } as unknown as Page
+  expect(await solveHcaptcha(page, 4000)).toBeTrue()
+  expect(events[0]).toBe("scroll")
+})
+
+test("hCaptcha releases the mouse when cancelled during a press", async () => {
+  const controller = new AbortController()
+  let released = false
+  const page = {
+    waitForSelector: async () => ({}),
+    evaluate: async () => 10_000,
+    frameLocator: () => ({
+      first: () => ({
+        locator: () => ({
+          scrollIntoViewIfNeeded: async () => {},
+          boundingBox: async () => ({ x: 10, y: 10, width: 30, height: 30 }),
+        }),
+      }),
+    }),
+    mouse: {
+      move: async () => {},
+      down: async () => controller.abort(),
+      up: async () => {
+        released = true
+      },
+    },
+  } as unknown as Page
+  expect(await solveHcaptcha(page, 4000, controller.signal)).toBeFalse()
+  expect(released).toBeTrue()
+})
+
+test("hCaptcha never submits grid clicks that the widget did not register", async () => {
+  visionReply({ type: "grid", tiles: [1, 3] })
+  const { page, clicks, mouse } = visionFixture({ grid: true, answerTaken: false })
+  expect(await solveHcaptcha(page, 12_000)).toBeFalse()
+  expect(mouse.filter((event) => event === "down").length).toBeGreaterThanOrEqual(2)
+  expect(clicks).toContain(".refresh.button")
+  expect(clicks).not.toContain(".button-submit")
+}, 20_000)
+
+test("hCaptcha releases a dragged piece when cancelled", async () => {
+  visionReply({ type: "drag", moves: [{ from: [100, 900], to: [600, 300] }] })
+  const { page, mouse } = visionFixture()
+  const controller = new AbortController()
+  page.mouse.down = async () => {
+    controller.abort()
+  }
+  expect(await solveHcaptcha(page, 20_000, controller.signal)).toBeFalse()
+  expect(mouse.at(-1)).toBe("up")
+})

@@ -1,4 +1,4 @@
-import { Camoufox } from "camoufox-js"
+import { Camoufox } from "camoufox"
 
 // Prevent crash when Firefox page errors have no location (CF/captcha JS errors)
 process.on("uncaughtException", (err) => {
@@ -11,7 +11,6 @@ async function main() {
   const browser = await Camoufox({
     headless: true,
     geoip: true,
-    humanize: true,
     disable_coop: true,
     block_webrtc: true,
     iKnowWhatImDoing: true,

@@ -916,10 +916,13 @@ VISION_MODEL=qwen/qwen3-vl-235b-a22b-instruct
   widget, and every model call is bounded by the remaining solver budget; a rate-limited endpoint
   (HTTP 429/502/503/504) is retried with the same image while time remains. Audio is still tried
   afterwards when the site offers it.
+- Canvas reads and screenshot areas are capped at 4,194,304 pixels. Encoded images sent to the
+  model are limited to 4 MiB and model responses to 512,000 bytes. Oversized or incomplete
+  data is rejected within the same solver budget; these limits need no extra configuration.
 - Success is the widget's checked state or a new `h-captcha-response` token on the page. A passed
   widget does not bypass the site's own risk checks.
-- Before the first click, the solver lets at least four seconds pass since page load and aims off
-  the checkbox's centre, which also helps the checkbox pass without a puzzle.
+- Before the first click, the solver pauses according to the time since page load and aims off
+  the checkbox's centre. The pause is capped at a quarter of the remaining solve budget.
 - Choose a model with good visual grounding (pointing at coordinates). Qwen-VL class models work
   well; general chat models often name the right object but miss its position. Each page costs one
   model call, typically 5-20 seconds, so budget `maxTimeout` accordingly.

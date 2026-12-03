@@ -8,9 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- Solve hCaptcha image challenges (click points, drag pieces, tile grids) with an optional OpenAI-compatible vision model configured by `VISION_URL`, `VISION_MODEL` and `VISION_API_KEY`. The solver sends the rendered puzzle (canvas at full resolution, or a window screenshot for grids), performs the returned clicks or drags with human-paced mouse input, snaps drags onto the piece found in the canvas, and submits each page only once the widget has registered the answer; without the variables the existing checkbox and audio paths are unchanged.
+- Add opt-in hCaptcha image solving through an OpenAI-compatible vision model (`VISION_URL`, `VISION_MODEL`, `VISION_API_KEY`). Support click points, drag pieces and tile grids with bounded image/response sizes, rendered-image checks and confirmation that the widget accepted input. Keep checkbox and audio solving available without a vision model (#318).
 
 ### Fixed
+- Preserve in-flight page requests reported before navigation commits when waiting for JavaScript content.
 - Accept dotted session IDs in `/v1`, native session APIs, MCP and the TypeScript client for hostname-based FlareSolverr clients (#310).
 - Reject recognized HTTP 200 access-denied and automated-access verification pages across HTTP and browser tiers.
 - Return known Cloudflare origin failures promptly instead of treating them as solvable challenges.
@@ -20,8 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Recheck eligible browser sessions when a `GET` or `HEAD` waits for a slot after a cache miss (#315).
 
 ### Changed
+- Migrate to the official `camoufox` 0.5.9 launcher and Camoufox 159.0-beta.43 while retaining compatible Playwright Core 1.62.1. Use Camoufox's bundled uBlock Origin and filter settings in Docker (#317). Preserve offline Docker startup, read-only browser data and early certificate revocation initialization.
 - Clarify requested upstream proxy use in scrape logs and keep exhaustive incomplete WAF-provider details at debug level.
-- Click the hCaptcha checkbox at a human pace: at least four seconds after page load, aimed off-centre, with a held press.
+- Click the hCaptcha checkbox at a human pace, with a pause capped by the remaining solve budget, off-centre aim and a held press. Scroll it into view and release held mouse input on cancellation.
 
 ## [1.12.0] - 2026-11-23
 

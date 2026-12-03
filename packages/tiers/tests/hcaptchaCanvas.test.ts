@@ -135,3 +135,24 @@ describe("grabPoints", () => {
     expect(grabPoints({ left: 0, top: 0, width: 2, height: 2 })).toEqual([])
   })
 })
+
+test("canvas analysis rejects excessive dimensions and truncated pixel data", () => {
+  const sample = canvas()
+  const oversized = { ...sample, width: 100_000, height: 100_000 }
+  expect(summarizeCanvas(oversized)).toEqual({ blank: true, signature: 0 })
+  expect(locatePieces(oversized, [{ x: 1, y: 1 }])).toEqual([null])
+  const truncated = { ...sample, pixels: new Uint8Array(4) }
+  expect(summarizeCanvas(truncated)).toEqual({ blank: true, signature: 0 })
+  expect(locatePieces(truncated, [{ x: 1, y: 1 }])).toEqual([null])
+})
+
+test("drag search stays within an extreme-aspect-ratio canvas", () => {
+  const width = 60_000
+  const sample: CanvasSample = {
+    width,
+    height: 3,
+    pixels: new Uint8ClampedArray(width * 3 * 4),
+    rect: { left: 0, top: 0, width, height: 3 },
+  }
+  expect(locatePieces(sample, [{ x: width / 2, y: 1 }], width)).toEqual([null])
+})
