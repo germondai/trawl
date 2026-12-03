@@ -12,6 +12,7 @@ browserTests("hCaptcha with owned browser fixtures", () => {
   let browser: Browser
   let context: BrowserContext
   let server: ReturnType<typeof Bun.serve>
+  let serveFixture: (request: Request) => Promise<Response>
   let calls = 0
   let answer: object
   let releaseTiles = () => {}
@@ -23,9 +24,11 @@ browserTests("hCaptcha with owned browser fixtures", () => {
   beforeAll(async () => {
     browser = await launchAnubisBrowser(false)
     server = Bun.serve({
-      hostname: "127.0.0.1",
+      hostname: "0.0.0.0",
       port: 0,
+      idleTimeout: 0,
       async fetch(request) {
+        if (new URL(request.url).pathname !== "/vision") return serveFixture(request)
         const body = (await request.json()) as { messages: { content: unknown }[] }
         expect(JSON.stringify(body)).toContain("data:image/jpeg;base64,")
         calls++
@@ -73,16 +76,17 @@ browserTests("hCaptcha with owned browser fixtures", () => {
           ? { type: "grid", tiles: [1, 3] }
           : { type: "click", points: [[500, 500]] }
     context = await browser.newContext({ viewport: { width: 900, height: 700 } })
-    await context.route("**/*", async (route) => {
-      const url = new URL(route.request().url())
+    context.setDefaultTimeout(5000)
+    serveFixture = async (request) => {
+      const url = new URL(request.url)
       let body: string
       if (url.pathname === "/tile.svg") {
-        if (tileFails) return route.abort()
+        if (tileFails) return new Response("Missing tile", { status: 404 })
         await tilesPending
-        return route.fulfill({
-          contentType: "image/svg+xml",
-          body: '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="100" height="100" fill="blue"/></svg>',
-        })
+        return new Response(
+          '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="100" height="100" fill="blue"/></svg>',
+          { headers: { "content-type": "image/svg+xml" } },
+        )
       }
       if (url.pathname === "/widget")
         body = `<!doctype html><button id="checkbox" aria-checked="false" style="width:40px;height:40px">Check</button><script>
@@ -124,8 +128,8 @@ browserTests("hCaptcha with owned browser fixtures", () => {
       </script>`
       else
         body = `<!doctype html><style>body{height:2400px}iframe{border:0}</style>
-        <iframe src="http://hcaptcha.com/widget" style="position:absolute;left:40px;top:1300px;width:80px;height:80px"></iframe>
-        <iframe id="challenge" src="http://hcaptcha.com/challenge?frame=challenge" style="display:none;position:absolute;left:150px;top:1400px;width:500px;height:500px"></iframe>
+        <iframe src="http://127.0.0.2:${server.port}/widget?hcaptcha.com" style="position:absolute;left:40px;top:1300px;width:80px;height:80px"></iframe>
+        <iframe id="challenge" src="http://127.0.0.2:${server.port}/challenge?hcaptcha.com&frame=challenge" style="display:none;position:absolute;left:150px;top:1400px;width:500px;height:500px"></iframe>
         <textarea name="h-captcha-response"></textarea><script>
           onmessage = event => {
             if(event.data === 'challenge') document.querySelector('#challenge').style.display = 'block';
@@ -135,10 +139,11 @@ browserTests("hCaptcha with owned browser fixtures", () => {
             }
           };
         </script>`
-      return route.fulfill({ contentType: "text/html", body })
-    })
+      return new Response(body, { headers: { "content-type": "text/html" } })
+    }
     const page = await context.newPage()
-    await page.goto("http://trawl-fixture.test/", { waitUntil: "domcontentloaded" })
+    await page.goto(`http://127.0.0.1:${server.port}/`, { waitUntil: "domcontentloaded" })
+    await page.frameLocator('iframe[src*="/widget?"]').locator("#checkbox").waitFor({ state: "attached" })
     return page as unknown as Page
   }
 
@@ -157,7 +162,7 @@ browserTests("hCaptcha with owned browser fixtures", () => {
           .frameLocator('iframe[src*="frame=challenge"]')
           .locator(".task-image")
           .first()
-          .waitFor({ state: "visible" })
+          .waitFor({ state: "visible", timeout: 10_000 })
         await Bun.sleep(4000)
         expect(calls).toBe(0)
         releaseTiles()
