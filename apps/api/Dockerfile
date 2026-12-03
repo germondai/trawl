@@ -41,10 +41,6 @@ RUN bun install --frozen-lockfile --filter '@trawl/api' --production --omit=dev 
 FROM oven/bun:1.4.5 AS camoufox
 ENV CAMOUFOX_INSTALL_DIR=/opt/camoufox
 
-ARG UBO_VERSION=1.75.0
-ARG UBO_AMO_FILE_ID=5034826
-ARG UBO_SHA256=5b74415860456370644bd80f16125e865b0e6c356bb5dfcfb84069967eaa5287
-
 RUN apt-get update && apt-get install -y --no-install-recommends \
     curl unzip ca-certificates binutils python3 && rm -rf /var/lib/apt/lists/*
 
@@ -79,17 +75,6 @@ RUN --network=none python3 /tmp/camoufox-security/prepare-onecrl.py /opt/camoufo
 # Strip in the producing stage, before COPY creates a runtime layer.
 RUN strip --strip-unneeded /opt/camoufox/camoufox /opt/camoufox/camoufox-bin \
  && find /opt/camoufox -type f \( -name '*.so*' -o -name 'firefox-bin' \) -exec strip --strip-unneeded {} +
-
-# Bundled uBlock 1.75.4 fails application-script/readiness checks; keep the tested
-# addon until a newer version passes both direct and proxied browser fixtures.
-RUN curl -fsSL \
-      "https://addons.mozilla.org/firefox/downloads/file/${UBO_AMO_FILE_ID}/ublock_origin-${UBO_VERSION}.xpi" \
-      -o /tmp/ubo.xpi && \
-    echo "${UBO_SHA256}  /tmp/ubo.xpi" | sha256sum --check --strict - && \
-    rm -rf /opt/camoufox/addons/UBO && mkdir -p /opt/camoufox/addons/UBO && \
-    unzip -q /tmp/ubo.xpi -d /opt/camoufox/addons/UBO && \
-    test "$(bun -e 'console.log(JSON.parse(await Bun.file("/opt/camoufox/addons/UBO/manifest.json").text()).version)')" = "${UBO_VERSION}" && \
-    rm /tmp/ubo.xpi
 
 # Build against the baseline libc and generic CPU target for both image variants.
 FROM rust:1.100.0-slim-bookworm AS powsolve
