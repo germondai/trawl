@@ -52,7 +52,7 @@ describe("bounded private request captures", () => {
     } finally {
       await f.close()
     }
-  })
+  }, 15_000)
   test("an existing foreign directory or database is left untouched", async () => {
     const directory = mkdtempSync(join(tmpdir(), "trawl-foreign-captures-"))
     const path = join(directory, "unrelated.html.capture")

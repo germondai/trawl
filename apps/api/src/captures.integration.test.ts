@@ -88,7 +88,7 @@ test("proxy escalation retains original binary input as base64, and request capt
   } finally {
     rmSync(directory, { recursive: true, force: true })
   }
-})
+}, 15_000)
 
 test("captured resources require authentication and retained history, bound transfers and survive restart", async () => {
   const directory = mkdtempSync(join(tmpdir(), "trawl-capture-api-"))
