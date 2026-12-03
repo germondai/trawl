@@ -134,6 +134,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Restore native runtime builds and managed browser installation with the verified GeoLite2 City 2026.12.01 snapshot after the previous upstream asset was removed (#322).
 - Preserve managed-browser certificate data and launcher selection when integrating v1.13.0. Align shared vision settings and secret redaction, Nuxt dependencies, and the documented Android build toolchain.
 - Accept dotted session IDs in `/v1`, native session APIs, MCP and the TypeScript client for hostname-based FlareSolverr clients (#310).
 - Reject recognized HTTP 200 access-denied and automated-access verification pages across HTTP and browser tiers.
