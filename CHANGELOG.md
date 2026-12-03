@@ -141,6 +141,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Return known Cloudflare origin failures promptly instead of treating them as solvable challenges.
 - Stop stale DataDome answers after document navigation and preserve successful submission-triggered navigation.
 - Report persistent provider challenges without asserting a datacenter IP diagnosis.
+- Stop treating an authenticating request proxy's first 407 challenge as the page on the browser tiers. A navigation whose authenticated retry failed for another reason (a bad certificate, a timeout) no longer reports `proxy-authentication-failed`, and credentials the proxy rejects now report `proxy-authentication-failed` instead of `proxy-connection-failed`.
 
 
 - Center the Windows workspace header and distinguish the server stop action from the window controls. Brand the Windows installer and keep request helper processes hidden on Windows.
