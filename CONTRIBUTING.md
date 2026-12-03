@@ -36,13 +36,23 @@ Docker also bundles the launcher's GeoIP data, fingerprint model and fontconfig,
 then seeds its writable cache at startup. The browser bundle can stay read-only;
 `/tmp` (or the configured user cache) must remain writable. A small Bun patch
 adds `CAMOUFOX_GEOIP_AUTO_UPDATE=0`, set by both images so browser restarts keep
-using the bundled data without requiring a network refresh. Local managed installs
-retain automatic GeoIP updates.
-Managed native installations retain `camoufox-js` 0.13.0 for the catalogued legacy
-builds. The runtime selects that launcher explicitly; Docker and other direct API
-launches use the official launcher by default.
+using the bundled data without requiring a network refresh. Managed installations
+also use their verified bundled GeoIP snapshot; repairs and application/runtime
+updates supply the pinned data instead of fetching it during browser startup.
+Docker and managed native installations use only the official `camoufox` launcher.
+`packages/browser/browser-catalog.json` owns the recommended version, platform
+assets, sizes, digests and verified security resources. Both Docker image variants
+and the native browser manager read it. Keep historical builds selectable for
+rollback; adding a build requires a verified artifact and target smoke checks.
 Web and desktop workspaces use TypeScript 6.0.3 because vue-tsc
 needs its JavaScript compiler API; the API and shared packages use TypeScript 7.
+
+Scoped root overrides keep VitePress 1.6.4 on patched Vite 6, Archiver 8 on
+Readdir Glob 4, and Node Pre Gyp 2.0.3 on Tar 8. The Node Pre Gyp patch migrates
+its archive calls to Tar 8's async API and preserves local file URL handling.
+These are build tools and require the documented Node 26/Bun 1.4.5 toolchain;
+the published SDK/CLI runtime requirements are unchanged. Remove the scoped
+rules and patch when upstream declares compatible fixed dependencies.
 
 Docker builds the native PoW solver with Rust 1.100.1 and checks its protocol vectors
 and runtime ABI. It builds the offline WAF worker with Go 1.27.4. Rod requires `got/lib/lcs`,
@@ -51,7 +61,8 @@ removed in `got` 0.43.0, and the constructor API removed in `fetchup` 0.4.0; kee
 language version.
 
 Native dependency maintenance also covers the four Cargo lockfiles and Android's
-Gradle dependencies. The current native toolchain is Rust 1.100.0. Reqwest 0.13
+Gradle dependencies. Tauri API/CLI and Rust runtime use the 2.13 line; its
+Linux integration uses GTK 0.19. Keep these bindings aligned when upgrading. The current native toolchain is Rust 1.100.0. Reqwest 0.13
 keeps the bundled Mozilla root certificates through an explicit client builder;
 it does not switch API, update or DNS requests to platform certificate trust.
 JNI 0.22 callbacks borrow their environment explicitly and retain global Java

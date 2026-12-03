@@ -368,7 +368,7 @@ export function requiredRuntimeFiles() {
     "GeoLite2-City.mmdb",
     "licenses/TRAWL",
     "licenses/Bun.txt",
-    "node_modules/camoufox-js/package.json",
+    "node_modules/camoufox/package.json",
     "node_modules/playwright-core/package.json",
     "node_modules/node-wreq/package.json",
   ]

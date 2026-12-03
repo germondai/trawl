@@ -53,19 +53,16 @@ ARG TARGETARCH
 # Linux-only profiles omit fonts exclusive to macOS and Windows. Set this to 1
 # to retain all OS profiles; fingerprint selection follows installed bundles.
 ARG CAMOUFOX_KEEP_SPOOFED_OS_FONTS=0
+COPY packages/browser/browser-catalog.json /tmp/trawl-browser-catalog.json
+COPY packages/browser/resolve-asset.py /tmp/trawl-browser-resolve.py
 RUN --mount=type=secret,id=GITHUB_TOKEN,env=GITHUB_TOKEN \
-    case "$TARGETARCH" in \
-      amd64) ZIP="camoufox-159.0-beta.43-lin.x86_64.zip"; SHA256="9315ff337b730b697a17298b37575945036a2607b888759e900bc31f7f910cb2" ;; \
-      arm64) ZIP="camoufox-159.0-beta.43-lin.arm64.zip"; SHA256="4b57cba5ae88388c2440200daf2257be240cf1eac2c2b3adff1e2ecda1900c16" ;; \
-      *) echo "unsupported arch: $TARGETARCH"; exit 1 ;; \
-    esac && \
-    curl -fsSL \
-      "https://github.com/daijro/camoufox/releases/download/v159.0-beta.43/${ZIP}" \
-      -o /tmp/camoufox.zip && \
+    python3 /tmp/trawl-browser-resolve.py /tmp/trawl-browser-catalog.json "$TARGETARCH" > /tmp/trawl-browser-asset && \
+    read -r URL SHA256 VERSION RELEASE < /tmp/trawl-browser-asset && \
+    curl -fsSL "$URL" -o /tmp/camoufox.zip && \
     echo "${SHA256}  /tmp/camoufox.zip" | sha256sum --check --strict - && \
     unzip -q /tmp/camoufox.zip -d /opt/camoufox && \
-    rm /tmp/camoufox.zip && \
-    printf '{"version":"159.0","release":"beta.43"}\n' > /opt/camoufox/version.json && \
+    rm /tmp/camoufox.zip /tmp/trawl-browser-asset /tmp/trawl-browser-catalog.json /tmp/trawl-browser-resolve.py && \
+    printf '{"version":"%s","release":"%s"}\n' "$VERSION" "$RELEASE" > /opt/camoufox/version.json && \
     chmod -R 755 /opt/camoufox && \
     if [ "$CAMOUFOX_KEEP_SPOOFED_OS_FONTS" != "1" ]; then \
       rm -rf /opt/camoufox/fonts/M /opt/camoufox/fonts/W /opt/camoufox/fonts/MW; \

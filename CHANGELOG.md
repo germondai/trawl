@@ -134,6 +134,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Resolve known npm advisories in the documentation/build toolchain with scoped dependency overrides and a tested Node Pre Gyp archive API migration.
+- Align Tauri API/CLI and Rust runtime at 2.13 with GTK 0.19 on Linux. Refresh Vue, Lenis and Lucide icons, and align the SDK/CLI bundler constraints.
+- Complete the official Camoufox launcher migration, remove the retired launcher and its unused SQLite/fingerprint dependencies, and share the recommended browser catalog between Docker and native installations. Keep historical versions selectable and add verified Camoufox 159.0-beta.43 assets for all five desktop targets.
 - Restore native runtime builds and managed browser installation with the verified GeoLite2 City 2026.12.01 snapshot after the previous upstream asset was removed (#322).
 - Preserve managed-browser certificate data and launcher selection when integrating v1.13.0. Align shared vision settings and secret redaction, Nuxt dependencies, and the documented Android build toolchain.
 - Accept dotted session IDs in `/v1`, native session APIs, MCP and the TypeScript client for hostname-based FlareSolverr clients (#310).

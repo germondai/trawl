@@ -5,7 +5,6 @@ import { pathToFileURL } from "node:url"
 import { parseArgs } from "node:util"
 import { flagEnvironment, settingFlags, validateEnvironment } from "@trawl/config"
 import { inspectBrowser } from "./browser"
-import { browserBuild } from "./browser-assets"
 import { control, startControl } from "./control"
 import { applyDesktopHistoryDefaults } from "./desktop-defaults"
 import { resolveManagedEnvironment } from "./environment"
@@ -72,8 +71,7 @@ export async function runServer(args: string[]) {
   const waf = join(resources, process.platform === "win32" ? "trawl-waf.exe" : "trawl-waf")
   Object.assign(process.env, env, {
     CAMOUFOX_INSTALL_DIR: paths.browser,
-    TRAWL_BROWSER_LAUNCHER: browserBuild(browser.version)?.launcher ?? "legacy",
-    FPGEN_DATA_DIR: join(paths.browser, "fpgen"),
+    CAMOUFOX_FPGEN_DATA: join(paths.browser, "fpgen"),
     POWSOLVE_LIB: library,
     WAFMEOW_PATH: waf,
     TRAWL_MANAGED_INSTANCE: "1",

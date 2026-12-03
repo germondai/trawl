@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { fileURLToPath } from "node:url"
 
 const workflow = async (name: string) =>
   Bun.YAML.parse(await Bun.file(new URL(`../.github/workflows/${name}.yml`, import.meta.url)).text()) as any
@@ -131,3 +132,57 @@ test("smoke commands preserve stdin quoting and do not repeat transport-independ
     await rm(directory, { recursive: true, force: true })
   }
 }, 10_000)
+
+test.each([
+  ["amd64", "linux-x64"],
+  ["arm64", "linux-arm64"],
+])("Docker %s resolves the recommended native catalog asset", async (architecture, platform) => {
+  const catalogURL = new URL("../packages/browser/browser-catalog.json", import.meta.url)
+  const catalog = await Bun.file(catalogURL).json()
+  const recommended = catalog.builds.find((build: { version: string }) => build.version === catalog.recommendedVersion)
+  const result = Bun.spawnSync([
+    "python3",
+    fileURLToPath(new URL("../packages/browser/resolve-asset.py", import.meta.url)),
+    fileURLToPath(catalogURL),
+    architecture,
+  ])
+  expect(result.exitCode, result.stderr.toString()).toBe(0)
+  expect(result.stdout.toString().trim().split(" ")).toEqual([
+    recommended.assets[platform].url,
+    recommended.assets[platform].sha256,
+    ...catalog.recommendedVersion.split(/-(.*)/s).filter(Boolean),
+  ])
+})
+
+test("Docker browser selection rejects unsupported architectures without a fallback", () => {
+  const result = Bun.spawnSync([
+    "python3",
+    fileURLToPath(new URL("../packages/browser/resolve-asset.py", import.meta.url)),
+    fileURLToPath(new URL("../packages/browser/browser-catalog.json", import.meta.url)),
+    "i686",
+  ])
+  expect(result.exitCode).not.toBe(0)
+  expect(result.stderr.toString()).toContain("Unsupported Docker architecture")
+})
+
+test("patched build dependencies preserve archive packaging and asset globbing", async () => {
+  const scratch = await mkdtemp(join(tmpdir(), "trawl tooling compat "))
+  try {
+    const result = Bun.spawnSync([
+      "node",
+      fileURLToPath(new URL("./fixtures/tooling-compatibility.mjs", import.meta.url)),
+      fileURLToPath(new URL("../", import.meta.url)),
+      scratch,
+    ])
+    expect(result.exitCode, result.stderr.toString()).toBe(0)
+    const summary = result.stdout.toString().trim().split("\n").at(-1)
+    if (!summary) throw new Error("Missing packaging compatibility result")
+    expect(JSON.parse(summary)).toEqual({
+      tarPackageInstall: true,
+      nativeBindingLookup: true,
+      readdirGlob: true,
+    })
+  } finally {
+    await rm(scratch, { recursive: true, force: true })
+  }
+}, 15_000)
