@@ -18,7 +18,7 @@ FlareSolverr-style readiness message - confirms the API process is up (does not 
 ```json
 {
   "msg": "TRAWL is ready!",
-  "version": "1.13.0",
+  "version": "2.0.0",
   "uptime": 42
 }
 ```

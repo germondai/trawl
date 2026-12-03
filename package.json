@@ -1,7 +1,7 @@
 {
   "private": true,
   "name": "trawl",
-  "version": "1.13.0",
+  "version": "2.0.0",
   "workspaces": [
     "apps/*",
     "packages/*"
@@ -14,10 +14,12 @@
     "format": "biome format . --write",
     "check": "biome check .",
     "fix": "biome check . --write",
-    "typecheck": "bun --filter '*' typecheck",
+    "typecheck": "bun run --sequential --filter '*' typecheck",
     "test": "bun test",
-    "build": "bun --cwd packages/client build && bun --cwd apps/web build && bun --cwd apps/docs build",
-    "verify": "bun run check && bun run typecheck && bun run test && bun run build"
+    "build": "bun --cwd packages/client build && bun --cwd packages/cli build && bun --cwd apps/desktop build && bun --cwd apps/web build && bun --cwd apps/docs build",
+    "verify": "bun run check && bun --cwd packages/client build && bun run typecheck && bun run test && bun run build",
+    "build:native": "bun --cwd packages/runtime build",
+    "dev:desktop": "bun --cwd apps/desktop native:dev"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.10"

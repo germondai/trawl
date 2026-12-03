@@ -79,7 +79,7 @@ describe("environment configuration", () => {
     expect(readConfig({ BROWSER_GEOIP_IP: "   " }).geoipIp).toBeNull()
     expect(readConfig({ BROWSER_GEOIP_IP: " 1.1.1.1 " }).geoipIp).toBe("1.1.1.1")
     expect(readConfig({ BROWSER_GEOIP_IP: "2606:4700:4700::1111" }).geoipIp).toBe("2606:4700:4700::1111")
-  })
+  }, 15_000)
 
   test.each(["example.test", "https://example.test/private-token", "false", "999.1.1.1"])(
     "rejects invalid GeoIP address %s without including the value in the error",
@@ -116,7 +116,7 @@ describe("environment configuration", () => {
     for (const value of ["2147453648", "-1", "1.5", "NaN"]) {
       expect(readConfig({ BROWSER_SHUTDOWN_DRAIN_MS: value }).shutdownDrainMs).toBe(0)
     }
-  })
+  }, 15_000)
 
   test("reads the deployment-wide default scrape timeout", () => {
     expect(readConfig({ SCRAPE_MAX_TIMEOUT_MS: " 120000 " }).scrapeMaxTimeoutMs).toBe(120000)

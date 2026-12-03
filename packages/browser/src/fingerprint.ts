@@ -44,7 +44,13 @@ export function resolveFingerprintPool(
   if (!installDir) return ALL_FINGERPRINTS
 
   // macOS app executables live in Contents/MacOS; their data lives in Resources.
-  const bundleDir = basename(installDir) === "MacOS" ? join(installDir, "..", "Resources") : installDir
+  const macResources = join(installDir, "Camoufox.app", "Contents", "Resources")
+  const bundleDir =
+    basename(installDir) === "MacOS"
+      ? join(installDir, "..", "Resources")
+      : existsSync(macResources)
+        ? macResources
+        : installDir
   const hasWindowsFonts = existsSync(join(bundleDir, "fonts", "windows")) || existsSync(join(bundleDir, "fonts", "W"))
   const hasMacosFonts = existsSync(join(bundleDir, "fonts", "macos")) || existsSync(join(bundleDir, "fonts", "M"))
 

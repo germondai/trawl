@@ -30,7 +30,7 @@ Available environment variables:
 
 | Variable | Purpose |
 | --- | --- |
-| `TRAWL_BASE_URL` | API URL; defaults to `http://localhost:8191` |
+| `TRAWL_SERVER` | API URL; defaults to `http://localhost:8191` |
 | `TRAWL_API_KEY` | Optional key for an authenticated API gateway |
 | `TRAWL_PROXY_URL` | Optional target proxy; session mode sets it at creation |
 | `TRAWL_DEMO_OUTPUT_DIR` | Explicit output directory instead of a private temporary one |
@@ -61,10 +61,10 @@ and CSS selectors illustrate adapters for your own targets; they do not identify
 tested live sites.
 
 ```ts
-import { Trawl, TrawlError } from "@trawl/client"
+import { Trawl, TrawlError } from "@trawltools/client"
 
 const trawl = new Trawl({
-  baseURL: process.env.TRAWL_BASE_URL || "http://localhost:8191",
+  baseURL: process.env.TRAWL_SERVER || "http://localhost:8191",
   apiKey: process.env.TRAWL_API_KEY || undefined,
   timeoutMs: 70_000,
 })

@@ -44,7 +44,7 @@ import { cloudflareRepeatBenchmark, formatDuration } from "../utils/benchmarks"
         :enter="{ opacity: 1, y: 0, transition: { duration: 500, delay: 300 } }"
         class="hero-actions"
       >
-        <a href="#code" class="btn btn-primary">deploy now</a>
+        <a href="#apps" class="btn btn-primary">get started</a>
         <a href="https://github.com/germondai/trawl" target="_blank" rel="noopener" class="btn btn-outline">
           ⋆ view source
         </a>

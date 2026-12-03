@@ -1,0 +1,177 @@
+name: Native distributions
+
+on:
+  workflow_dispatch:
+    inputs:
+      windows_only:
+        description: Build only the Windows installer
+        type: boolean
+        default: false
+  push:
+    branches: [feat/v2-platform]
+  pull_request:
+    branches: [dev, main]
+    paths:
+      - "apps/desktop/**"
+      - "apps/api/**"
+      - "packages/browser/**"
+      - "packages/tiers/**"
+      - "packages/types/**"
+      - "packages/client/**"
+      - "native/powsolve/**"
+      - "tools/wafmeow/**"
+      - "scripts/check-cli-package.ts"
+      - "scripts/check-client-package.ts"
+      - "bun.lock"
+      - "package.json"
+      - "tsconfig.json"
+      - "packages/cli/**"
+      - "packages/config/**"
+      - "packages/runtime/**"
+      - "native/launcher/**"
+      - ".github/workflows/native.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        runner: ${{ inputs.windows_only && fromJSON('["windows-2025"]') || fromJSON('["windows-2025","ubuntu-24.04","ubuntu-24.04-arm","macos-15","macos-15-intel"]') }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    env:
+      CARGO_BUILD_JOBS: "2"
+      GOMAXPROCS: "2"
+      TRAWL_BUILD_MIN_FREE_GIB: "4"
+      TRAWL_HOME: ${{ github.workspace }}/.artifacts/v2/smoke-home
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26.14.0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: tools/wafmeow/go.mod
+          cache-dependency-path: tools/wafmeow/go.sum
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal
+      - name: Install Linux native dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential libxdo-dev libssl-dev librsvg2-dev libayatana-appindicator3-dev patchelf xvfb fonts-dejavu fonts-liberation libasound2t64 libdbus-glib-1-2 libgtk-3-0t64 libnss3 libnspr4 libx11-xcb1 libxcb-shm0 libxcomposite1 libxcursor1 libxdamage1 libxi6 libxrandr2 libxss1 libxtst6 libgbm1
+      - run: bun install --frozen-lockfile
+      - name: Check new package behavior
+        run: |
+          timeout=5000
+          if [[ "$RUNNER_OS" == Windows ]]; then timeout=30000; fi
+          bun test --timeout "$timeout" packages/config/tests packages/runtime/tests packages/cli/tests packages/client/tests
+      - name: Build SDK and CLI
+        run: bun --cwd packages/client build && bun --cwd packages/cli build
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Check packed SDK and CLI
+        run: bun scripts/check-client-package.ts && bun scripts/check-cli-package.ts
+      - name: Build runtime and install pinned browser
+        run: |
+          bun --cwd packages/runtime build
+          bun packages/cli/src/index.ts browser install
+      - name: Check native API, browser, sessions and compatibility endpoint
+        run: python packages/runtime/scripts/smoke.py --home "$TRAWL_HOME" --output .artifacts/v2/native-smoke.json --observability
+      - name: Build desktop without publishing
+        run: bun --cwd apps/desktop native:build
+      - name: Verify macOS app seal and bundled runtime
+        if: runner.os == 'macOS'
+        run: |
+          bun --cwd apps/desktop native:package --bundles app --config '{"build":{"beforeBuildCommand":""}}'
+          codesign --verify --deep --strict apps/desktop/src-tauri/target/release/bundle/macos/TRAWL.app
+          bun -e 'import { verifyRuntime } from "./packages/runtime/src/assets.ts"; await verifyRuntime("./apps/desktop/src-tauri/target/release/bundle/macos/TRAWL.app/Contents/Resources/runtime"); console.log("Packaged runtime integrity verified")'
+      - name: Check native lifecycle helpers
+        if: runner.os != 'Windows'
+        run: cargo test --release --locked --manifest-path apps/desktop/src-tauri/Cargo.toml --lib
+      - name: Check native lifecycle helpers on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        working-directory: apps/desktop/src-tauri
+        run: |
+          $messages = cargo test --release --locked --lib --no-run --message-format=json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $harness = @($messages | ForEach-Object { ConvertFrom-Json -InputObject $_ } |
+            Where-Object { $_.reason -eq 'compiler-artifact' -and $_.profile.test -and $_.executable })
+          if ($harness.Count -ne 1) { throw 'Expected one native Rust test executable' }
+          $mt = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\mt.exe" |
+            Sort-Object { [version]$_.Directory.Parent.Name } -Descending | Select-Object -First 1
+          if (!$mt) { throw 'Windows SDK manifest tool was not found' }
+          $manifest = Join-Path $env:RUNNER_TEMP 'trawl-rust-tests.manifest'
+          @'
+          <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+          <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+            <dependency><dependentAssembly>
+              <assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls"
+                version="6.0.0.0" processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/>
+            </dependentAssembly></dependency>
+          </assembly>
+          '@ | Set-Content -LiteralPath $manifest -Encoding utf8
+          # Tauri embeds this dependency in the application executable, but not the Rust test harness.
+          & $mt.FullName -nologo -manifest $manifest "-outputresource:$($harness[0].executable);#1"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $harness[0].executable
+          exit $LASTEXITCODE
+      - name: Package headless release runtime
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          name=$(bun -p '"trawl-runtime-" + process.platform + "-" + process.arch + ".zip"')
+          python packages/runtime/scripts/pack-release.py .artifacts/v2/runtime ".artifacts/v2/$name"
+      - name: Retain headless release runtime
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v7
+        with:
+          name: trawl-headless-${{ matrix.runner }}
+          path: .artifacts/v2/trawl-runtime-*.zip
+          retention-days: 7
+          if-no-files-found: error
+      - name: Package desktop installer
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          case "$RUNNER_OS" in
+            macOS) bundles=dmg ;;
+            Linux) bundles=deb ;;
+            Windows) bundles=nsis ;;
+            *) exit 1 ;;
+          esac
+          bun --cwd apps/desktop native:package --bundles "$bundles" --config '{"build":{"beforeBuildCommand":""}}'
+      - name: Retain desktop installer
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v7
+        with:
+          name: trawl-desktop-${{ matrix.runner }}
+          path: |
+            apps/desktop/src-tauri/target/release/bundle/dmg/*.dmg
+            apps/desktop/src-tauri/target/release/bundle/deb/*.deb
+            apps/desktop/src-tauri/target/release/bundle/nsis/*.exe
+          retention-days: 7
+          if-no-files-found: error
+      - name: Retain verification report
+        uses: actions/upload-artifact@v7
+        with:
+          name: native-report-${{ matrix.runner }}
+          path: .artifacts/v2/native-smoke.json
+          retention-days: 7
+          if-no-files-found: error

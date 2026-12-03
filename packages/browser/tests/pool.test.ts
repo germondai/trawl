@@ -650,6 +650,35 @@ describe("Firefox launch preferences", () => {
     }
   })
 
+  test.each(["default", "legacy", "official"])(
+    "selects the %s browser launcher without changing managed paths",
+    (mode) => {
+      const script = `
+      import assert from "node:assert/strict"
+      import { join } from "node:path"
+      import { mock } from "bun:test"
+      let selected, actual
+      mock.module("camoufox", () => ({ Camoufox: async (options) => { selected = "official"; actual = options } }))
+      mock.module("camoufox-js", () => ({ Camoufox: async (options) => { selected = "legacy"; actual = options } }))
+      delete process.env.TRAWL_BROWSER_LAUNCHER
+      if (${JSON.stringify(mode)} !== "default") process.env.TRAWL_BROWSER_LAUNCHER = ${JSON.stringify(mode)}
+      process.env.CAMOUFOX_INSTALL_DIR = join(process.cwd(), "managed-browser")
+      const { launchCamoufox } = await import("../src/launcher.ts")
+      const options = { headless: true, config: { "test.option": "kept" } }
+      await launchCamoufox(options)
+      assert.equal(selected, ${JSON.stringify(mode === "legacy" ? "legacy" : "official")})
+      if (${JSON.stringify(mode)} === "official") {
+        const binary = process.platform === "darwin" ? "Camoufox.app/Contents/MacOS/camoufox" : process.platform === "win32" ? "camoufox.exe" : "camoufox-bin"
+        assert.equal(actual.executable_path, join(process.env.CAMOUFOX_INSTALL_DIR, binary))
+        assert.equal(actual.geoip, false)
+        assert.deepEqual(actual.config, options.config)
+      } else assert.equal(actual, options)
+    `
+      const result = Bun.spawnSync({ cmd: [process.execPath, "-e", script], cwd: import.meta.dir })
+      expect(result.exitCode, result.stderr.toString()).toBe(0)
+    },
+  )
+
   test("seeds a writable launcher cache before launch without replacing existing data", () => {
     const script = `
       import { mock } from "bun:test"
@@ -720,7 +749,7 @@ describe("Firefox launch preferences", () => {
     const result = Bun.spawnSync({ cmd: [process.execPath, "-e", script], cwd: import.meta.dir })
     expect(result.exitCode, result.stderr.toString()).toBe(0)
     const options = JSON.parse(result.stdout.toString().trim().split("\n").at(-1) ?? "")
-    expect(options.headless).toBe(virtualDisplay ? "virtual" : true)
+    expect(options.headless).toBe(virtualDisplay ? (process.platform === "linux" ? "virtual" : false) : true)
     expect(options.geoip).toBe(geoipIp ?? true)
     expect(options.prefs).toMatchObject({
       "network.dns.blockDotOnion": false,

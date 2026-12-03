@@ -16,6 +16,7 @@ function closeMenu() {
       </a>
 
       <nav class="nav-links" aria-label="Primary navigation">
+        <a href="#apps" class="nav-link">apps</a>
         <a href="#features" class="nav-link">features</a>
         <a href="#how-it-works" class="nav-link">tiers</a>
         <a href="#compare" class="nav-link">benchmarks</a>
@@ -42,7 +43,7 @@ function closeMenu() {
       </nav>
 
       <div class="nav-right">
-        <a href="#code" class="btn btn-primary nav-cta">get started</a>
+        <a href="#apps" class="btn btn-primary nav-cta">get started</a>
         <button
           type="button"
           class="burger"
@@ -60,6 +61,7 @@ function closeMenu() {
     <!-- Mobile menu -->
     <Transition name="menu">
       <nav v-show="menuOpen" id="mobile-navigation" class="mobile-menu" aria-label="Mobile navigation">
+        <a href="#apps" class="mobile-link" @click="closeMenu">apps</a>
         <a href="#features" class="mobile-link" @click="closeMenu">features</a>
         <a href="#how-it-works" class="mobile-link" @click="closeMenu">tiers</a>
         <a href="#compare" class="mobile-link" @click="closeMenu">benchmarks</a>
