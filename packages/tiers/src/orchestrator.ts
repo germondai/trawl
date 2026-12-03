@@ -29,6 +29,7 @@ import { PostReplay } from "./utils/postReplay"
 import { type ProxyPool, proxyIdentity } from "./utils/proxyRotator"
 import { isHtmlContentType, isNonHtmlTextContentType } from "./utils/response"
 import {
+  isSafeHttpMethod,
   proxySanitizeHeaders,
   RequestValidationError,
   requireContentTypeForBody,
@@ -252,7 +253,9 @@ async function scrapeWithinBudget(
   const networkProxy =
     deps.networkProxy ?? (req.sessionId ? deps.sessions?.publicNetworkProxy(req.sessionId) : undefined)
   const maxTimeout = req.maxTimeout ?? deps.defaultMaxTimeout ?? 60_000
-  const maxTier = req.maxTier ?? 4
+  // A MITM write gets one HTTP attempt even when the deployment skips Tier 0.
+  const proxyHttpOnly = deps.trustedProxyHeaders && !isSafeHttpMethod(req.method ?? "GET")
+  const maxTier = proxyHttpOnly ? 1 : (req.maxTier ?? 4)
   if (req.cookies !== undefined) normalizeInputCookies(req.cookies, req.url)
   const importedCookies = Boolean(req.cookies?.length)
   const minTier = Math.max(deps.minTier ?? 1, importedCookies ? 3 : req.skipHttp ? 2 : 1) as TierResult["tier"]
@@ -479,18 +482,25 @@ async function scrapeWithinBudget(
 
   // Tier 1 is the only look at the wall that happens before a browser is checked out, so
   // it is also the only chance to pick the right kind of browser for the tiers below.
-  const cacheAllowed = !privateRequest && !trustedProxyCa
+  const cacheAllowed = !privateRequest && !trustedProxyCa && !proxyHttpOnly
   const proxyId = explicitProxy ? proxyIdentity(explicitProxy) : undefined
   const cacheKey = callerProxy ? `proxy:${proxyId}:${domain}` : domain
-  let session = minTier <= 2 && cacheAllowed ? await deps.loadSession(cacheKey) : undefined
-  if (explicitProxy && session?.proxyId !== proxyId) session = undefined
-  const sessionProxy = session?.proxyId
-    ? (callerProxy ?? deps.proxyPool?.resolve(session.proxyId) ?? deps.residentialProxyPool?.resolve(session.proxyId))
-    : undefined
-  if (session?.proxyId && !sessionProxy) {
-    await deps.invalidateSession(cacheKey)
-    session = undefined
+  const readSessionForRequest = async () => {
+    const entry = await deps.loadSession(cacheKey)
+    if (!entry) return { missed: true }
+    if (explicitProxy && entry.proxyId !== proxyId) return { missed: false }
+    const proxy = entry.proxyId
+      ? (callerProxy ?? deps.proxyPool?.resolve(entry.proxyId) ?? deps.residentialProxyPool?.resolve(entry.proxyId))
+      : undefined
+    if (entry.proxyId && !proxy) {
+      await deps.invalidateSession(cacheKey)
+      return { missed: false }
+    }
+    return { missed: false, session: entry, proxy }
   }
+  const initialCache = minTier <= 2 && cacheAllowed ? await readSessionForRequest() : undefined
+  let session = initialCache?.session
+  let sessionProxy = initialCache?.proxy
   const safeMethod = !req.method || req.method === "GET" || req.method === "HEAD"
   const httpReplayPost = req.method === "POST" && req.httpReplay === true
   const replayJar = httpReplayPost ? HttpSessionCookies.fromClearance : HttpSessionCookies.from
@@ -522,38 +532,52 @@ async function scrapeWithinBudget(
     // Tier 1 has no browser handle, so select its identity up front and use the
     // same UA for both the outbound request and the public result.
     const tier1Fingerprint = FINGERPRINT_POOL[Math.floor(Math.random() * FINGERPRINT_POOL.length)] ?? FINGERPRINT
-    const httpUserAgent =
-      httpSession && session
-        ? session.userAgent
-        : (deps.trustedProxyHeaders && sanitizedHeaders?.["user-agent"]) || tier1UserAgent(tier1Fingerprint.userAgent)
-    const boundedReplay = Boolean(httpSession) && !httpReplayPost
-    const httpTimeout = boundedReplay
-      ? Math.max(1, Math.min(5000, Math.floor(budget.remaining() / 3)))
-      : Math.max(1, budget.remaining())
+    const clientUserAgent =
+      (deps.trustedProxyHeaders && sanitizedHeaders?.["user-agent"]) || tier1UserAgent(tier1Fingerprint.userAgent)
     const tier1Runner = runners.tier1 ?? runTier1
-    const t1 = await tier1Runner(
-      req.url,
-      { ...sanitizedHeaders, "User-Agent": httpUserAgent },
-      req.method,
-      req.body,
-      tier1Proxy,
-      deps.validateOutboundUrl,
-      ignoreCertificateErrors,
-      trustedProxyCa,
-      boundedReplay ? AbortSignal.any([budget.signal, AbortSignal.timeout(httpTimeout)]) : budget.signal,
-      httpSession,
-      httpTimeout,
-      !httpSession && safeMethod && (maxTier >= 3 || (maxTier >= 2 && Boolean(session) && !ignoreCertificateErrors))
-        ? Math.min(10_000, httpTimeout)
-        : undefined,
-      observeResponse ? (evidence) => observeResponse({ ...evidence, tier: 1 }) : undefined,
-      deps.networkProxy ? await budget.run(async () => deps.networkProxy?.(tier1Proxy)) : undefined,
-    )
+    const tier1NetworkProxy = deps.networkProxy
+      ? await budget.run(async () => deps.networkProxy?.(tier1Proxy))
+      : undefined
+    const fetchHttp = (userAgent: string, jar?: HttpSessionCookies) => {
+      const boundedReplay = Boolean(jar) && !httpReplayPost
+      const httpTimeout = boundedReplay
+        ? Math.max(1, Math.min(5000, Math.floor(budget.remaining() / 3)))
+        : Math.max(1, budget.remaining())
+      return tier1Runner(
+        req.url,
+        { ...sanitizedHeaders, "User-Agent": userAgent },
+        req.method,
+        req.body,
+        tier1Proxy,
+        deps.validateOutboundUrl,
+        ignoreCertificateErrors,
+        trustedProxyCa,
+        boundedReplay ? AbortSignal.any([budget.signal, AbortSignal.timeout(httpTimeout)]) : budget.signal,
+        jar,
+        httpTimeout,
+        !jar && safeMethod && (maxTier >= 3 || (maxTier >= 2 && Boolean(session) && !ignoreCertificateErrors))
+          ? Math.min(10_000, httpTimeout)
+          : undefined,
+        observeResponse ? (evidence) => observeResponse({ ...evidence, tier: 1 }) : undefined,
+        tier1NetworkProxy,
+        deps.trustedProxyHeaders ? (proxyHttpOnly ? "response" : "redirects") : undefined,
+      )
+    }
+    let jar = httpSession
+    let httpUserAgent = jar && session ? session.userAgent : clientUserAgent
+    let t1 = await fetchHttp(httpUserAgent, jar)
+    if (jar && t1.relayedResponse) {
+      // Only the client-facing request can issue cookies back to the proxy client.
+      budget.check()
+      jar = undefined
+      httpUserAgent = clientUserAgent
+      t1 = await fetchHttp(httpUserAgent)
+    }
     if (
-      httpSession &&
+      jar &&
       req.method !== "HEAD" &&
       t1.status === "success" &&
-      !httpSession.matchesDocument(t1.effectiveUrl ?? req.url, t1.html ?? "")
+      !jar.matchesDocument(t1.effectiveUrl ?? req.url, t1.html ?? "")
     ) {
       t1.status = "needs-js"
       t1.reason = "session-content-needs-browser"
@@ -580,14 +604,15 @@ async function scrapeWithinBudget(
     if (ignoreCertificateErrors) certificateError = t1.certificateError
     const crossed1 = hasUsablePayload(t1) ? await refuseCrossed(t1.effectiveUrl, httpUserAgent, tier1Proxy) : undefined
     emit(crossed1 ? crossedTiming(t1, crossed1) : t1)
+    if (t1.status === "error" && t1.reason?.match(/^cloudflare-origin-http-52[0-6]$/)) throw failure(t1.reason)
     if (explicitProxy && t1.status === "error" && t1.reason?.startsWith("proxy-")) {
       throw new ScrapeError(t1.reason, timings)
     }
-    if (httpSession && httpReplayPost && !hasUsablePayload(t1) && !t1.explicitChallenge) {
+    if (jar && httpReplayPost && !hasUsablePayload(t1) && !t1.explicitChallenge) {
       throw failure(`POST replay ${failureReason(t1, crossed1)}; the request was not resent`)
     }
     if (hasUsablePayload(t1) && !crossed1) {
-      if (httpSession && session && t1.cookies) {
+      if (jar && session && t1.cookies) {
         await deps.saveSession(cacheKey, { ...session, cookies: t1.cookies, savedAt: Date.now() })
       }
       return {
@@ -597,7 +622,7 @@ async function scrapeWithinBudget(
         userAgent: httpUserAgent,
         statusCode: t1.statusCode ?? 200,
         tier: 1,
-        sessionCached: Boolean(httpSession),
+        sessionCached: Boolean(jar),
         timings,
         totalMs: Date.now() - totalStart,
         proxyUsed: Boolean(tier1Proxy),
@@ -607,7 +632,7 @@ async function scrapeWithinBudget(
         contentType: t1.contentType,
       }
     }
-    if (httpSession && httpReplayPost) capture.postReplay = new PostReplay(budget)
+    if (jar && httpReplayPost) capture.postReplay = new PostReplay(budget)
     headful = t1.challenge === "datadome"
   }
 
@@ -659,6 +684,12 @@ async function scrapeWithinBudget(
   }
 
   try {
+    if (handle.waitedForSlot && initialCache?.missed && safeMethod && !ignoreCertificateErrors) {
+      // Another request may have populated the cache before handing over the slot.
+      const refreshed = await budget.run(readSessionForRequest)
+      session = refreshed.session
+      sessionProxy = refreshed.proxy
+    }
     // Tier 2: browser with cached session
     if (session && maxTier >= 2 && ignoreCertificateErrors) {
       // Tier 2 replays the cached session inside the pool's shared browser context, whose
@@ -708,6 +739,7 @@ async function scrapeWithinBudget(
         ? await refuseCrossed(t2.effectiveUrl, session.userAgent, sessionProxy)
         : undefined
       emit(crossed2 ? crossedTiming(t2, crossed2) : t2)
+      if (t2.status === "error" && t2.reason?.match(/^cloudflare-origin-http-52[0-6]$/)) throw failure(t2.reason)
       if (hasUsablePayload(t2) && !crossed2) {
         if (t2.cookies && t2.cookies.length > 0) {
           await deps.saveSession(cacheKey, {
@@ -824,6 +856,7 @@ async function scrapeWithinBudget(
       }
       const crossed3 = hasUsablePayload(t3) ? await refuseCrossed(t3.effectiveUrl, t3.userAgent, proxy3) : undefined
       emit(crossed3 ? crossedTiming(t3, crossed3) : t3)
+      if (t3.status === "error" && t3.reason?.match(/^cloudflare-origin-http-52[0-6]$/)) throw failure(t3.reason)
       if (hasUsablePayload(t3) && !crossed3) {
         const cookies: Cookie[] = t3.cookies ?? []
         if (cookies.length > 0 && cacheAllowed) {

@@ -41,7 +41,7 @@ HTTP User-Agent; accepted clearance replays keep the saved browser identity.
 The default Bun header set is:
 
 ```
-User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:152.0) Gecko/20100101 Firefox/152.0
+User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:159.0) Gecko/20100101 Firefox/159.0
 Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8
 Accept-Language: en-US,en;q=0.9
 Accept-Encoding: gzip, deflate, br, zstd
@@ -159,7 +159,7 @@ completion, so iframe disappearance is not used as proof of success. See the
 | ---------------- | --------------------------------------------------------------------------------- | --------------------------------------------------------- |
 | Turnstile        | Existing shadow-DOM or frame checkbox interaction                                 | Widget response token                                     |
 | reCAPTCHA v2     | Checkbox or audio challenge                                                       | Existing response/checked-state checks                    |
-| hCaptcha         | Checkbox auto-pass; audio where the site offers it                                | Checked checkbox state; image grids remain unsupported    |
+| hCaptcha         | Checkbox auto-pass; configured vision model for image challenges; audio where offered | Checked checkbox state                                |
 | GeeTest slide    | Piece texture matching with screenshot fallback; up to three recalculated puzzles | Explicit verified widget state, never just a closed popup |
 | ALTCHA           | Native component verification or checkbox                                         | Verified state/response                                   |
 | Friendly Captcha | Native component or provider-frame start                                          | Completed response                                        |

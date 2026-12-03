@@ -30,7 +30,7 @@ export interface SolveResult {
 }
 
 // Check for an in-page Turnstile widget via frame URLs and DOM polling.
-// Avoids page.waitForSelector whose timeout option is silently ignored by camoufox-js -
+// Avoids page.waitForSelector whose timeout option is silently ignored by Camoufox -
 // it always uses the 30s Playwright default regardless of what we pass. We poll instead.
 //
 // IMPORTANT: we distinguish in-page widgets from the CF interstitial (just-solved)

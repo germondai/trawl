@@ -1,6 +1,6 @@
 services:
   redis:
-    image: redis:8.10.3-alpine
+    image: redis:8.12.0-alpine
     volumes:
       - redis_data:/data
     healthcheck:
@@ -87,6 +87,9 @@ services:
       STT_URL: ${STT_URL:-}
       STT_API_KEY: ${STT_API_KEY:-}
       STT_MODEL: ${STT_MODEL:-}
+      VISION_URL: ${VISION_URL:-}
+      VISION_API_KEY: ${VISION_API_KEY:-}
+      VISION_MODEL: ${VISION_MODEL:-}
       FFMPEG_PATH: ${FFMPEG_PATH:-}
       MCP_ENABLED: ${MCP_ENABLED:-false}
       MCP_ALLOWED_ORIGINS: ${MCP_ALLOWED_ORIGINS:-}

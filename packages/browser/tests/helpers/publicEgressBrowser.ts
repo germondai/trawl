@@ -1,8 +1,9 @@
-import { Camoufox } from "camoufox-js"
-import { PROXY_SAFETY_FIREFOX_PREFS } from "../../src/pool"
+import { Camoufox } from "camoufox"
+import { PROXY_SAFETY_FIREFOX_PREFS, prepareBundledCache } from "../../src/pool"
 
-export const launchPublicEgressBrowser = () =>
-  Camoufox({
+export const launchPublicEgressBrowser = async () => {
+  await prepareBundledCache()
+  return Camoufox({
     headless: true,
     main_world_eval: true,
     geoip: false,
@@ -16,3 +17,4 @@ export const launchPublicEgressBrowser = () =>
       "dom.ipc.processPrelaunch": false,
     },
   })
+}

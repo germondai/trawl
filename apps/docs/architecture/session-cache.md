@@ -9,6 +9,10 @@ The shared session cache stores cookies and browser identity from successful bro
 It supports two reuse paths: Tier 1 can send eligible clearance over HTTP, and Tier 2 can inject
 the saved cookies into a browser context. Neither path requires creating a named session.
 
+If an eligible `GET` or `HEAD` misses the cache and waits for a browser slot, TRAWL checks the
+cache again when the slot becomes available. This lookup shares the original request deadline
+and applies the same proxy and credential isolation rules as the first lookup.
+
 This is a cookie cache, not a page-content cache. Each request fetches the target again. See
 [Performance & Benchmarks](/getting-started/performance) for measured results and configuration.
 

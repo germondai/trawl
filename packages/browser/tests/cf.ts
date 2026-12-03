@@ -1,4 +1,4 @@
-import { launchOptions } from "camoufox-js"
+import { launchOptions } from "camoufox"
 import { firefox } from "patchright"
 
 process.on("uncaughtException", (err) => {
@@ -11,7 +11,6 @@ async function main() {
   const opts = await launchOptions({
     headless: true,
     geoip: true,
-    humanize: true,
     disable_coop: true,
     block_webrtc: true,
     i_know_what_im_doing: true,

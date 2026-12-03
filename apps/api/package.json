@@ -1,6 +1,6 @@
 {
   "name": "@trawl/api",
-  "version": "1.12.0",
+  "version": "1.13.0",
   "private": true,
   "scripts": {
     "dev": "bun run --watch src/index.ts",

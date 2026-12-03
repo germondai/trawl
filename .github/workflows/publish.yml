@@ -1,107 +1,129 @@
 name: Publish
 
-# Builds `:X.Y.Z` and `:latest` tags of `ghcr.io/.../trawl` from
-# `apps/api/Dockerfile` on `v*` release tag pushes. The `v` prefix is stripped
-# per Docker convention (git tag `v1.0.0` -> docker tag `1.0.0`); `:latest`
-# auto-attaches via the default `latest=auto` flavor of `type=semver`.
-#
-# Compact release images omit the optional Windows/macOS font bundles and use
-# Linux fingerprints only. Users who need the complete fingerprint pool can
-# build it explicitly with `CAMOUFOX_KEEP_SPOOFED_OS_FONTS=1`.
-#
-# Lives separately from publish-nightly.yml (dev branch pushes) and
-# publish-baseline.yml (baseline runtime pushes). `v*-baseline` is
-# intentionally excluded so a baseline-only release doesn't also push
-# `:X.Y.Z`/`:latest` - publish-baseline.yml owns that path.
-#
-# Tag contract:
-#   - push `v*` -> :X.Y.Z + :latest
-#   - push `v*-baseline` -> nothing here (excluded)
-#   - branch pushes -> nothing here
-
+# Build each variant/platform once; publish only the tested immutable digests.
 on:
   push:
-    tags:
-      # Release tags - pure semver only. `v*-baseline` is intentionally excluded
-      # so a baseline-only release (e.g., `v1.0.0-baseline`) does NOT push `:X.Y.Z`
-      # or `:latest` from this workflow; publish-baseline.yml owns that path.
-      - "v*"
-      - "!v*-baseline"
+    tags: ["v*", "!v*-baseline"]
+  workflow_call:
+    inputs:
+      baseline_only:
+        type: boolean
+        default: false
+      tag:
+        type: string
+        default: ""
+
+concurrency:
+  group: publish-${{ github.ref }}-${{ inputs.baseline_only || false }}
+  cancel-in-progress: false
 
 env:
   IMAGE: ghcr.io/${{ github.repository_owner }}/trawl
 
 jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - name: Validate release tags
+        env:
+          REF_NAME: ${{ github.ref_name }}
+          BASELINE_ONLY: ${{ inputs.baseline_only || false }}
+          REQUESTED_TAG: ${{ inputs.tag || '' }}
+        run: |
+          args=("$REF_NAME")
+          if [[ "$BASELINE_ONLY" == true ]]; then
+            args+=(--baseline-only --tag "$REQUESTED_TAG")
+          fi
+          python3 scripts/release-tags.py "${args[@]}"
+
   verify:
+    needs: prepare
     permissions:
       contents: read
     uses: ./.github/workflows/ci.yml
     with:
-      resource_tests: true
+      resource_tests: false
 
   build:
+    timeout-minutes: 45
     needs: verify
     strategy:
       matrix:
+        platform: [linux/amd64, linux/arm64]
+        variant: ${{ fromJSON(inputs.baseline_only && '["baseline"]' || '["standard", "baseline"]') }}
         include:
           - platform: linux/amd64
             runner: ubuntu-latest
           - platform: linux/arm64
             runner: ubuntu-24.04-arm
-
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
       packages: write
-
     steps:
-      - name: Normalize GHCR image name
-        shell: bash
-        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/trawl" >> "$GITHUB_ENV"
-
       - uses: actions/checkout@v7
-
+      - name: Normalize image name
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/trawl" >> "$GITHUB_ENV"
       - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-
       - uses: docker/setup-buildx-action@v4
-
-      - uses: docker/metadata-action@v6
-        id: meta
-        with:
-          images: ${{ env.IMAGE }}
-
-      - name: Sanitize platform name
+      - name: Select runtime
+        id: runtime
+        env:
+          VARIANT: ${{ matrix.variant }}
+          PLATFORM: ${{ matrix.platform }}
         run: |
-          platform="${{ matrix.platform }}"
-          echo "PLATFORM_PAIR=${platform//\//-}" >> "$GITHUB_ENV"
-
+          file=apps/api/Dockerfile
+          scope="trawl-release-default-$PLATFORM"
+          if [[ "$VARIANT" == baseline ]]; then
+            file+=.baseline
+            scope="trawl-baseline-$PLATFORM"
+          fi
+          echo "file=$file" >> "$GITHUB_OUTPUT"
+          echo "scope=$scope" >> "$GITHUB_OUTPUT"
+          echo "platform-pair=${PLATFORM//\//-}" >> "$GITHUB_OUTPUT"
       - uses: docker/build-push-action@v7
         id: build
         with:
           context: .
-          file: apps/api/Dockerfile
+          file: ${{ steps.runtime.outputs.file }}
           platforms: ${{ matrix.platform }}
           push: true
-          labels: ${{ steps.meta.outputs.labels }}
+          labels: |
+            org.opencontainers.image.title=trawl (${{ matrix.variant }})
+            org.opencontainers.image.revision=${{ github.sha }}
           outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true
-          cache-from: type=gha,scope=trawl-release-default-${{ matrix.platform }}
-          cache-to: type=gha,scope=trawl-release-default-${{ matrix.platform }},mode=max
+          cache-from: type=gha,scope=${{ steps.runtime.outputs.scope }}
+          cache-to: type=gha,scope=${{ steps.runtime.outputs.scope }},mode=max
           secrets: |
             GITHUB_TOKEN=${{ secrets.GITHUB_TOKEN }}
-
-      - name: Export digest
+      - name: Test built runtime
+        env:
+          TEST_IMAGE: ${{ env.IMAGE }}@${{ steps.build.outputs.digest }}
+        run: |
+          docker pull "$TEST_IMAGE"
+          bash scripts/runtime-smoke.sh "$TEST_IMAGE"
+      - name: Test browser fixtures once
+        if: ${{ matrix.platform == 'linux/amd64' && (matrix.variant == 'standard' || inputs.baseline_only) }}
+        env:
+          TEST_IMAGE: ${{ env.IMAGE }}@${{ steps.build.outputs.digest }}
+          TRAWL_POOL_RESOURCE_TESTS: "1"
+        run: bash scripts/browser-checks.sh "$TEST_IMAGE"
+      - name: Export tested digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
         run: |
           mkdir -p /tmp/digests
-          digest="${{ steps.build.outputs.digest }}"
-          touch "/tmp/digests/${digest#sha256:}"
-
+          touch "/tmp/digests/${DIGEST#sha256:}"
       - uses: actions/upload-artifact@v7
         with:
-          name: digests-release-${{ env.PLATFORM_PAIR }}
+          name: digests-${{ matrix.variant }}-${{ steps.runtime.outputs.platform-pair }}
           path: /tmp/digests/*
           if-no-files-found: error
           retention-days: 1
@@ -109,59 +131,44 @@ jobs:
   merge:
     runs-on: ubuntu-latest
     needs: build
+    strategy:
+      matrix:
+        variant: ${{ fromJSON(inputs.baseline_only && '["baseline"]' || '["standard", "baseline"]') }}
     permissions:
       contents: read
       packages: write
-
     steps:
-      - name: Normalize GHCR image name
-        shell: bash
+      - uses: actions/checkout@v7
+      - name: Normalize image name
         run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/trawl" >> "$GITHUB_ENV"
-
       - uses: actions/download-artifact@v8
         with:
           path: /tmp/digests
-          pattern: digests-release-*
+          pattern: digests-${{ matrix.variant }}-*
           merge-multiple: true
-
       - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-
       - uses: docker/setup-buildx-action@v4
-
-      - uses: docker/metadata-action@v6
-        id: meta
-        with:
-          images: ${{ env.IMAGE }}
-          tags: |
-            # Versioned release tag: git tag v1.0.0 → docker tag 1.0.0 (strips the v prefix,
-            # per Docker convention; type=ref would mirror the v through). type=semver also
-            # auto-attaches :latest via the default latest=auto flavor.
-            type=semver,pattern={{version}}
-
-      - name: Create and push multi-arch manifest
-        working-directory: /tmp/digests
+      - name: Publish tested manifests
+        env:
+          REF_NAME: ${{ github.ref_name }}
+          BASELINE_ONLY: ${{ inputs.baseline_only || false }}
+          REQUESTED_TAG: ${{ inputs.tag || '' }}
+          VARIANT: ${{ matrix.variant }}
         run: |
-          mapfile -t tags < <(jq -r '.tags[]' <<< "$DOCKER_METADATA_OUTPUT_JSON")
+          args=("$REF_NAME")
+          if [[ "$BASELINE_ONLY" == true ]]; then
+            args+=(--baseline-only --tag "$REQUESTED_TAG")
+          fi
+          tags=$(python3 scripts/release-tags.py "${args[@]}")
+          mapfile -t tags < <(jq -r --arg variant "$VARIANT" '.[$variant][]' <<< "$tags")
           tag_args=()
-          for tag in "${tags[@]}"; do
-            tag_args+=("-t" "$tag")
-          done
-
+          for tag in "${tags[@]}"; do tag_args+=(-t "$IMAGE:$tag"); done
           sources=()
-          for digest in *; do
-            sources+=("${{ env.IMAGE }}@sha256:$digest")
-          done
-
+          for digest in /tmp/digests/*; do sources+=("$IMAGE@sha256:${digest##*/}"); done
+          test "${#sources[@]}" -eq 2
           docker buildx imagetools create "${tag_args[@]}" "${sources[@]}"
-
-      - name: Inspect manifest
-        run: |
-          # Pull the first tag actually pushed by docker/metadata-action in the previous
-          # step. DOCKER_METADATA_OUTPUT_JSON.tags[] is already fully-qualified
-          # ("ghcr.io/germondai/trawl:1.0.0" / ":latest") so no $IMAGE prefix needed.
-          tag=$(jq -r '.tags[0]' <<< "$DOCKER_METADATA_OUTPUT_JSON")
-          docker buildx imagetools inspect "$tag"
+          docker buildx imagetools inspect "$IMAGE:${tags[0]}"

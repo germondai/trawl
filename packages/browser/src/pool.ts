@@ -1,9 +1,10 @@
+import { cp } from "node:fs/promises"
 import type { BrowserHandle, PoolBrowser, PoolStats } from "@trawl/types"
-import { Camoufox } from "camoufox-js"
+import { Camoufox, INSTALL_DIR } from "camoufox"
 import { FINGERPRINT_POOL } from "./fingerprint"
 import { toPlaywrightProxy } from "./proxy"
 
-// camoufox-js wraps Playwright but doesn't re-export Browser/BrowserContext types.
+// Camoufox wraps Playwright but doesn't re-export Browser/BrowserContext types.
 // The pool accepts any structurally-compatible browser (Playwright OR patchright) -
 // browsers exported from one aren't structurally assignable to the other in their
 // own TypeScript types, so `any` is the pragmatic escape hatch here.
@@ -16,7 +17,7 @@ type BrowserContext = any
 // wedged - tier3/tier4 already guard their temporary contexts this way. 10s is far above
 // the typical sub-second close path.
 const CLOSE_TIMEOUT_MS = 10_000
-// A cold Camoufox start is a few seconds; camoufox-js also does a public-IP lookup for
+// A cold Camoufox start is a few seconds; Camoufox also does a public-IP lookup for
 // `geoip` before handing off to Playwright, which adds network time that Playwright's own
 // launch timeout does not cover. 90s is generous but finite.
 const LAUNCH_TIMEOUT_MS = 90_000
@@ -93,6 +94,15 @@ type BrowserFactory = () => Promise<{ browser: Browser; context: BrowserContext 
 
 let initialBrowserLaunch: Promise<void> | undefined
 let browserSetupComplete = false
+let browserCacheReady: Promise<void> | undefined
+
+export function prepareBundledCache(): Promise<void> {
+  const seed = process.env.TRAWL_CAMOUFOX_CACHE_SEED_DIR
+  if (!seed) return Promise.resolve()
+  // Seed the launcher's writable cache from the image without replacing user data.
+  browserCacheReady ??= cp(seed, INSTALL_DIR, { recursive: true, force: false })
+  return browserCacheReady
+}
 
 export class BrowserPool {
   private entries: PoolEntry[] = []
@@ -288,6 +298,7 @@ export class BrowserPool {
   private async launchBrowser(
     fingerprint: (typeof FINGERPRINT_POOL)[number],
   ): Promise<{ browser: Browser; context: BrowserContext }> {
+    await prepareBundledCache()
     // Map our platform token → Camoufox's `os` token.
     const camoufoxOs =
       fingerprint.platform === "Win32" ? "windows" : fingerprint.platform === "MacIntel" ? "macos" : "linux"
@@ -302,7 +313,6 @@ export class BrowserPool {
     //                     cross-browser session correlation becomes harder.
     //   `screen`         - randomize resolution per browser within realistic bounds.
     //   `window`         - randomize window size per browser.
-    //   `humanize`       - randomized mouse movement + timing patterns.
     //   `geoip`          - auto-derive timezone/locale from the server's IP.
     //   `block_webrtc`   - no IP leak via WebRTC.
     //   `disable_coop`   - keep cross-origin iframe interactivity (and avoid
@@ -310,7 +320,7 @@ export class BrowserPool {
     //   `main_world_eval` - required for Turnstile's shadow-DOM checkbox.
     //   `forceScopeAccess` - C++-level cross-origin frame scope, COOP-friendly.
     const browser = await Camoufox({
-      // `"virtual"` launches headful Camoufox behind Xvfb; camoufox-js tears the display
+      // `"virtual"` launches headful Camoufox behind Xvfb; Camoufox tears the display
       // down with the browser. This mode is used by the optional DataDome pool.
       headless: this.virtualDisplay ? "virtual" : true,
       // Let the API finish its drain before Playwright closes the browser on a signal.
@@ -328,7 +338,6 @@ export class BrowserPool {
       screen: { minWidth: 1920, maxWidth: 2560, minHeight: 1080, maxHeight: 1440 },
       window: [1920, 1080] as [number, number],
       geoip: this.geoipIp ?? true,
-      humanize: true,
       disable_coop: true,
       block_webrtc: true,
       i_know_what_im_doing: true,
@@ -393,11 +402,7 @@ export class BrowserPool {
         ...PROXY_SAFETY_FIREFOX_PREFS,
       },
     }).catch((error: unknown) => {
-      if (
-        !this.geoipIp &&
-        error instanceof Error &&
-        error.message === "Failed to get a public proxy IP address from any API endpoint."
-      ) {
+      if (!this.geoipIp && error instanceof Error && error.message.startsWith("Failed to get IP address:")) {
         throw new Error(
           "Browser GeoIP lookup failed; check outbound HTTPS/DNS access or set BROWSER_GEOIP_IP to this container's actual public egress IP",
           { cause: error },
@@ -453,6 +458,7 @@ export class BrowserPool {
     return new Promise((resolve, reject) => {
       let timer: ReturnType<typeof setTimeout> | undefined
       let settled = false
+      let waitedForSlot = false
       const finish = (outcome: "acquired" | "exhausted" | "cancelled") => {
         if (settled) return
         settled = true
@@ -482,7 +488,10 @@ export class BrowserPool {
           }
         }
         const entry = this.pickEntry(domain, browserId)
-        if (!entry) return
+        if (!entry) {
+          waitedForSlot = true
+          return
+        }
         finish("acquired")
         const now = Date.now()
         entry.busy = true
@@ -494,6 +503,7 @@ export class BrowserPool {
         resolve({
           id: entry.id,
           headful: this.virtualDisplay,
+          waitedForSlot,
           lease: entry.lease,
           context: entry.context,
           browser: entry.browser,
@@ -812,7 +822,7 @@ export class BrowserPool {
   }
 
   // Runs `launchBrowser` under a hard deadline. Playwright's own launch timeout does not
-  // cover camoufox-js's pre-launch work (the `geoip` public-IP lookup), so a launch can
+  // cover Camoufox's pre-launch work (the `geoip` public-IP lookup), so a launch can
   // outlive it; and an unbounded launch here is unrecoverable - see restartEntry.
   private async launchWithin(
     fingerprint: (typeof FINGERPRINT_POOL)[number],
@@ -922,7 +932,7 @@ export class BrowserPool {
 
     // Every await below is bounded, and that is the whole point. Camoufox/Firefox hangs
     // on close when a content process is wedged (the hazard tier3/tier4 already guard
-    // their temporary contexts against), and camoufox-js's launch path can hang too. An
+    // their temporary contexts against), and Camoufox's launch path can hang too. An
     // unbounded await anywhere in here strands the entry with restarting=true forever:
     // it is then excluded from `available` in getStats() and short-circuited by the
     // `if (entry.restarting)` guard at the top, so the 30s health check can only log

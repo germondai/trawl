@@ -14,7 +14,7 @@ TRAWL detects supported walls, chooses the matching browser flow and checks whet
 | reCAPTCHA v2            | Checkbox and audio solving                                                           | Automatic fallback for a supported declarative widget     |
 | reCAPTCHA v2 Enterprise | No dedicated Enterprise solver                                                       | Automatic fallback for a supported declarative widget     |
 | reCAPTCHA v3            | No built-in score solver                                                             | Site profile required                                     |
-| hCaptcha                | Checkbox auto-pass and audio where offered; no image-grid solver                     | Not included in the current external task catalogue       |
+| hCaptcha                | Checkbox auto-pass, image challenges with an optional vision model (`VISION_URL`), audio where offered | Not included in the current external task catalogue       |
 | GeeTest                 | Slide puzzle matching and verified-state checks                                      | Site profile required                                     |
 | Shumei                  | Visible `spatial_select` widgets with supported smallest-color puzzles; SDK acceptance checks | No catalogue entry                                 |
 | Baxia NC (Alibaba)      | "Slide to verify" slider on punish pages; passes only when a new `x5sec` cookie is issued | No catalogue entry                                 |

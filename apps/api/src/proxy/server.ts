@@ -1,6 +1,7 @@
 import net from "node:net"
 import tls from "node:tls"
 import {
+  isSafeHttpMethod,
   isValidMethod,
   type OrchestratorDeps,
   proxySanitizeHeaders,
@@ -345,7 +346,6 @@ async function proxyRequest(
   body: Buffer | undefined,
   opts: ProxyOptions,
 ): Promise<void> {
-  const { challengeCache } = opts
   if (stream.destroyed) return
   let domain: string
   try {
@@ -355,9 +355,11 @@ async function proxyRequest(
     return
   }
 
-  // Trust the cache for repeat visits - skip Tier 0 entirely if we recently saw
-  // a CF challenge here and jump straight to scrape().
-  const cachedMode = challengeCache.get(domain)
+  const sanitized = proxySanitizeHeaders(clientHeaders) ?? {}
+  // Only safe methods may be escalated after the origin has seen the first request.
+  const canEscalate = isSafeHttpMethod(method)
+  const challengeCache = canEscalate && !sanitized.cookie && !sanitized.authorization ? opts.challengeCache : undefined
+  const cachedMode = challengeCache?.get(domain)
   if (shouldBypassTier0(opts.alwaysScrape, cachedMode)) {
     if (opts.debug && opts.alwaysScrape) console.log(`[proxy] Tier 0 bypassed for ${safeUrl(url)} -> scrape()`)
     return await serveViaScrape(stream, url, method, clientHeaders, body, opts)
@@ -366,7 +368,6 @@ async function proxyRequest(
   // Tier 0 performs a normal direct request. Small responses are buffered so
   // challenge detection sees the complete HTML; only explicit video/large-file
   // responses are returned as streams by directForward.
-  const sanitized = proxySanitizeHeaders(clientHeaders) ?? {}
   const useHttps = url.startsWith("https://")
   let tier0: ForwardResult
   const tier0Started = Date.now()
@@ -384,7 +385,7 @@ async function proxyRequest(
         path: `${parsed.pathname}${parsed.search}`,
         headers: sanitized,
         body,
-        skipChallengeDetection: false,
+        skipChallengeDetection: !canEscalate,
         signal: controller.signal,
       })
     } else {
@@ -393,7 +394,7 @@ async function proxyRequest(
         method,
         headers: sanitized,
         body,
-        skipChallengeDetection: false,
+        skipChallengeDetection: !canEscalate,
         signal: controller.signal,
       })
     }
@@ -409,7 +410,7 @@ async function proxyRequest(
 
   if (tier0.mode === "error") {
     if (opts.debug) console.log(`[proxy] Tier 0 error for ${safeUrl(url)}: ${tier0.error.message}`)
-    if (tier0.requestSent !== false && !["GET", "HEAD", "OPTIONS", "TRACE", "QUERY"].includes(method)) {
+    if (!canEscalate && tier0.requestSent !== false) {
       writeResponseFromBuffer(
         stream,
         502,
@@ -423,7 +424,12 @@ async function proxyRequest(
     return await serveViaScrape(stream, url, method, clientHeaders, body, opts)
   }
 
-  if (opts.escalate429 && tier0.status === 429 && (tier0.mode === "stream" || !tier0.challengeDetected)) {
+  if (
+    canEscalate &&
+    opts.escalate429 &&
+    tier0.status === 429 &&
+    (tier0.mode === "stream" || !tier0.challengeDetected)
+  ) {
     if (opts.debug) console.log(`[proxy] Tier 0 HTTP 429 for ${safeUrl(url)} -> optional scrape fallback`)
     // Keep the original response for a failed solve. Rate limiting alone does not
     // establish a persistent challenge on this host, so do not update its cache.
@@ -436,7 +442,7 @@ async function proxyRequest(
 
   if (tier0.mode === "stream") {
     if (opts.debug) console.log(`[proxy] Tier 0 stream for ${safeUrl(url)} -> ${tier0.status}`)
-    challengeCache.set(domain, "direct")
+    challengeCache?.set(domain, "direct")
     metrics.record({ source: "proxy", url, durationMs: Date.now() - tier0Started, tier: 0, statusCode: tier0.status })
     writeResponseFromStream(
       stream,
@@ -451,13 +457,13 @@ async function proxyRequest(
     return
   }
 
-  if (tier0.challengeDetected) {
+  if (canEscalate && tier0.challengeDetected) {
     if (opts.debug) console.log(`[proxy] Tier 0 challenge for ${safeUrl(url)} -> escalating to scrape()`)
-    challengeCache.set(domain, "cf")
+    challengeCache?.set(domain, "cf")
     return await serveViaScrape(stream, url, method, clientHeaders, body, opts)
   }
 
-  challengeCache.set(domain, "direct")
+  challengeCache?.set(domain, "direct")
   metrics.record({ source: "proxy", url, durationMs: Date.now() - tier0Started, tier: 0, statusCode: tier0.status })
   writeResponseFromBuffer(stream, tier0.status, tier0.headers, tier0.body, tier0.contentType, method)
 }
@@ -535,7 +541,7 @@ export async function serveViaScrape(
         method,
         headers: proxySanitizeHeaders(clientHeaders) ?? undefined,
         body: body?.toString("utf8"),
-        maxTier: opts.maxTier,
+        maxTier: isSafeHttpMethod(method) ? opts.maxTier : 1,
         maxTimeout: opts.maxTimeout,
         blockedEvidence: true,
       },

@@ -1,0 +1,13 @@
+diff --git a/dist/geolocation.js b/dist/geolocation.js
+index 1565a4ab0b0902cfc880f783b9971004f2036ae0..be17b821c65cd599b2ae7953ca79583bdac6d86b 100644
+--- a/dist/geolocation.js
++++ b/dist/geolocation.js
+@@ -332,7 +332,7 @@ export async function getGeolocation(ip, geoipDb) {
+     const config = geoipDb ? getGeoipConfigByName(geoipDb) : loadGeoipConfig();
+     warnIfDeprecated(config);
+     const mmdbPath = getMmdbPath(ipVersion, config);
+-    if (!fs.existsSync(mmdbPath) || (await needsUpdate(config))) {
++    if (!fs.existsSync(mmdbPath) || (process.env.CAMOUFOX_GEOIP_AUTO_UPDATE !== "0" && (await needsUpdate(config)))) {
+         await geoipDeps.downloadMmdb(geoipDb);
+     }
+     const paths = config.paths;

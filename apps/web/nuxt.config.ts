@@ -57,6 +57,7 @@ export default defineNuxtConfig({
 
   sitemap: {
     zeroRuntime: true,
+    xsl: true,
   },
 
   nitro: {

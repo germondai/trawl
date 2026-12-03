@@ -1,10 +1,11 @@
 # Nuxt's build tooling requires Node APIs that Bun does not implement yet.
-FROM node:26.13.1-alpine AS builder
+FROM node:26.14.0-alpine AS builder
 COPY --from=oven/bun:1.4.5-alpine /usr/local/bin/bun /usr/local/bin/bun
 
 WORKDIR /app
 
 COPY package.json bun.lock ./
+COPY patches/ ./patches/
 COPY apps/api/package.json ./apps/api/
 COPY apps/web/package.json ./apps/web/
 COPY apps/docs/package.json ./apps/docs/
@@ -18,7 +19,7 @@ COPY apps/web/ ./apps/web/
 WORKDIR /app/apps/web
 RUN node /app/node_modules/nuxt/bin/nuxt.mjs generate
 
-FROM nginx:1.31.9-alpine AS runner
+FROM nginx:1.31.10-alpine AS runner
 
 COPY --from=builder /app/apps/web/.output/public /usr/share/nginx/html
 COPY apps/web/nginx.conf /etc/nginx/conf.d/default.conf

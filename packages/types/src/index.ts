@@ -40,7 +40,7 @@ export interface BrowserFingerprint {
 }
 
 // A leased browser+context pair handed to a tier by @trawl/browser's BrowserPool.
-// `context`/`browser` are `any` - camoufox-js doesn't export Playwright's
+// `context`/`browser` are `any` - Camoufox doesn't export Playwright's
 // Browser/BrowserContext types, and browsers from Playwright vs patchright aren't
 // structurally assignable to each other, so `any` is the pragmatic escape hatch
 // (consumers call .newPage()/.newContext()/.cookies() etc directly on these fields).
@@ -48,6 +48,8 @@ export interface BrowserHandle {
   id: number
   /** Whether this lease belongs to a browser running behind a virtual display. */
   headful: boolean
+  /** Whether this checkout waited because a browser slot was unavailable. */
+  waitedForSlot?: boolean
   // Identifies this specific checkout. Pass it back to release() so a request that
   // outlived its checkout can't free a browser the pool has since reclaimed.
   lease: number

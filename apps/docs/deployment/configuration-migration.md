@@ -5,6 +5,26 @@ description: Upgrade notes and environment-variable changes across TRAWL release
 
 # Configuration migration
 
+## Upgrading from v1.12.0 to v1.13.0
+
+No configuration or data migration is required. Recreate the container and retain existing
+Redis data, dashboard volumes and MITM CA files.
+
+The runtime now uses the official Camoufox 0.5.9 launcher and browser 159.0-beta.43,
+with the browser's bundled uBlock Origin. This resolves the product-page rejection
+confirmed in [#317](https://github.com/germondai/trawl/issues/317).
+
+hCaptcha image solving is optional. Configure `VISION_URL` and `VISION_MODEL` to enable it;
+`VISION_API_KEY` is optional. Screenshots are sent only to that configured endpoint.
+Checkbox and audio solving remain available without a vision model. See
+[vision configuration](/getting-started/configuration#captcha-vision-model).
+
+The optional `TIER1_TRANSPORT=wreq` now includes node-wreq 3.2.2: cancelling an idle
+or slow response interrupts the pending native body read and releases its connection.
+The default Bun transport and proxy routing are unchanged.
+
+The client workspace remains at 0.1.0; this release does not publish it to npm.
+
 ## Upgrading from v1.11.1 to v1.12.0
 
 No data migration is required. Recreate the container and retain existing Redis data,

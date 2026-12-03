@@ -12,7 +12,7 @@ TRAWL is a Bun workspace monorepo. You can run each service locally with hot-rel
 | Tool    | Version | Install                                              |
 | ------- | ------- | ---------------------------------------------------- |
 | Bun     | 1.4.5   | `curl -fsSL https://bun.sh/install \| bash`          |
-| Node.js | 26.13.1 | [nodejs.org](https://nodejs.org/) (web/docs tooling) |
+| Node.js | 26.14.0 | [nodejs.org](https://nodejs.org/) (web/docs tooling) |
 | Redis   | 8.8+    | Docker (see below)                                   |
 
 ## 1. Install dependencies
@@ -29,15 +29,17 @@ This installs all workspace packages in one pass.
 The API uses [Camoufox](https://github.com/daijro/camoufox) - Firefox with fingerprint patching. Fetch the binary once:
 
 ```bash
-bun x camoufox-js fetch
+bun run --cwd packages/browser camoufox fetch official/159.0-beta.43
+bun run --cwd packages/browser camoufox sync
+bun run --cwd packages/browser camoufox set official/stable/159.0-beta.43
 ```
 
-This downloads the browser into the local cache. It only needs to run once per machine.
+These commands install and select the same browser release used by Docker. The explicit selection is required because the launcher's own default still points to an older release. Run them once per machine, and again when the pinned browser changes.
 
 ## 3. Start Redis
 
 ```bash
-docker run -d --name trawl-redis -p 6379:6379 redis:8.10.3-alpine
+docker run -d --name trawl-redis -p 6379:6379 redis:8.12.0-alpine
 ```
 
 Or use any Redis-protocol-compatible server you already have.

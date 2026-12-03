@@ -276,7 +276,11 @@ describe("native TLS transport", () => {
     }
   })
 
-  test("returns headers before a hanging body and supports cancellation", async () => {
+  test("cancels a pending native body read before its HTTP deadline", async () => {
+    let markClosed: () => void = () => {}
+    const closed = new Promise<boolean>((resolve) => {
+      markClosed = () => resolve(true)
+    })
     const server = Bun.serve({
       port: 0,
       fetch() {
@@ -284,6 +288,9 @@ describe("native TLS transport", () => {
           new ReadableStream({
             start(controller) {
               controller.enqueue(new Uint8Array([1]))
+            },
+            cancel() {
+              markClosed()
             },
           }),
           {
@@ -294,9 +301,16 @@ describe("native TLS transport", () => {
       },
     })
     try {
-      const response = await tlsFetch(server.url.href, { timeoutMs: 1500 })
+      const response = await tlsFetch(server.url.href, { timeoutMs: 10_000 })
       expect(response.headers.get("x-amzn-waf-action")).toBe("challenge")
-      await response.body?.cancel()
+      if (!response.body) throw new Error("Missing native response body")
+      const reader = response.body.getReader()
+      expect((await reader.read()).done).toBeFalse()
+      const pending = reader.read()
+      await Bun.sleep(20)
+      await reader.cancel()
+      await pending
+      expect(await Promise.race([closed, Bun.sleep(1000).then(() => false)])).toBeTrue()
       const result = await runTier1(server.url.href)
       expect(result.reason).toBe("aws-waf-challenge")
     } finally {

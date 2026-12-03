@@ -1,5 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test"
-import { type BrowserHandle, PoolExhaustedError } from "@trawl/browser"
+import { type BrowserHandle, BrowserPool, MemorySessionCache, PoolExhaustedError } from "@trawl/browser"
 import type { TierResult } from "@trawl/types"
 import { type OrchestratorDeps, ScrapeError, scrape } from "../src/orchestrator"
 import { ProxyPool } from "../src/utils/proxyRotator"
@@ -82,11 +82,137 @@ test.each([1, 2, 3, 4] as const)("Tier %i preserves non-HTML text through the pu
   expect(result.html).toBe(text)
 })
 
+test("uses the session saved while requests were waiting for one browser slot", async () => {
+  const pool = new BrowserPool({
+    poolSize: 1,
+    browserFactory: async () => ({
+      browser: { isConnected: () => true, close: async () => {} },
+      context: { pages: () => [], close: async () => {} },
+    }),
+  })
+  const cache = new MemorySessionCache({ ttlSeconds: 60 })
+  const started = Promise.withResolvers<void>()
+  const queued = Promise.withResolvers<void>()
+  const finishFirst = Promise.withResolvers<void>()
+  const paths = ["/first", "/second", "/third", "/fourth"] as const
+  let reads = 0
+  const resultFor = (url: string) => ({ ...payload, effectiveUrl: url, html: new URL(url).pathname })
+  const deps: OrchestratorDeps = {
+    acquireBrowser(domain, budget, options) {
+      const lease = pool.acquire(domain, budget, options?.signal)
+      if (pool.getStats().queueDepth === paths.length - 1) queued.resolve()
+      return lease
+    },
+    releaseBrowser: ({ id, lease }) => pool.release(id, lease),
+    loadSession(key) {
+      reads++
+      return cache.load(key)
+    },
+    saveSession: (key, data) => cache.save(key, data),
+    invalidateSession: (key) => cache.invalidate(key),
+  }
+  const request = (path: string) =>
+    scrape({ url: `https://example.test${path}`, maxTimeout: 2000, maxTier: 3 }, deps, {
+      tier1: async () => ({ tier: 1, status: "needs-js", durationMs: 1 }),
+      tier2: async (url) => ({ ...resultFor(url), tier: 2, status: "success", durationMs: 1 }),
+      tier3: async (url) => {
+        if (new URL(url).pathname === paths[0]) {
+          started.resolve()
+          await finishFirst.promise
+        }
+        return {
+          ...resultFor(url),
+          tier: 3,
+          status: "success",
+          durationMs: 1,
+          cookies: [
+            {
+              name: "view",
+              value: "fixture",
+              domain: "example.test",
+              path: "/",
+              expires: -1,
+              secure: true,
+              httpOnly: false,
+            },
+          ],
+        }
+      },
+    })
+  await pool.init()
+  try {
+    const first = request(paths[0])
+    await started.promise
+    const pending = Promise.all([first, ...paths.slice(1).map(request)])
+    await queued.promise
+    expect(reads).toBe(4)
+    expect(cache.size).toBe(0)
+    finishFirst.resolve()
+    const results = await pending
+    expect(results.map(({ tier }) => tier)).toEqual([3, 2, 2, 2])
+    expect(results.map(({ html }) => html)).toEqual([...paths])
+    expect(results.map(({ sessionCached }) => sessionCached)).toEqual([false, true, true, true])
+    expect(reads).toBe(7)
+    expect(pool.getStats()).toMatchObject({ available: 1, busy: 0, queueDepth: 0 })
+  } finally {
+    finishFirst.resolve()
+    await pool.shutdown()
+    cache.close()
+  }
+})
+
+test("releases a queued browser when a cache refresh is interrupted", async () => {
+  const controller = new AbortController()
+  const cacheRefresh = Promise.withResolvers<undefined>()
+  const refreshStarted = Promise.withResolvers<void>()
+  const base = dependencies(2, [])
+  const handle = { ...(await base.acquireBrowser("example.test")), waitedForSlot: true }
+  let loads = 0
+  let releases = 0
+  let browserAttempts = 0
+  const request = scrape(
+    { url: "https://example.test/", maxTier: 3, maxTimeout: 2000 },
+    {
+      ...base,
+      signal: controller.signal,
+      acquireBrowser: async () => handle,
+      releaseBrowser: () => {
+        releases++
+      },
+      loadSession: async () => {
+        if (++loads === 1) return
+        refreshStarted.resolve()
+        return cacheRefresh.promise
+      },
+    },
+    {
+      tier3: async () => {
+        browserAttempts++
+        return { ...payload, tier: 3, status: "success", durationMs: 1 }
+      },
+    },
+  )
+  try {
+    // A baseline that skips the refresh takes the tier path instead of stalling this test.
+    expect(await Promise.race([refreshStarted.promise.then(() => "refresh"), request.then(() => "tier")])).toBe(
+      "refresh",
+    )
+    controller.abort(new Error("client disconnected during cache refresh"))
+    await expect(request).rejects.toThrow("client disconnected during cache refresh")
+  } finally {
+    cacheRefresh.resolve(undefined)
+  }
+  expect(releases).toBe(1)
+  expect(browserAttempts).toBe(0)
+})
+
 test("trusted proxy cookies use a private browser context without shared cache state", async () => {
   let reads = 0
   let writes = 0
   let browserHeaders: unknown
   let imported: unknown
+  const base = dependencies(1, [])
+  const handle = { ...(await base.acquireBrowser("example.test")), waitedForSlot: true }
   const result = await scrape(
     {
       url: "https://example.test/",
@@ -94,7 +220,8 @@ test("trusted proxy cookies use a private browser context without shared cache s
       skipHttp: true,
     },
     {
-      ...dependencies(1, []),
+      ...base,
+      acquireBrowser: async () => handle,
       trustedProxyHeaders: true,
       loadSession: async () => {
         reads++

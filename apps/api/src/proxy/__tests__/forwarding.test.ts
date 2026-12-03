@@ -97,6 +97,268 @@ describe("proxy request lifecycle", () => {
     }
   })
 
+  test("keeps credentialed requests separate from shared challenge routing", async () => {
+    let cacheReads = 0
+    const origin = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(req) {
+        const path = new URL(req.url).pathname
+        if (path === "/challenge") {
+          return new Response("challenge", { status: 403, headers: { "cf-mitigated": "challenge" } })
+        }
+        const cookie = req.headers.get("cookie")
+        const account = cookie ?? req.headers.get("authorization") ?? "anonymous"
+        return new Response(account, { headers: { "content-type": "text/plain" } })
+      },
+    })
+    try {
+      await withProxy(
+        async (port) => {
+          const challenge = new URL("/challenge", origin.url).href
+          expect((await request(port, challenge, "GET", { Cookie: "session=first" })).status).toBe(502)
+          expect((await request(port, origin.url.href)).body).toBe("anonymous")
+          expect(cacheReads).toBe(0)
+
+          expect((await request(port, challenge)).status).toBe(502)
+          expect(cacheReads).toBe(1)
+          expect((await request(port, origin.url.href, "GET", { Cookie: "session=first" })).body).toBe("session=first")
+          expect((await request(port, origin.url.href, "GET", { Cookie: "session=second" })).body).toBe(
+            "session=second",
+          )
+          expect((await request(port, origin.url.href, "GET", { Authorization: "Bearer fixture" })).body).toBe(
+            "Bearer fixture",
+          )
+          expect(cacheReads).toBe(1)
+
+          expect((await request(port, origin.url.href)).body).toBe("anonymous")
+          expect(cacheReads).toBe(2)
+        },
+        {
+          deps: {
+            ...deps,
+            loadSession: async () => {
+              cacheReads++
+              return undefined
+            },
+          },
+        },
+      )
+    } finally {
+      origin.stop(true)
+    }
+  })
+
+  test.each([
+    ["GET", false, true],
+    ["HEAD", false, true],
+    ["POST", false, true],
+    ["GET", true, true],
+    ["HEAD", true, true],
+    ["POST", true, true],
+    ["GET", false, false],
+  ] as const)(
+    "lets the client follow %s redirects with alwaysScrape=%s and cookie=%s",
+    async (method, alwaysScrape, withCookie) => {
+      const seen: string[] = []
+      const origin = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        async fetch(req) {
+          const path = new URL(req.url).pathname
+          if (path === "/challenge") {
+            return new Response("challenge", { status: 403, headers: { "cf-mitigated": "challenge" } })
+          }
+          seen.push(`${req.method} ${path} ${await req.text()}`.trimEnd())
+          if (path === "/start") {
+            return new Response(null, {
+              status: 303,
+              headers: [
+                ["location", "/result"],
+                ["set-cookie", "session=rotated; Path=/; HttpOnly"],
+                ["set-cookie", "layout=compact; Path=/"],
+              ],
+            })
+          }
+          return req.headers.get("cookie") === "session=rotated"
+            ? new Response("result", { headers: { "content-type": "text/plain" } })
+            : new Response("stale cookie", { status: 401 })
+        },
+      })
+      try {
+        await withProxy(
+          async (port) => {
+            expect((await request(port, new URL("/challenge", origin.url).href)).status).toBe(502)
+            const headers: Record<string, string> = withCookie ? { Cookie: "session=fixture" } : {}
+            if (method === "POST") {
+              headers["content-type"] = "text/plain"
+              headers["content-length"] = "1"
+            }
+            const reply = await request(
+              port,
+              new URL("/start", origin.url).href,
+              method,
+              headers,
+              method === "POST" ? "x" : undefined,
+            )
+            expect(reply.status).toBe(303)
+            expect(reply.headers.location).toBe("/result")
+            expect(reply.headers["set-cookie"]).toEqual(["session=rotated; Path=/; HttpOnly", "layout=compact; Path=/"])
+            expect(reply.body).toBe("")
+            expect(seen).toEqual([method === "POST" ? "POST /start x" : `${method} /start`])
+
+            const nextMethod = method === "HEAD" ? "HEAD" : "GET"
+            const location = reply.headers.location
+            const cookie = reply.headers["set-cookie"]?.[0]?.split(";", 1)[0]
+            if (!location || !cookie) throw new Error("Expected redirect location and updated cookie")
+            const response = await request(port, new URL(location, origin.url).href, nextMethod, { Cookie: cookie })
+            expect(response.status).toBe(200)
+            expect(response.body).toBe(nextMethod === "HEAD" ? "" : "result")
+            expect(seen).toEqual([method === "POST" ? "POST /start x" : `${method} /start`, `${nextMethod} /result`])
+          },
+          { alwaysScrape },
+        )
+      } finally {
+        origin.stop(true)
+      }
+    },
+  )
+
+  test.each([
+    [403, false],
+    [429, false],
+    [403, true],
+    [429, true],
+  ] as const)(
+    "relays a POST response with status %i exactly once with alwaysScrape=%s",
+    async (status, alwaysScrape) => {
+      const bodies: string[] = []
+      let browserAcquires = 0
+      const origin = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        async fetch(req) {
+          bodies.push(await req.text())
+          return new Response("origin response", {
+            status,
+            headers: {
+              "content-type": "text/plain",
+              ...(status === 403 ? { "cf-mitigated": "challenge" } : { "retry-after": "60" }),
+            },
+          })
+        },
+      })
+      try {
+        await withProxy(
+          async (port) => {
+            const reply = await request(
+              port,
+              origin.url.href,
+              "POST",
+              { "content-type": "text/plain", "content-length": "1" },
+              "x",
+            )
+            expect(reply.status).toBe(status)
+            expect(reply.body).toBe("origin response")
+            expect(bodies).toEqual(["x"])
+            expect(browserAcquires).toBe(0)
+          },
+          {
+            alwaysScrape,
+            escalate429: true,
+            maxTier: 3,
+            deps: {
+              ...deps,
+              acquireBrowser: async () => {
+                browserAcquires++
+                throw new Error("POST must not enter the browser")
+              },
+            },
+          },
+        )
+      } finally {
+        origin.stop(true)
+      }
+    },
+  )
+
+  test("relays only redirect cookies issued without the shared HTTP session", async () => {
+    const observed: (string | null)[] = []
+    const origin = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(req) {
+        const cookie = req.headers.get("cookie")
+        observed.push(cookie)
+        return new Response(null, {
+          status: 307,
+          headers: { location: "/result", "set-cookie": `layout=${cookie ? "cached" : "client"}; Path=/` },
+        })
+      },
+    })
+    try {
+      await withProxy(
+        async (port) => {
+          const reply = await request(port, origin.url.href)
+          expect(reply.status).toBe(307)
+          expect(reply.headers.location).toBe("/result")
+          expect(reply.headers["set-cookie"]).toEqual(["layout=client; Path=/"])
+          expect(observed).toEqual(["layout=fixture", null])
+        },
+        {
+          alwaysScrape: true,
+          deps: {
+            ...deps,
+            loadSession: async () => ({
+              userAgent: "fixture-agent",
+              savedAt: Date.now(),
+              httpOrigin: origin.url.origin,
+              httpReplay: { url: origin.url.href, contentHash: "a".repeat(64) },
+              cookies: [
+                {
+                  name: "layout",
+                  value: "fixture",
+                  domain: origin.url.hostname,
+                  path: "/",
+                  expires: -1,
+                  httpOnly: false,
+                  secure: false,
+                },
+              ],
+            }),
+          },
+        },
+      )
+    } finally {
+      origin.stop(true)
+    }
+  })
+
+  test("honors a forced browser tier floor without forwarding a POST directly", async () => {
+    let submissions = 0
+    const origin = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch() {
+        submissions++
+        return new Response("unexpected")
+      },
+    })
+    try {
+      await withProxy(
+        async (port) => {
+          const reply = await request(port, origin.url.href, "POST")
+          expect(reply.status).toBe(502)
+          expect(reply.body).toContain("Minimum tier 2 exceeds max tier 1")
+          expect(submissions).toBe(0)
+        },
+        { alwaysScrape: true, maxTier: 3, deps: { ...deps, minTier: 2 } },
+      )
+    } finally {
+      origin.stop(true)
+    }
+  })
+
   test("does not replay a POST after the origin accepted it but returned an invalid response", async () => {
     let commits = 0
     const origin = net.createServer((socket) => {
@@ -229,7 +491,7 @@ describe("proxy request lifecycle", () => {
     }
   })
 
-  test("retains trusted client credentials during escalation and drops them across origins", async () => {
+  test("preserves a cross-origin redirect without forwarding credentials to its destination", async () => {
     const received: { path: string; auth: string | null; cookie: string | null; ua: string | null }[] = []
     const target = Bun.serve({
       port: 0,
@@ -263,10 +525,10 @@ describe("proxy request lifecycle", () => {
             cookie: "session=fixture",
             "user-agent": "fixture-agent",
           })
-          expect(reply.status).toBe(200)
+          expect(reply.status).toBe(302)
+          expect(reply.headers.location).toBe(target.url.href)
           expect(received).toEqual([
             { path: "origin", auth: "Bearer fixture", cookie: "session=fixture", ua: "fixture-agent" },
-            { path: "target", auth: null, cookie: null, ua: "fixture-agent" },
           ])
         },
         { alwaysScrape: true },

@@ -20,20 +20,27 @@ For security issues, **do not open a public issue** - see [SECURITY.md](SECURITY
 Requirements depend on the workspace:
 
 - **API and shared packages:** Bun 1.4.5 is the runtime and package manager.
-- **Web and docs:** Node.js 26.13.1 runs the Nuxt and VitePress build tools; Bun installs dependencies.
+- **Web and docs:** Node.js 26.14.0 runs the Nuxt and VitePress build tools; Bun installs dependencies.
 - **Integration tests:** Docker provides Redis and the Linux browser environment.
 
 The scraper service runs on Bun. Its Docker runtime does not require Node.js.
 
-Camoufox stays at 152.0.4-beta.30, the newest browser supported by camoufox-js
-0.13.0. The API images backport the eMudhra OneCRL revocations and their startup
-import until a compatible upstream browser includes both fixes. Playwright Core
-stays at 1.62.1 to satisfy its peer constraint. Bundled uBlock Origin stays at
-1.75.0: versions 1.75.2 and 1.75.4 failed proxied browser readiness checks with
-this Camoufox build. The web workspace uses TypeScript 6.0.3 because vue-tsc
+The browser workspace uses the official `camoufox` 0.5.9 launcher and Camoufox
+159.0-beta.43. Playwright Core stays at 1.62.1 because the launcher requires
+`<1.63`. The browser includes the eMudhra OneCRL revocations; the API images initialize
+those revocations before pooled use. A scoped Playwright patch preserves in-flight
+requests Firefox reports before navigation commits. Docker uses Camoufox's bundled
+uBlock Origin and its packaged filter settings, including disabled filter auto-updates.
+Docker also bundles the launcher's GeoIP data, fingerprint model and fontconfig,
+then seeds its writable cache at startup. The browser bundle can stay read-only;
+`/tmp` (or the configured user cache) must remain writable. A small Bun patch
+adds `CAMOUFOX_GEOIP_AUTO_UPDATE=0`, set by both images so browser restarts keep
+using the bundled data without requiring a network refresh. Local managed installs
+retain automatic GeoIP updates.
+The web workspace uses TypeScript 6.0.3 because vue-tsc
 needs its JavaScript compiler API; the API and shared packages use TypeScript 7.
 
-Docker builds the native PoW solver with Rust 1.100.0 and checks its protocol vectors
+Docker builds the native PoW solver with Rust 1.100.1 and checks its protocol vectors
 and runtime ABI. It builds the offline WAF worker with Go 1.27.4. Rod requires `got/lib/lcs`,
 removed in `got` 0.43.0, and the constructor API removed in `fetchup` 0.4.0; keep
 `got` at 0.42.4 and `fetchup` at 0.3.0. The module retains Go 1.26 as its minimum
@@ -76,25 +83,37 @@ CI runs `bun run verify` on every PR.
 
 ### Browser integration tests
 
+Terminal response tests cover HTTP 200 denial pages, upstream Cloudflare errors,
+normal content and resolving challenges through both `/scrape` and `/v1`, directly
+and through an explicit proxy. They use local fixtures and are included in the
+browser smoke runner:
+
+```bash
+TRAWL_TERMINAL_RESPONSE_TESTS=1 CAMOUFOX_EXECUTABLE_PATH=/path/to/camoufox/camoufox bun test apps/api/src/terminalResponses.integration.test.ts
+```
+
+
 Meta refresh integration tests use a real Camoufox browser with local HTTP fixtures,
 including a simulated cross-host challenge. They are skipped in the default test suite.
 Install the compatible browser version pinned in `apps/api/Dockerfile` (currently
-152.0.4-beta.30), then run:
+159.0-beta.43), then run:
 
 ```bash
-TRAWL_BROWSER_TESTS=1 CAMOUFOX_INSTALL_DIR=/path/to/camoufox bun test packages/browser/tests/metaRefresh.integration.test.ts
+TRAWL_BROWSER_TESTS=1 CAMOUFOX_EXECUTABLE_PATH=/path/to/camoufox/camoufox bun test packages/browser/tests/metaRefresh.integration.test.ts
 ```
 
-`CAMOUFOX_INSTALL_DIR` must contain the extracted browser bundle and its `version.json`.
-Apply the same security backport used by the images to a fresh extracted bundle:
+`CAMOUFOX_EXECUTABLE_PATH` points to the extracted browser executable. Docker sets
+it automatically. Without it, the official launcher uses its managed installation.
+For the Linux security check, also set `CAMOUFOX_INSTALL_DIR` to the bundle directory
+and apply the same startup patch used by the images to a fresh extracted bundle:
 
 ```bash
-python3 packages/browser/security/backport-onecrl.py "$CAMOUFOX_INSTALL_DIR"
+python3 packages/browser/security/prepare-onecrl.py "$CAMOUFOX_INSTALL_DIR"
 bun packages/browser/security/check-onecrl.ts
 ```
 
-The patch checks the pinned resource hashes and rejects an unexpected or already
-patched bundle. Unlike upstream, it schedules the import before the first window
+The patch checks the pinned manifest hash and rejects an unexpected or already
+patched bundle. It schedules the bundled import before the first window
 opens, because pooled browsers have no page until a request arrives. The check requires a real Linux browser and verifies the six
 eMudhra revocations in a fresh profile with external connections blocked. Both
 API Dockerfiles run this check without network access before completing the image.
@@ -104,35 +123,35 @@ external solver proxy propagation, context cleanup on deadline and the direct-se
 They use owned HTTP and provider fixtures without paid requests:
 
 ```bash
-TRAWL_PROXY_SESSION_TESTS=1 CAMOUFOX_INSTALL_DIR=/path/to/camoufox bun test apps/api/src/proxySessions.integration.test.ts
+TRAWL_PROXY_SESSION_TESTS=1 CAMOUFOX_EXECUTABLE_PATH=/path/to/camoufox/camoufox bun test apps/api/src/proxySessions.integration.test.ts
 ```
 
 Turnstile lifecycle tests use owned widgets to check consumed tokens, removal without
 a solution, cancellation, and both API routes in cached and fresh browser sessions:
 
 ```bash
-TRAWL_TURNSTILE_TESTS=1 CAMOUFOX_INSTALL_DIR=/path/to/camoufox bun test apps/api/src/turnstile.integration.test.ts
+TRAWL_TURNSTILE_TESTS=1 CAMOUFOX_EXECUTABLE_PATH=/path/to/camoufox/camoufox bun test apps/api/src/turnstile.integration.test.ts
 ```
 
 Cloudflare fallback tests use owned challenge pages and two local HTTP proxies. They cover
 both API routes, persistent clearance, a stalled recovery navigation and context cleanup:
 
 ```bash
-TRAWL_CLOUDFLARE_FALLBACK_TESTS=1 CAMOUFOX_INSTALL_DIR=/path/to/camoufox bun test apps/api/src/cloudflareFallback.integration.test.ts
+TRAWL_CLOUDFLARE_FALLBACK_TESTS=1 CAMOUFOX_EXECUTABLE_PATH=/path/to/camoufox/camoufox bun test apps/api/src/cloudflareFallback.integration.test.ts
 ```
 
 Shumei browser tests cover SDK acceptance/rejection, puzzle replacement, cancellation,
 image limits and both API routes with direct and proxied browser requests:
 
 ```bash
-TRAWL_SHUMEI_TESTS=1 CAMOUFOX_INSTALL_DIR=/path/to/camoufox bun test apps/api/src/shumei.integration.test.ts
+TRAWL_SHUMEI_TESTS=1 CAMOUFOX_EXECUTABLE_PATH=/path/to/camoufox/camoufox bun test apps/api/src/shumei.integration.test.ts
 ```
 
 DataDome browser tests use a local audio widget and an independent answer check, plus
 both API routes with ordinary content, persistent CAPTCHA walls and hard blocks:
 
 ```bash
-TRAWL_DATADOME_TESTS=1 CAMOUFOX_INSTALL_DIR=/path/to/camoufox bun test apps/api/src/datadome.integration.test.ts
+TRAWL_DATADOME_TESTS=1 CAMOUFOX_EXECUTABLE_PATH=/path/to/camoufox/camoufox bun test apps/api/src/datadome.integration.test.ts
 ```
 
 The fixture injects transcription and audio bytes; it does not measure live STT or
@@ -143,13 +162,13 @@ API routes. They cover fresh and cached sessions, rejected or missing widgets,
 and the embedded CAPTCHA opt-out:
 
 ```bash
-TRAWL_BAXIA_TESTS=1 CAMOUFOX_INSTALL_DIR=/path/to/camoufox bun test apps/api/src/baxia.integration.test.ts
+TRAWL_BAXIA_TESTS=1 CAMOUFOX_EXECUTABLE_PATH=/path/to/camoufox/camoufox bun test apps/api/src/baxia.integration.test.ts
 ```
 
 Raw text browser integration tests use owned HTTP fixtures and a local forward proxy:
 
 ```bash
-TRAWL_RAW_TEXT_TESTS=1 CAMOUFOX_INSTALL_DIR=/path/to/camoufox bun test packages/browser/tests/rawText.integration.test.ts
+TRAWL_RAW_TEXT_TESTS=1 CAMOUFOX_EXECUTABLE_PATH=/path/to/camoufox/camoufox bun test packages/browser/tests/rawText.integration.test.ts
 ```
 
 They check TXT, JSON, XML, charset-less HTML fragments, whitespace, empty files and
@@ -158,7 +177,7 @@ declared charsets in browser tiers, plus rejection of empty HTML and HTTP blocks
 Firefox preference integration tests cover both headless and virtual-display pools:
 
 ```bash
-TRAWL_USER_PREFS_TESTS=1 CAMOUFOX_INSTALL_DIR=/path/to/camoufox bun test packages/browser/tests/userPrefs.integration.test.ts
+TRAWL_USER_PREFS_TESTS=1 CAMOUFOX_EXECUTABLE_PATH=/path/to/camoufox/camoufox bun test packages/browser/tests/userPrefs.integration.test.ts
 ```
 
 They use owned HTTP fixtures and local DNS mapping to check JavaScript preferences
@@ -175,12 +194,21 @@ TRAWL_POOL_RESOURCE_TESTS=1 BROWSER_BLOCK_ADS=false BROWSER_HARDWARE_CONCURRENCY
 The fixtures simulate a challenge page; they do not establish live CAPTCHA
 success rates. Heavy browser workloads may require a larger memory limit.
 
-Release PRs from `dev` to `main` and release publishing include this resource
-suite in browser smoke checks. Regular PRs keep the shorter suite. Run the CI
-workflow manually with `resource_tests` enabled for the same checks before
-preparing a release, or use `TRAWL_POOL_RESOURCE_TESTS=1 bash scripts/browser-smoke.sh trawl-smoke`
-with an already built image. The resource suite runs with a 1 GiB memory/swap
-limit; session and shutdown suites retain their existing 2 GiB limit.
+PRs run formatting, typechecks, tests, builds and packed-client checks. Branch
+pushes do not repeat CI. Full browser checks run once in the release pipeline,
+including resource tests, on the built standard AMD64 image with Bun and wreq.
+Both standard and baseline images are built once for AMD64 and ARM64, then checked
+with non-root/read-only startup and `/v1` fixtures. Only their tested digests are
+promoted to versioned and rolling tags after every build and check succeeds.
+Baseline-only publishing uses the same pipeline and tests its AMD64 image instead.
+
+Nightly builds test the built standard AMD64 image; scheduled runs skip an unchanged
+dev commit when a published nightly or stable image already contains both platform
+revisions. Existing images are retagged by digest; manual runs can rebuild them.
+Run CI manually with `resource_tests` enabled for the full browser suite, or use
+`TRAWL_POOL_RESOURCE_TESTS=1 bash scripts/browser-checks.sh trawl-smoke` with an
+already built image. Resource tests run once, with a 1 GiB memory/swap limit;
+session, shutdown, terminal-response and readiness suites use 2 GiB.
 
 External CAPTCHA integration tests use owned widgets, a local provider API fixture
 and real Camoufox. They never submit a paid task:
@@ -198,8 +226,9 @@ They do not establish live 2Captcha success rates.
 ### Docker browser smoke tests
 
 CI builds the standard runtime and exercises owned HTTP fixtures with a 1 GiB
-container limit, or 2 GiB for persistent session tests so the memory guard does
-not evict their contexts. These tests cover delayed JavaScript content, readiness
+container limit, or 2 GiB for session, shutdown, terminal-response and readiness
+suites. Readiness tests wait until the bundled ad blocker blocks an owned ad fixture
+and allows its control script before measuring page readiness. These tests cover delayed JavaScript content, readiness
 with ongoing traffic, raw text, redirects, and native/FlareSolverr sessions. They
 do not contact CAPTCHA providers or establish live bypass success rates.
 

@@ -1,0 +1,22 @@
+diff --git a/lib/coreBundle.js b/lib/coreBundle.js
+index d9041dd0f009072511a7d808dec83121ff29e127..501bab89ed3029ffe845dfcd755bce40188b3105 100644
+--- a/lib/coreBundle.js
++++ b/lib/coreBundle.js
+@@ -22958,7 +22958,7 @@ var init_frames = __esm({
+         for (const event of this._firedLifecycleEvents)
+           this.emit(_Frame.Events.RemoveLifecycle, event);
+         this._firedLifecycleEvents.clear();
+-        this._inflightRequests = new Set(Array.from(this._inflightRequests).filter((request2) => request2 === this._currentDocument.request));
++        this._inflightRequests = new Set(Array.from(this._inflightRequests).filter((request2) => request2 === this._currentDocument.request || (request2._trawlNavigationId !== undefined && request2._trawlNavigationId === this._currentDocument.documentId)));
+         this._stopNetworkIdleTimer();
+         if (this._inflightRequests.size === 0)
+           this._startNetworkIdleTimer();
+@@ -44547,6 +44547,8 @@ var init_ffNetworkManager = __esm({
+           return;
+         }
+         const request2 = new InterceptableRequest2(frame, redirectedFrom, event);
++        // Firefox may report a new document request before navigationCommitted.
++        request2.request._trawlNavigationId = frame.pendingDocument()?.documentId;
+         let route2;
+         if (event.isIntercepted)
+           route2 = new FFRouteImpl(this._session, request2);
