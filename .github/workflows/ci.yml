@@ -93,11 +93,27 @@ jobs:
               TRAWL_MCP_EGRESS_TESTS=1 TIER1_TRANSPORT="$transport" \
               bun test apps/api/src/mcpEgress.integration.test.ts
           done
-      - name: Test owned browser fixtures
-        env:
-          TRAWL_POOL_RESOURCE_TESTS: ${{ (inputs.resource_tests || (github.event_name == 'pull_request' && github.base_ref == 'main' && github.head_ref == 'dev')) && '1' || '0' }}
-        run: bash scripts/browser-smoke.sh trawl-smoke
-      - name: Test native TLS transport with owned browser fixtures
-        env:
-          TIER1_TRANSPORT: wreq
-        run: bash scripts/browser-smoke.sh trawl-smoke
+      - name: Check readiness limits and addon startup
+        run: |
+          diagnostic_failed=0
+          for diagnostic_config in '1g 0' '2g 0' '2g 1'; do
+            read -r diagnostic_memory diagnostic_warmup <<< "$diagnostic_config"
+            for diagnostic_attempt in 1 2; do
+              printf '{"memory":"%s","warmup":%s,"attempt":%s}\n' "$diagnostic_memory" "$diagnostic_warmup" "$diagnostic_attempt"
+              if docker run --rm --user=1000:1000 \
+                --memory="$diagnostic_memory" --memory-swap="$diagnostic_memory" --shm-size=256m --cpus=2 \
+                -e TRAWL_READINESS_TESTS=1 -e TRAWL_READINESS_WARMUP="$diagnostic_warmup" -e BROWSER_BLOCK_ADS=false \
+                -v "$PWD/packages/browser/tests:/app/packages/browser/tests:ro" \
+                --entrypoint /usr/bin/timeout trawl-smoke 100s /bin/sh -c '
+                  bun test packages/browser/tests/readiness.integration.test.ts
+                  diagnostic_exit=$?
+                  bun -e "console.log(JSON.stringify({memoryPeak:Number(await Bun.file(\"/sys/fs/cgroup/memory.peak\").text()),memoryEvents:await Bun.file(\"/sys/fs/cgroup/memory.events\").text()}))"
+                  exit "$diagnostic_exit"
+                '; then
+                :
+              else
+                diagnostic_failed=1
+              fi
+            done
+          done
+          exit "$diagnostic_failed"

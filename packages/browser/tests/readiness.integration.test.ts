@@ -15,6 +15,8 @@ browserTests.each([false, true])("browser readiness with ad blocking=%s", (block
   let server: ReturnType<typeof Bun.serve>
   let proxy: ReturnType<typeof Bun.serve>
   let proxyHits = 0
+  let adHits = 0
+  let controlHits = 0
   let started = 0
   const events: Array<{ ms: number; event: string }> = []
   const note = (event: string) => {
@@ -30,7 +32,18 @@ browserTests.each([false, true])("browser readiness with ad blocking=%s", (block
       async fetch(request) {
         const path = new URL(request.url).pathname
         note(`origin ${path}`)
+        if (path === "/ad-startup") {
+          return new Response(
+            `<!doctype html><div id="app"></div><script src="http://pagead2.googlesyndication.com:${server.port}/pagead/js/adsbygoogle.js"></script><script src="/app.js"></script>`,
+            { headers: { "content-type": "text/html", "cache-control": "no-store" } },
+          )
+        }
+        if (path === "/pagead/js/adsbygoogle.js") {
+          adHits++
+          return new Response("", { headers: { "content-type": "application/javascript" } })
+        }
         if (path === "/app.js") {
+          controlHits++
           return new Response('document.querySelector("#app").innerHTML = \'<h1 id="ready">loaded</h1>\'', {
             headers: { "content-type": "application/javascript" },
           })
@@ -97,6 +110,24 @@ browserTests.each([false, true])("browser readiness with ad blocking=%s", (block
         )
       })
     })
+    if (blockAds && process.env.TRAWL_READINESS_WARMUP === "1") {
+      const startup = await browser.newContext({ proxy: { server: `http://127.0.0.1:${proxy.port}` } })
+      try {
+        const page = await startup.newPage()
+        const deadline = Date.now() + 30_000
+        while (true) {
+          const adsBefore = adHits
+          const controlsBefore = controlHits
+          await page.goto(`http://trawl-fixture.test:${server.port}/ad-startup`, { waitUntil: "load", timeout: 10_000 })
+          if (controlHits > controlsBefore && adHits === adsBefore) break
+          if (Date.now() >= deadline) throw new Error("uBlock did not start blocking the owned ad fixture")
+          await Bun.sleep(200)
+        }
+      } finally {
+        await startup.close()
+        proxyHits = 0
+      }
+    }
     handle = {
       id: 1,
       lease: 1,
