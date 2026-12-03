@@ -199,7 +199,7 @@ suite in browser smoke checks. Regular PRs keep the shorter suite. Run the CI
 workflow manually with `resource_tests` enabled for the same checks before
 preparing a release, or use `TRAWL_POOL_RESOURCE_TESTS=1 bash scripts/browser-smoke.sh trawl-smoke`
 with an already built image. The resource suite runs with a 1 GiB memory/swap
-limit; session and shutdown suites retain their existing 2 GiB limit.
+limit; session, shutdown, terminal-response and readiness suites use 2 GiB.
 
 External CAPTCHA integration tests use owned widgets, a local provider API fixture
 and real Camoufox. They never submit a paid task:
@@ -217,8 +217,9 @@ They do not establish live 2Captcha success rates.
 ### Docker browser smoke tests
 
 CI builds the standard runtime and exercises owned HTTP fixtures with a 1 GiB
-container limit, or 2 GiB for persistent session tests so the memory guard does
-not evict their contexts. These tests cover delayed JavaScript content, readiness
+container limit, or 2 GiB for session, shutdown, terminal-response and readiness
+suites. Readiness tests wait until the bundled ad blocker blocks an owned ad fixture
+and allows its control script before measuring page readiness. These tests cover delayed JavaScript content, readiness
 with ongoing traffic, raw text, redirects, and native/FlareSolverr sessions. They
 do not contact CAPTCHA providers or establish live bypass success rates.
 
