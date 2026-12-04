@@ -1,11 +1,186 @@
 import { expect, test } from "bun:test"
-import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { chmod, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 
 const workflow = async (name: string) =>
   Bun.YAML.parse(await Bun.file(new URL(`../.github/workflows/${name}.yml`, import.meta.url)).text()) as any
+
+const scopeScript = fileURLToPath(new URL("./ci-scope.py", import.meta.url))
+const scopeFor = (files: string[], full = false) => {
+  const result = Bun.spawnSync(["python3", scopeScript, "--files", ...(full ? ["--full"] : [])], {
+    stdin: new TextEncoder().encode(JSON.stringify(files)),
+    env: { ...process.env, GITHUB_OUTPUT: "" },
+  })
+  expect(result.exitCode, result.stderr.toString()).toBe(0)
+  return JSON.parse(result.stdout.toString())
+}
+
+test("engine changes keep application builds out of the selected checks", async () => {
+  for (const files of [
+    ["packages/tiers/src/tiers/browser.ts"],
+    ["apps/api/src/routes/scrape.ts", "packages/browser/src/launcher.ts"],
+  ]) {
+    expect(scopeFor(files)).toEqual({
+      full: false,
+      core: true,
+      desktop: false,
+      web: false,
+      docs: false,
+      runtime: true,
+      desktop_native: false,
+      native_matrix: ["ubuntu-24.04"],
+    })
+  }
+  const ci = await workflow("ci")
+  const step = (name: string) => ci.jobs.check.steps.find((entry: any) => entry.name === name)
+  expect(step("Check engine and shared packages").run).not.toContain("apps/desktop")
+  for (const name of ["Check desktop frontend", "Check website", "Build documentation"]) {
+    expect(step(name).if).toContain("outputs.full != 'true'")
+    expect(step(name).if).not.toContain("outputs.core")
+  }
+  expect(step("Verify the full release gate").if).toBe("steps.scope.outputs.full == 'true'")
+  expect(step("Check desktop frontend").run).toContain("bun test apps/desktop/tests packages/config/tests")
+  expect(step("Check desktop frontend").run).toContain("apps/api/src/workbench.integration.test.ts")
+  expect(step("Check desktop frontend").run).toContain("apps/api/src/capturePreview.test.ts")
+})
+
+test("application and shared contracts select their actual consumers", () => {
+  const desktop = scopeFor(["apps/desktop/app/components/BrowserManager.vue"])
+  expect(desktop.desktop).toBe(true)
+  expect(desktop.desktop_native).toBe(false)
+  expect(desktop.runtime).toBe(false)
+  expect(desktop.core).toBe(false)
+  const web = scopeFor(["apps/web/app/pages/index.vue"])
+  expect(web.web).toBe(true)
+  expect(web.desktop).toBe(false)
+  expect(web.core).toBe(false)
+  expect(scopeFor(["apps/docs/getting-started/apps.md"]).docs).toBe(true)
+  const contract = scopeFor(["packages/client/src/index.ts", "packages/config/src/catalog.ts"])
+  expect(contract.core).toBe(true)
+  expect(contract.desktop).toBe(true)
+  expect(contract.desktop_native).toBe(false)
+  expect(contract.web).toBe(false)
+  expect(scopeFor(["README.md", "apps/desktop/README.md"]).core).toBe(false)
+})
+
+test("platform runtime changes exercise all targets without compiling Tauri", async () => {
+  for (const file of [
+    "packages/runtime/src/serve.ts",
+    "native/launcher/src/main.rs",
+    "packages/browser/package.json",
+    "packages/browser/browser-catalog.json",
+    "packages/browser/security/emudhra-onecrl.json",
+  ]) {
+    const scope = scopeFor([file])
+    expect(scope.runtime).toBe(true)
+    expect(scope.native_matrix).toHaveLength(5)
+    expect(scope.desktop_native).toBe(false)
+  }
+  const native = await workflow("native")
+  expect(native.on.push).toBeUndefined()
+  expect(native.on.pull_request.paths).toBeUndefined()
+  expect(native.jobs.native.strategy.matrix.runner).toContain("needs.changes.outputs.native_matrix")
+  for (const name of [
+    "Install Linux desktop dependencies",
+    "Build desktop without publishing",
+    "Verify macOS app seal and bundled runtime",
+    "Check native lifecycle helpers",
+    "Check native lifecycle helpers on Windows",
+  ]) {
+    const step = native.jobs.native.steps.find((entry: any) => entry.name === name)
+    expect(step.if).toContain("needs.changes.outputs.desktop_native == 'true'")
+  }
+})
+
+test("native application inputs, global dependencies and unknown files retain coverage", () => {
+  for (const file of [
+    "apps/desktop/src-tauri/src/lib.rs",
+    "packages/config/locales/en.json",
+    "packages/config/src/keybindings.json",
+  ]) {
+    const native = scopeFor([file])
+    expect(native.desktop).toBe(true)
+    expect(native.desktop_native).toBe(true)
+    expect(native.native_matrix).toHaveLength(5)
+  }
+  for (const file of [
+    "bun.lock",
+    "package.json",
+    ".github/workflows/ci.yml",
+    ".github/workflows/publish.yml",
+    "new-build-input.bin",
+  ]) {
+    const all = scopeFor([file])
+    expect(all.full).toBe(true)
+    expect(all.desktop_native).toBe(true)
+    expect(all.docs).toBe(true)
+    expect(all.web).toBe(true)
+    expect(all.native_matrix).toHaveLength(5)
+  }
+  expect(scopeFor(["README.md"], true).full).toBe(true)
+})
+
+test("PR scope uses the entire merge-base diff, including deletions and both sides of moves", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "trawl-ci-scope-"))
+  const git = (...args: string[]) => {
+    const result = Bun.spawnSync(
+      ["git", "-c", "user.name=CI fixture", "-c", "user.email=fixture@example.invalid", ...args],
+      {
+        cwd: directory,
+      },
+    )
+    expect(result.exitCode, result.stderr.toString()).toBe(0)
+    return result.stdout.toString().trim()
+  }
+  try {
+    git("init")
+    await mkdir(join(directory, "apps/desktop/app"), { recursive: true })
+    await writeFile(join(directory, "apps/desktop/app/old.ts"), "export const value = 1\n")
+    git("add", ".")
+    git("commit", "-m", "initial")
+    const initial = git("rev-parse", "HEAD")
+    await mkdir(join(directory, "packages/tiers/src"), { recursive: true })
+    await rename(join(directory, "apps/desktop/app/old.ts"), join(directory, "packages/tiers/src/new.ts"))
+    git("add", "-A")
+    git("commit", "-m", "move")
+    const head = git("rev-parse", "HEAD")
+    git("checkout", "-b", "base", initial)
+    await mkdir(join(directory, "apps/web/app"), { recursive: true })
+    await writeFile(join(directory, "apps/web/app/new.ts"), "export const value = 2\n")
+    git("add", ".")
+    git("commit", "-m", "unrelated base change")
+    const eventPath = join(directory, "event.json")
+    const output = join(directory, "github output")
+    await writeFile(
+      eventPath,
+      JSON.stringify({ pull_request: { base: { sha: git("rev-parse", "HEAD") }, head: { sha: head } } }),
+    )
+    const run = (event: string) =>
+      Bun.spawnSync(["python3", scopeScript], {
+        cwd: directory,
+        env: { ...process.env, GITHUB_EVENT_NAME: event, GITHUB_EVENT_PATH: eventPath, GITHUB_OUTPUT: output },
+      })
+    const result = run("pull_request")
+    expect(result.exitCode, result.stderr.toString()).toBe(0)
+    const scope = JSON.parse(result.stdout.toString())
+    expect(scope.desktop).toBe(true)
+    expect(scope.core).toBe(true)
+    expect(scope.web).toBe(false)
+    expect(await readFile(output, "utf8")).toContain("desktop=true\n")
+    expect(await readFile(output, "utf8")).toContain('native_matrix=["ubuntu-24.04"]\n')
+    expect(JSON.parse(run("workflow_dispatch").stdout.toString()).full).toBe(true)
+    expect(JSON.parse(run("push").stdout.toString()).full).toBe(true)
+    await writeFile(
+      eventPath,
+      JSON.stringify({ pull_request: { base: { sha: "--bad-revision" }, head: { sha: head } } }),
+    )
+    expect(run("pull_request").exitCode).not.toBe(0)
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
 
 test("ordinary pushes cannot start another full CI run", async () => {
   const ci = await workflow("ci")

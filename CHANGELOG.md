@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Scope PR checks to affected workspaces: engine changes run a Linux headless runtime check without rebuilding applications; native desktop inputs retain platform builds, and release/manual verification retains the full gate.
 - Add system, light and dark app appearance preferences, including native window and Android system bar appearance.
 - Keep smooth scrolling enabled for regular trackpad gestures while isolating horizontal predictive navigation.
 - Keep predictive navigation previews stable through neutral, release and direction changes, with a small edge tolerance for trackpad drift.

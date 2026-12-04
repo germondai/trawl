@@ -109,9 +109,31 @@ bun run build       # build SDK, CLI, desktop frontend, web and docs
 bun run verify      # full release gate: check, types, tests, and builds
 ```
 
-CI runs `bun run verify` on every PR. Workspace typechecks run sequentially to bound the combined memory use of the Nuxt applications.
+PR checks are selected by `scripts/ci-scope.py` from the complete merge-base diff,
+including deleted files and both sides of moves. Formatting always runs. Engine
+changes run shared-package typechecks/tests, packed SDK/CLI checks and one Linux
+headless runtime smoke check; they do not build Nuxt applications or Tauri.
+Website and documentation changes build only their respective applications.
+Desktop frontend changes run its typecheck, tests and frontend build without
+compiling Tauri. Shared client/configuration/type contracts also check the desktop
+frontend because it consumes them.
 
-Native work also uses the five-target `Native distributions` workflow. Local commands are `bun run build:native` and `bun run dev:desktop`; they do not publish anything. Check disk and memory before native builds and keep `CARGO_BUILD_JOBS=2` on shared development machines. The SDK/CLI npm namespace and public native releases remain pending.
+Runtime/launcher/platform changes and the browser catalog/security resources use
+all five headless targets. Tauri builds,
+app sealing and native lifecycle tests run only for native desktop inputs, such
+as `src-tauri`, desktop scripts/assets and its package manifest, plus the shared
+locale/shortcut JSON files embedded by Rust. Global dependency or build
+configuration changes, unknown inputs, workflow changes and manual or
+release verification retain the full gate. The shared lockfile is deliberately
+conservative: it can change application dependencies even when the edited source
+is elsewhere. Workspace typechecks remain sequential to bound memory use.
+
+Use the corresponding scoped checks locally; run `bun run verify` before a
+release. `Native distributions` can be dispatched manually for the complete
+platform matrix, including installers. Local commands are `bun run build:native`
+and `bun run dev:desktop`; they do not publish anything. Check disk and memory
+before native builds and keep `CARGO_BUILD_JOBS=2` on shared development machines.
+The SDK/CLI npm namespace and public native releases remain pending.
 
 ### Browser integration tests
 
@@ -226,8 +248,9 @@ TRAWL_POOL_RESOURCE_TESTS=1 BROWSER_BLOCK_ADS=false BROWSER_HARDWARE_CONCURRENCY
 The fixtures simulate a challenge page; they do not establish live CAPTCHA
 success rates. Heavy browser workloads may require a larger memory limit.
 
-PRs run formatting, typechecks, tests, builds and packed-client checks. Branch
-pushes do not repeat CI. Full browser checks run once in the release pipeline,
+PRs run formatting and the affected typechecks, tests, builds and package checks.
+Branch pushes do not repeat CI. Reusable release and nightly verification still
+run `bun run verify`. Full browser checks run once in the release pipeline,
 including resource tests, on the built standard AMD64 image with Bun and wreq.
 Both standard and baseline images are built once for AMD64 and ARM64, then checked
 with non-root/read-only startup and `/v1` fixtures. Only their tested digests are
@@ -321,7 +344,7 @@ The `type` is one of `feat`, `fix`, `chore`, `docs`, `ci`, `refactor`, `test`, `
 
 1. **Open an issue first** for non-trivial changes. A two-paragraph problem statement is enough.
 2. **Branch from `main`.** Use a descriptive name (`feat/captcha-hcaptcha`, `fix/redis-reconnect`).
-3. **Run `bun run verify` before pushing.** Lint, types, tests, and production builds must be clean.
+3. **Run the affected checks before pushing.** Formatting, relevant types/tests and affected builds must pass. Run `bun run verify` for release preparation and global build/dependency changes.
 4. **Update `CHANGELOG.md`** under `## [Unreleased]` for any user-visible change.
 5. **Fill out the PR template** - the checklist catches the easy-to-miss items.
 6. **Keep PRs focused.** One feature or fix per PR; large refactors should be split.

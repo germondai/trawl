@@ -33,6 +33,10 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
+          fetch-depth: 0
+      - name: Select affected checks
+        id: scope
+        run: python3 scripts/ci-scope.py
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.5
@@ -40,17 +44,52 @@ jobs:
         with:
           node-version: 26.14.0
       - run: bun install --frozen-lockfile
-      - run: python3 -m unittest discover -s packages/browser/security -p 'test_*.py'
-      - run: bun run verify
+      - run: bun run check
+        if: steps.scope.outputs.full != 'true'
+      - name: Verify the full release gate
+        if: steps.scope.outputs.full == 'true'
+        run: bun run verify
+      - name: Check engine and shared packages
+        if: steps.scope.outputs.core == 'true' && steps.scope.outputs.full != 'true'
+        run: |
+          bun --cwd packages/client build
+          for workspace in apps/api apps/telemetry packages/browser packages/tiers packages/types packages/config packages/telemetry packages/runtime packages/client packages/cli; do
+            bun --cwd "$workspace" typecheck
+          done
+          bun test apps/api apps/telemetry packages scripts
+          bun --cwd packages/cli build
+      - name: Check browser security fixtures
+        if: steps.scope.outputs.core == 'true'
+        run: python3 -m unittest discover -s packages/browser/security -p 'test_*.py'
+      - name: Check desktop frontend
+        if: steps.scope.outputs.desktop == 'true' && steps.scope.outputs.full != 'true'
+        run: |
+          bun --cwd packages/client build
+          bun --cwd apps/desktop typecheck
+          bun test apps/desktop/tests packages/config/tests apps/api/src/workbench.integration.test.ts apps/api/src/capturePreview.test.ts
+          bun --cwd apps/desktop build
+      - name: Check website
+        if: steps.scope.outputs.web == 'true' && steps.scope.outputs.full != 'true'
+        run: |
+          bun --cwd apps/web typecheck
+          bun test apps/web
+          bun --cwd apps/web build
+      - name: Build documentation
+        if: steps.scope.outputs.docs == 'true' && steps.scope.outputs.full != 'true'
+        run: bun --cwd apps/docs build
       - uses: actions/setup-node@v7
+        if: steps.scope.outputs.core == 'true'
         with:
           node-version: 22
       - uses: denoland/setup-deno@v2
+        if: steps.scope.outputs.core == 'true'
         with:
           deno-version: v2.x
       - name: Check the packed client in Node, Bun and Deno
+        if: steps.scope.outputs.core == 'true'
         run: bun scripts/check-client-package.ts
       - name: Check the packed CLI in Node, Bun and Deno
+        if: steps.scope.outputs.core == 'true'
         run: bun scripts/check-cli-package.ts
 
   browser-smoke:
