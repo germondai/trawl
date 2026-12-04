@@ -29,7 +29,7 @@ try {
       target: "bun",
       format: "esm",
       minify: true,
-      external: ["camoufox-js", "camoufox", "playwright-core", "node-wreq"],
+      external: ["camoufox", "playwright-core", "node-wreq"],
     })
     if (!build.success) throw new AggregateError(build.logs, `Cannot bundle ${name}`)
   }
@@ -45,8 +45,6 @@ try {
   await cp(process.execPath, join(output, process.platform === "win32" ? "trawl-engine.exe" : "trawl-engine"))
   const installed = new Map<string, string>()
   async function stage(name: string, from: string, parent = output, optional = false) {
-    // Camoufox uses bun:sqlite in this Bun-only runtime; its Node fallback and build tools are unused.
-    if (name === "better-sqlite3") return
     const require = createRequire(join(from, "package.json"))
     let source: string
     try {
@@ -91,7 +89,6 @@ try {
         Boolean(pkg.optionalDependencies?.[dependency] || pkg.peerDependenciesMeta?.[dependency]?.optional),
       )
   }
-  await stage("camoufox-js", join(root, "packages/browser"))
   await stage("camoufox", join(root, "packages/browser"))
   await stage("playwright-core", join(root, "packages/browser"))
   await stage("node-wreq", join(root, "packages/tiers"))
@@ -111,19 +108,11 @@ try {
     [
       join(output, process.platform === "win32" ? "trawl-engine.exe" : "trawl-engine"),
       "--eval",
-      'const { sampleWebGL } = await import("./node_modules/camoufox-js/dist/webgl/sample.js"); await sampleWebGL(process.platform === "darwin" ? "mac" : process.platform === "win32" ? "win" : "lin");',
-    ],
-    output,
-  )
-  await run(
-    [
-      join(output, process.platform === "win32" ? "trawl-engine.exe" : "trawl-engine"),
-      "--eval",
       `const {ensureModel} = await import("fpgen-js"); await ensureModel({dir:"./fpgen",fetchImpl:async()=>new Response(await Bun.file(${JSON.stringify(modelCache)}).arrayBuffer())});`,
     ],
     output,
   )
-  // The optional 156 browser expands this data on installation; remote-only clients keep the compressed model.
+  // Browser installation expands this verified model in its writable managed directory.
   await rm(join(output, "fpgen/values.dat"))
   await run(["cargo", "build", "--release", "--locked", "--manifest-path", "native/launcher/Cargo.toml"])
   await cp(

@@ -10,8 +10,7 @@
   "dependencies": {
     "@trawl/types": "workspace:*",
     "camoufox": "0.5.9",
-    "playwright-core": "1.62.1",
-    "camoufox-js": "0.13.0"
+    "playwright-core": "1.62.1"
   },
   "devDependencies": {
     "typescript": "^7.0.2",

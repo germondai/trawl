@@ -15,6 +15,7 @@ import hashlib
 import tempfile
 from pathlib import Path
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+from smoke_http import read_binary
 
 root = Path(__file__).resolve().parents[3]
 parser = argparse.ArgumentParser()
@@ -328,18 +329,11 @@ def check_observability(request_id, session_id):
     current = next(item for item in observed if item.get("sessionId") == session_id)
     assert current["state"] == "session-idle" and current["display"] == "headless"
 
-    def binary(path, limit):
+    def binary(path, limit, *, preview=False):
         req = urllib.request.Request(base + path, headers={"Authorization": "Bearer " + "a" * 64})
-        try:
-            with urllib.request.urlopen(req, timeout=15) as response:
-                assert response.headers.get("Cache-Control") == "no-store"
-                content = response.read(limit + 1)
-        except urllib.error.HTTPError as error:
-            raise AssertionError(f"{path}: HTTP {error.code}: {error.read(1000).decode(errors='replace')}") from error
-        assert 0 < len(content) <= limit
-        return content
+        return read_binary(req, limit, preview=preview)
 
-    preview = binary("/browser/pages/" + current["id"] + "/preview", 1024 * 1024)
+    preview = binary("/browser/pages/" + current["id"] + "/preview", 1024 * 1024, preview=True)
     assert preview.startswith(b"\xff\xd8")
     for artifact in manifest["artifacts"]:
         assert artifact["state"] == "ready", artifact

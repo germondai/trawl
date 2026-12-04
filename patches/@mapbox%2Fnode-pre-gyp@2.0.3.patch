@@ -1,0 +1,108 @@
+diff --git a/lib/install.js b/lib/install.js
+index 51839cc88eb07eaf57b484f52032f65abe0a50f9..53eda91c6fc39d90072d81b1409e5319b31012a0 100644
+--- a/lib/install.js
++++ b/lib/install.js
+@@ -64,14 +64,10 @@ function place_binary_authenticated(opts, targetDir, callback) {
+         log.info('install', `unpacking ${entry.path}`);
+       };
+ 
+-      dataStream.pipe(extract(targetDir, countExtractions))
+-        .on('error', (e) => {
+-          callback(e);
+-        })
+-        .on('close', () => {
+-          log.info('install', `extracted file count: ${extractions}`);
+-          callback();
+-        });
++      extract(dataStream, targetDir, countExtractions).then(() => {
++        log.info('install', `extracted file count: ${extractions}`);
++        callback();
++      }, callback);
+     });
+   } catch (e) {
+     if (e.code === 'MODULE_NOT_FOUND' && e.message.includes('aws-sdk')) {
+@@ -136,24 +132,13 @@ function place_binary(uri, targetDir, opts, callback) {
+       }
+       const dataStream = res.body;
+ 
+-      return new Promise((resolve, reject) => {
+-        let extractions = 0;
+-        const countExtractions = (entry) => {
+-          extractions += 1;
+-          log.info('install', `unpacking ${entry.path}`);
+-        };
+-
+-        dataStream.pipe(extract(targetDir, countExtractions))
+-          .on('error', (e) => {
+-            reject(e);
+-          });
+-        dataStream.on('end', () => {
+-          resolve(`extracted file count: ${extractions}`);
+-        });
+-        dataStream.on('error', (e) => {
+-          reject(e);
+-        });
+-      });
++      let extractions = 0;
++      const countExtractions = (entry) => {
++        extractions += 1;
++        log.info('install', `unpacking ${entry.path}`);
++      };
++      return extract(dataStream, targetDir, countExtractions)
++        .then(() => `extracted file count: ${extractions}`);
+     })
+     .then((text) => {
+       if (text && text.authenticated) {
+@@ -168,8 +153,9 @@ function place_binary(uri, targetDir, opts, callback) {
+     });
+ }
+ 
+-function extract(to, onentry) {
++function extract(input, to, onentry) {
+   return tar.extract({
++    input,
+     cwd: to,
+     strip: 1,
+     onentry
+@@ -197,9 +183,8 @@ function extract_from_local(from, targetDir, callback) {
+     callback();
+   }
+ 
+-  fs.createReadStream(from).pipe(extract(targetDir, countExtractions))
+-    .on('close', afterExtract)
+-    .on('error', afterExtract);
++  extract(fs.createReadStream(from), targetDir, countExtractions)
++    .then(() => afterExtract(), afterExtract);
+ }
+ 
+ function do_build(gyp, argv, callback) {
+@@ -280,7 +265,7 @@ function install(gyp, argv, callback) {
+       }
+ 
+       fs.promises.mkdir(to, { recursive: true }).then(() => {
+-        const fileName = from.startsWith('file://') && from.slice('file://'.length);
++        const fileName = from.startsWith('file://') && url.fileURLToPath(from);
+         if (fileName) {
+           extract_from_local(fileName, to, after_place);
+         } else {
+diff --git a/lib/package.js b/lib/package.js
+index 5a8a759affc327d8aa3db9bdbe2a19b004e14939..949a7925839ee58a3c6b874201e45e67b91ea9f8 100644
+--- a/lib/package.js
++++ b/lib/package.js
+@@ -60,10 +60,12 @@ function _package(gyp, argv, callback) {
+         filter: filter_func,
+         file: tarball,
+         cwd: path.dirname(from)
+-      }, files, (err2) => {
+-        if (err2)  console.error('[' + package_json.name + '] ' + err2.message);
+-        else log.info('package', 'Binary staged at "' + tarball + '"');
+-        return callback(err2);
++      }, files).then(() => {
++        log.info('package', 'Binary staged at "' + tarball + '"');
++        callback();
++      }, (err) => {
++        console.error('[' + package_json.name + '] ' + err.message);
++        callback(err);
+       });
+     }).catch((err) => {
+       return callback(err);

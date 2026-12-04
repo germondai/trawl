@@ -164,3 +164,15 @@ test("cancelling a queued retry clears retained data before allowing another att
   for (const resolve of running) resolve()
   await Promise.all(active)
 })
+
+test("missing browser recommendations reject installation without guessing a version", async () => {
+  const { createPinia, setActivePinia } = await import("pinia")
+  const { useDesktopStore } = await import("../app/stores/desktop")
+  const { LocalizedError, t } = await import("../app/utils/localization")
+  setActivePinia(createPinia())
+  const desktop = useDesktopStore()
+  desktop.browser = { installed: false }
+  const error = await desktop.install().catch((error: unknown) => error)
+  expect(error).toBeInstanceOf(LocalizedError)
+  expect((error as Error).message).toBe(t("ui.noSupportedBrowserBuildsAreAvailableOnThis"))
+})

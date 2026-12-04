@@ -206,7 +206,7 @@ export async function inspectBrowser(directory: string) {
       if (!(await stat(name)).isFile() || (await stat(name)).size === 0) return result
     if (state.platform !== process.platform || state.arch !== process.arch || state.securityBackport !== true)
       return result
-    if (browserBuild(state.version)?.launcher === "official") {
+    {
       const model = join(directory, "fpgen")
       for (const file of [...MODEL_PIN.files, "values.dat", ".pinned-model"]) {
         const info = await lstat(join(model, file))
@@ -408,15 +408,7 @@ export async function backportBrowser(root: string, version = browserVersion) {
     {
       archive: "browser/omni.ja",
       name: "components/components.manifest",
-      hash:
-        browserBuild(version)?.securityManifestHash ??
-        (browserBuild(version)?.launcher === "official"
-          ? "dd781b7a8553d219dbc8ec6eeeaeefbcf15ce206625c008ff1af8bf66b9756d8"
-          : process.platform === "darwin"
-            ? "fb08eb95f25b6614a54a1e7ce9aa9b8bfdaf154ae9364b92ab265191b3358ff8"
-            : process.platform === "win32"
-              ? "a597aebd470cebbcd6b396b0066228a12ea662a673c8501bd62f6fc381da0103"
-              : "bedf20f7f83a1528410fabb230ed785aa51e13ce10b140315d210db2d493d984"),
+      hash: browserBuild(version)?.securityManifestHashes[`${process.platform}-${process.arch}`],
       transform: (data: Buffer) => {
         const before =
           "category browser-idle-startup resource://gre/modules/psm/RemoteSecuritySettings.sys.mjs RemoteSecuritySettings.init"
@@ -436,14 +428,34 @@ export async function backportBrowser(root: string, version = browserVersion) {
     },
   ]
   const archives = new Map<string, AdmZip>()
-  for (const patch of patches) {
-    const path = join(root, patch.archive)
+  async function archive(name: string) {
+    const path = join(root, name)
     const info = await lstat(path)
-    if (!info.isFile() || info.size > 128 * 1024 ** 2) throw new Error("Invalid browser security archive")
-    const zip = archives.get(path) ?? new AdmZip(path)
-    const entry = zip.getEntry(patch.name)
+    if (!info.isFile() || info.isSymbolicLink() || info.size > 128 * 1024 ** 2)
+      throw new Error("Invalid browser security archive")
+    return { path, zip: archives.get(path) ?? new AdmZip(path) }
+  }
+  function resource(zip: AdmZip, name: string) {
+    const entry = zip.getEntry(name)
     if (!entry || entry.header.size > 8 * 1024 ** 2) throw new Error("Pinned browser security resource mismatch")
-    const data = entry.getData()
+    return entry.getData()
+  }
+  const build = browserBuild(version)
+  if (build?.bundledSecurity) {
+    const core = await archive("omni.ja")
+    if (digest(resource(core.zip, "modules/psm/RemoteSecuritySettings.sys.mjs")) !== build.securityModuleHash)
+      throw new Error("Pinned browser revocation module mismatch")
+    const browser = await archive("browser/omni.ja")
+    const bundle = JSON.parse(resource(browser.zip, "defaults/settings/security-state/onecrl.json").toString())
+    for (const required of revocations) {
+      const actual = bundle.data.find((record: { id: string }) => record.id === required.id)
+      if (!actual || actual.issuerName !== required.issuerName || actual.serialNumber !== required.serialNumber)
+        throw new Error("Pinned browser certificate revocations are missing")
+    }
+  }
+  for (const patch of build?.bundledSecurity ? patches.slice(2) : patches) {
+    const { path, zip } = await archive(patch.archive)
+    const data = resource(zip, patch.name)
     const hash = digest(data)
     if (hash !== patch.hash) {
       if (hash === patch.patchedHash || (patch.unpatch && digest(patch.unpatch(data)) === patch.hash)) continue
@@ -589,7 +601,7 @@ export async function installBrowser(
         process.env.TRAWL_RUNTIME_RESOURCES ||
         (process.env.TRAWL_RUNTIME_EXECUTABLE ? dirname(process.env.TRAWL_RUNTIME_EXECUTABLE) : paths.runtime)
       const bakedGeoip = join(resources, "GeoLite2-City.mmdb")
-      if (build.launcher === "official") {
+      {
         const model = join(staged, "fpgen")
         await rm(model, { recursive: true, force: true })
         await cp(join(resources, "fpgen"), model, {
