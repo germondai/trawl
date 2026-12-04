@@ -17,11 +17,20 @@ export function proxyResponseFailure(
 
 export function normalizeProxyError(err: unknown): "proxy-authentication-failed" | "proxy-connection-failed" {
   const message = err instanceof Error ? err.message : String(err)
-  return /407|proxy authentication|proxy authorization required/i.test(message)
+  // `proxy[ _]` also matches Firefox's NS_ERROR_PROXY_AUTHENTICATION_FAILED.
+  return /407|proxy[ _]authentication|proxy authorization required/i.test(message)
     ? "proxy-authentication-failed"
     : "proxy-connection-failed"
 }
 
 export function isProxyTransportFailure(err: unknown): boolean {
   return err instanceof Error && PROXY_TRANSPORT_FAILURE.test(err.message)
+}
+
+/** The result for a navigation the proxy refused to authenticate (see `MainDocumentResponseTracker.proxyRefused`). */
+export function proxyAuthenticationFailure<T extends 2 | 3 | 4>(
+  tier: T,
+  start: number,
+): { tier: T; status: "error"; durationMs: number; reason: "proxy-authentication-failed" } {
+  return { tier, status: "error", durationMs: Date.now() - start, reason: "proxy-authentication-failed" }
 }

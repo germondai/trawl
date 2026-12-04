@@ -25,12 +25,17 @@ import {
   isCloudflarePage,
   terminalResponseFailure,
 } from "../utils/detect"
-import { trackMainDocumentResponses } from "../utils/mainResponse"
+import { type MainDocumentResponseTracking, trackMainDocumentResponses } from "../utils/mainResponse"
 import { followMetaRefresh } from "../utils/metaRefresh"
 import { isHardNetworkFailure } from "../utils/network"
 import { installOutboundPolicy, type OutboundUrlValidator } from "../utils/outboundPolicy"
 import { installPostReplayRoute } from "../utils/postReplay"
-import { isProxyTransportFailure, normalizeProxyError, proxyResponseFailure } from "../utils/proxyFailure"
+import {
+  isProxyTransportFailure,
+  normalizeProxyError,
+  proxyAuthenticationFailure,
+  proxyResponseFailure,
+} from "../utils/proxyFailure"
 import {
   browserDocumentHtml,
   type CapturedResponse,
@@ -78,6 +83,7 @@ async function runBrowserTierTask<T extends 3 | 4>(
   // Fresh contexts isolate ordinary solves; named sessions retain their login state.
   let context: Awaited<ReturnType<typeof newFreshContext>> | undefined
   let openingContext: ReturnType<typeof newFreshContext> | undefined
+  let refusalTracker: MainDocumentResponseTracking | undefined
 
   const budget = capture.budget
   if (!budget) throw new Error("Browser task requires an operation budget")
@@ -131,7 +137,11 @@ async function runBrowserTierTask<T extends 3 | 4>(
 
     const pageCapture = attachPageCapture(page, capture)
     pageTeardowns.push(() => pageCapture.drain(0))
-    const mainResponse = trackMainDocumentResponses(page, { redirectChain: capture.redirectChain })
+    const mainResponse = trackMainDocumentResponses(page, {
+      redirectChain: capture.redirectChain,
+      proxied: Boolean(proxyUrl),
+    })
+    refusalTracker = mainResponse
     pageTeardowns.push(() => mainResponse.dispose())
 
     // CF challenges can trigger sub-navigations that throw "navigation interrupted" -
@@ -143,6 +153,14 @@ async function runBrowserTierTask<T extends 3 | 4>(
         timeout: Math.max(1, Math.min(budget.remaining(), 30_000)),
       })
       .catch((e: Error) => e)
+    // Before any other await: a refresh hop's challenges must land after this mark.
+    const afterGoto = mainResponse.proxyChallengeMark()
+
+    // Before the network-failure check: Firefox reports a refused retry as
+    // NS_ERROR_PROXY_CONNECTION_REFUSED, which would read as an unreachable proxy.
+    if (proxyUrl && (await mainResponse.proxyRefused(gotoErr instanceof Error ? undefined : page))) {
+      return proxyAuthenticationFailure(tier, start)
+    }
     await storageRestore?.dispose()
 
     // Abort early on hard network failures - no point running challenge wait
@@ -164,10 +182,18 @@ async function runBrowserTierTask<T extends 3 | 4>(
     // Otherwise (navigation interrupted by CF redirect) - fall through and keep going
 
     const anubisRefresh = capture.followMetaRefresh && hasAnubisChallenge(await page.content().catch(() => ""))
-    const refresh =
-      capture.followMetaRefresh && !anubisRefresh
-        ? await followMetaRefresh(page, budget.remaining(), validateOutboundUrl)
-        : undefined
+    const followRefresh = capture.followMetaRefresh && !anubisRefresh
+    // A refresh hop is a navigation of its own, and the proxy can refuse it too. Only
+    // challenges after `goto` count, since it may have failed after its first one. Only a
+    // refresh that completed settled anywhere; a failed hop can leave the target shown.
+    const refresh = followRefresh ? await followMetaRefresh(page, budget.remaining(), validateOutboundUrl) : undefined
+    if (
+      refresh &&
+      proxyUrl &&
+      (await mainResponse.proxyRefused(refresh.status === "ok" ? page : undefined, afterGoto))
+    ) {
+      return proxyAuthenticationFailure(tier, start)
+    }
     if (refresh && refresh.status !== "ok") {
       return { tier, status: refresh.status, durationMs: Date.now() - start, reason: refresh.reason }
     }
@@ -239,6 +265,9 @@ async function runBrowserTierTask<T extends 3 | 4>(
 
     if (anubisRefresh) {
       const destination = await followMetaRefresh(page, budget.remaining(), validateOutboundUrl)
+      if (proxyUrl && (await mainResponse.proxyRefused(destination.status === "ok" ? page : undefined, afterGoto))) {
+        return proxyAuthenticationFailure(tier, start)
+      }
       if (destination.status !== "ok") {
         return { tier, status: destination.status, durationMs: Date.now() - start, reason: destination.reason }
       }
@@ -301,6 +330,7 @@ async function runBrowserTierTask<T extends 3 | 4>(
     if (overlapWidgetSettling) await sleep(Math.max(0, settleUntil - Date.now()), budget.signal)
 
     const { html, shot, evidence } = await captureBrowserDocument(page, capture, pageCapture, budget, screenshot)
+    if (proxyUrl && mainResponse.proxyAuthRejected) return proxyAuthenticationFailure(tier, start)
     let captured: CapturedResponse | undefined
 
     const finalTerminal = terminalResponseFailure(html, mainResponse.headers)
@@ -366,6 +396,8 @@ async function runBrowserTierTask<T extends 3 | 4>(
     captured ??= await captureResponse(mainResponse.response)
 
     if (capture.historySnapshot) await captureHistorySnapshot(page, tier, capture, budget, shot)
+    const userAgent = await page.evaluate(() => navigator.userAgent).catch(() => FINGERPRINT.userAgent)
+    if (proxyUrl && mainResponse.proxyAuthRejected) return proxyAuthenticationFailure(tier, start)
 
     return {
       tier,
@@ -375,7 +407,7 @@ async function runBrowserTierTask<T extends 3 | 4>(
       html: browserDocumentHtml(captured.contentType, html, captured.body),
       ...captured,
       cookies,
-      userAgent: await page.evaluate(() => navigator.userAgent).catch(() => FINGERPRINT.userAgent),
+      userAgent,
       statusCode: mainResponse.status,
       captchasSolved: captchasSolved.length > 0 ? captchasSolved : undefined,
       screenshot: shot,
@@ -385,6 +417,7 @@ async function runBrowserTierTask<T extends 3 | 4>(
       mhtml: isHtmlContentType(captured.contentType) ? pageCapture.archive(page.url(), html) : undefined,
     }
   } catch (err) {
+    if (proxyUrl && refusalTracker?.proxyAuthRejected) return proxyAuthenticationFailure(tier, start)
     return {
       tier,
       status: "error",
