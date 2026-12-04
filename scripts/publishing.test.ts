@@ -4,6 +4,87 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 
+test("smoke preview retry policy rejects permanent and invalid responses", async () => {
+  const child = Bun.spawn(
+    [
+      "python3",
+      "-c",
+      `
+import faulthandler, sys
+faulthandler.enable()
+faulthandler.dump_traceback_later(8)
+print("Smoke HTTP fixture interpreter:", sys.executable, sys.version.split()[0], file=sys.stderr, flush=True)
+import urllib.request
+from io import BytesIO
+from urllib.error import HTTPError
+from unittest.mock import patch
+sys.path.insert(0, sys.argv[1])
+from smoke_http import read_binary
+
+responses = []
+calls = []
+image = b"\\xff\\xd8owned fixture"
+request = urllib.request.Request("http://fixture.invalid/preview")
+transient = (409, b'{"error":"Page preview timed out"}', "no-store")
+valid = (200, image, "no-store")
+class Reply(BytesIO):
+    def __init__(self, body, cache):
+        super().__init__(body)
+        self.headers = {"Cache-Control": cache}
+
+def open_response(req, timeout):
+    assert req is request and timeout == 15
+    calls.append(req.selector)
+    status, body, cache = responses.pop(0)
+    if status != 200:
+        raise HTTPError(req.full_url, status, "Owned fixture", {}, BytesIO(body))
+    return Reply(body, cache)
+
+def run(sequence, expected, *, preview=True, fail=False):
+    responses[:] = sequence
+    calls.clear()
+    try:
+        value = read_binary(request, 1024, preview=preview)
+    except AssertionError:
+        assert fail
+    else:
+        assert not fail and value == image
+    assert len(calls) == expected, calls
+try:
+    with patch("smoke_http.time.sleep") as sleep, patch("smoke_http.urllib.request.urlopen", side_effect=open_response), patch("socket.socket", side_effect=AssertionError("Unit fixture must not open sockets")):
+        run([transient, valid], 2)
+        sleep.assert_called_once_with(1)
+        sleep.reset_mock()
+        run([transient] * 4, 4, fail=True)
+        assert sleep.call_count == 3
+        for response in [(401, b"denied", "no-store"), (409, b'{"error":"Page changed"}', "no-store"), (409, b"[]", "no-store"), (409, b"malformed", "no-store"), (429, b"limited", "no-store")]:
+            sleep.reset_mock()
+            run([response], 1, fail=True)
+            sleep.assert_not_called()
+        run([transient], 1, preview=False, fail=True)
+        for response in [(200, b"", "no-store"), (200, image, "public"), (200, b"x" * 1025, "no-store")]:
+            run([response], 1, fail=True)
+finally:
+    faulthandler.cancel_dump_traceback_later()
+
+`,
+      join(import.meta.dir, "../packages/runtime/scripts"),
+    ],
+    { stdin: "ignore", stdout: "ignore", stderr: "pipe" },
+  )
+  let timedOut = false
+  const timer = setTimeout(() => {
+    timedOut = true
+    child.kill("SIGKILL")
+  }, 10_000)
+  try {
+    const [exitCode, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()])
+    expect(exitCode, `${timedOut ? "Smoke HTTP fixture exceeded its 10s process deadline\n" : ""}${stderr}`).toBe(0)
+  } finally {
+    clearTimeout(timer)
+  }
+}, 15_000)
+
 const workflow = async (name: string) =>
   Bun.YAML.parse(await Bun.file(new URL(`../.github/workflows/${name}.yml`, import.meta.url)).text()) as any
 
