@@ -82,6 +82,17 @@ test("platform runtime changes exercise all targets without compiling Tauri", as
   expect(native.on.push).toBeUndefined()
   expect(native.on.pull_request.paths).toBeUndefined()
   expect(native.jobs.native.strategy.matrix.runner).toContain("needs.changes.outputs.native_matrix")
+  expect(native.on.workflow_dispatch.inputs.checks_only.default).toBe(false)
+  for (const name of [
+    "Package headless release runtime",
+    "Retain headless release runtime",
+    "Package desktop installer",
+    "Retain desktop installer",
+  ]) {
+    expect(native.jobs.native.steps.find((entry: any) => entry.name === name).if).toBe(
+      "github.event_name == 'workflow_dispatch' && !inputs.checks_only",
+    )
+  }
   for (const name of [
     "Install Linux desktop dependencies",
     "Build desktop without publishing",

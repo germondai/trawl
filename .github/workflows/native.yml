@@ -3,6 +3,10 @@ name: Native distributions
 on:
   workflow_dispatch:
     inputs:
+      checks_only:
+        description: Run verification without packaging release archives or installers
+        type: boolean
+        default: false
       windows_only:
         description: Build only the Windows installer
         type: boolean
@@ -136,12 +140,12 @@ jobs:
           & $harness[0].executable
           exit $LASTEXITCODE
       - name: Package headless release runtime
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' && !inputs.checks_only
         run: |
           name=$(bun -p '"trawl-runtime-" + process.platform + "-" + process.arch + ".zip"')
           python packages/runtime/scripts/pack-release.py .artifacts/v2/runtime ".artifacts/v2/$name"
       - name: Retain headless release runtime
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' && !inputs.checks_only
         uses: actions/upload-artifact@v7
         with:
           name: trawl-headless-${{ matrix.runner }}
@@ -149,7 +153,7 @@ jobs:
           retention-days: 7
           if-no-files-found: error
       - name: Package desktop installer
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' && !inputs.checks_only
         run: |
           case "$RUNNER_OS" in
             macOS) bundles=dmg ;;
@@ -159,7 +163,7 @@ jobs:
           esac
           bun --cwd apps/desktop native:package --bundles "$bundles" --config '{"build":{"beforeBuildCommand":""}}'
       - name: Retain desktop installer
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' && !inputs.checks_only
         uses: actions/upload-artifact@v7
         with:
           name: trawl-desktop-${{ matrix.runner }}

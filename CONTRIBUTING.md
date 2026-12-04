@@ -131,6 +131,7 @@ is elsewhere. Workspace typechecks remain sequential to bound memory use.
 Use the corresponding scoped checks locally; run `bun run verify` before a
 release. `Native distributions` can be dispatched manually for the complete
 platform matrix, including installers. Local commands are `bun run build:native`
+Enable its `checks_only` input to verify a branch without packaging release archives or installers.
 and `bun run dev:desktop`; they do not publish anything. Check disk and memory
 before native builds and keep `CARGO_BUILD_JOBS=2` on shared development machines.
 The SDK/CLI npm namespace and public native releases remain pending.
