@@ -83,7 +83,7 @@ function handleWithProxyChallenges(
     | { navigationError: string; pageUrl?: string; html?: string }
     | { pageUrl: string; html: string; answered?: boolean },
   hop?: { challenges: number; pageUrl: string; duringRead?: boolean },
-): BrowserHandle {
+) {
   const listeners: Array<(response: unknown) => void> = []
   const emit = (count: number, status: number) => {
     const response = {
@@ -115,6 +115,7 @@ function handleWithProxyChallenges(
   }
   const page = {
     route: async () => {},
+    addInitScript: async () => ({ dispose: async () => {} }),
     on: (event: string, listener: (response: unknown) => void) => {
       if (event === "response") listeners.push(listener)
     },
@@ -149,10 +150,96 @@ function handleWithProxyChallenges(
     context: context as BrowserHandle["context"],
     browser: { newContext: async () => context } as BrowserHandle["browser"],
     fingerprint: { userAgent: "test", platform: "Linux x86_64", locale: "en-US", timezone: "UTC" },
-  }
+    page,
+    emit,
+  } satisfies BrowserHandle & { page: typeof page; emit: typeof emit }
 }
 
 describe("browser proxy authentication", () => {
+  test("a pending reload's first challenge does not reject the previous settled page", async () => {
+    const handle = handleWithProxyChallenges(0, {
+      pageUrl: "https://target.example/",
+      html: TARGET_HTML,
+      answered: true,
+    })
+    handle.page.addInitScript = async () => ({ dispose: async () => handle.emit(1, 407) })
+    handle.page.waitForLoadState = async () => handle.emit(1, 200)
+    const result = await runTier3(
+      "https://target.example/",
+      handle,
+      1_500,
+      "http://user:secret@proxy.example:8080",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { sessionStorage: new Map([["https://target.example", [["key", "value"]]]]) },
+    )
+    expect(result.status).toBe("success")
+    expect(result.html).toContain("The target's own page.")
+  })
+
+  test.each([
+    ["Tier 3", runTier3],
+    ["Tier 4", runTier4],
+  ] as const)("%s rejects authentication refused while the page loads", async (_, runTier) => {
+    const handle = handleWithProxyChallenges(0, {
+      pageUrl: "https://target.example/",
+      html: TARGET_HTML,
+      answered: true,
+    })
+    let refused = false
+    handle.page.waitForLoadState = async () => {
+      refused = true
+      handle.emit(2, 407)
+    }
+    handle.page.content = async () => (refused ? PROXY_REFUSAL_HTML : TARGET_HTML)
+    const result = await runTier("https://target.example/", handle, 1_500, "http://user:wrong@proxy.example:8080")
+    expect(result.status).toBe("error")
+    expect(result.reason).toBe("proxy-authentication-failed")
+    expect(result.html).toBeUndefined()
+  })
+
+  test("a proxy rejection during history capture cannot be returned as success", async () => {
+    const handle = handleWithProxyChallenges(0, {
+      pageUrl: "https://target.example/",
+      html: TARGET_HTML,
+      answered: true,
+    })
+    const result = await runTier4(
+      "https://target.example/",
+      handle,
+      1_500,
+      "http://user:wrong@proxy.example:8080",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { historySnapshot: async () => handle.emit(2, 407) },
+    )
+    expect(result.reason).toBe("proxy-authentication-failed")
+    expect(result.html).toBeUndefined()
+  })
+
+  test("a page read failure after a late rejection keeps the authentication reason", async () => {
+    const handle = handleWithProxyChallenges(0, {
+      pageUrl: "https://target.example/",
+      html: TARGET_HTML,
+      answered: true,
+    })
+    handle.page.waitForLoadState = async () => {
+      handle.emit(2, 407)
+      handle.page.content = async () => {
+        throw new Error("Execution context was destroyed")
+      }
+    }
+    const result = await runTier4("https://target.example/", handle, 1_500, "http://user:wrong@proxy.example:8080")
+    expect(result.reason).toBe("proxy-authentication-failed")
+    expect(result.html).toBeUndefined()
+  })
+
   test("a challenge repeated after the credentials were sent is an authentication failure", async () => {
     // Firefox's own error for a refused retry reads like an unreachable proxy.
     const result = await runTier3(
@@ -458,6 +545,36 @@ describe("Tier 2 proxy authentication", () => {
       capture,
       proxyUrl,
     )
+
+  test("a rejection while loading Firefox's error page remains an authentication failure", async () => {
+    const handle = handleWithProxyChallenges(0, {
+      pageUrl: "https://target.example/",
+      html: TARGET_HTML,
+      answered: true,
+    })
+    let refused = false
+    handle.page.waitForLoadState = async () => {
+      refused = true
+      handle.emit(2, 407)
+    }
+    handle.page.content = async () => (refused ? CERT_ERROR_HTML : TARGET_HTML)
+    const result = await tier2(handle, "http://user:wrong@proxy.example:8080")
+    expect(result.reason).toBe("proxy-authentication-failed")
+    expect(result.html).toBeUndefined()
+  })
+
+  test("a rejection during history capture cannot be returned as success", async () => {
+    const handle = handleWithProxyChallenges(0, {
+      pageUrl: "https://target.example/",
+      html: TARGET_HTML,
+      answered: true,
+    })
+    const result = await tier2(handle, "http://user:wrong@proxy.example:8080", {
+      historySnapshot: async () => handle.emit(2, 407),
+    })
+    expect(result.reason).toBe("proxy-authentication-failed")
+    expect(result.html).toBeUndefined()
+  })
 
   test("a navigation that settles on the proxy's own refusal is an authentication failure, not content", async () => {
     const result = await tier2(

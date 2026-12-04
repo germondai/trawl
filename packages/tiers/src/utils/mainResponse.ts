@@ -124,6 +124,8 @@ export class MainDocumentResponseTracker {
     const markup = await settled.content().catch(() => "")
     // A document that arrived during the read answered the challenge.
     if (this.unansweredChallenges(since) < 1) return false
+    // The authenticated retry can be refused during that same read.
+    if (this.unansweredChallenges(since) >= 2) return true
     return !isBrowserErrorPage(markup)
   }
 

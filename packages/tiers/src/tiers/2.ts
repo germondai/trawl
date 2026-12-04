@@ -171,6 +171,7 @@ async function runTier2Task(
       } else await waitForBrowserLoad(page, capture, budget, 8000)
       html = await page.content()
     }
+    if (proxyUrl && mainResponse.proxyAuthRejected) return proxyAuthenticationFailure(2, start)
     if (hasAnubisChallenge(html)) {
       const reason = "anubis-session-expired"
       await reportBlocked(
@@ -294,6 +295,7 @@ async function runTier2Task(
       shot,
       evidence,
     } = await captureBrowserDocument(page, capture, pageCapture, budget, screenshot)
+    if (proxyUrl && mainResponse.proxyAuthRejected) return proxyAuthenticationFailure(2, start)
     const finalTerminal = terminalResponseFailure(finalHtml, mainResponse.headers)
     if (finalTerminal) {
       if (finalTerminal.status === "blocked")
@@ -383,6 +385,7 @@ async function runTier2Task(
     const captured = await captureResponse(mainResponse.response)
 
     if (capture.historySnapshot) await captureHistorySnapshot(page, 2, capture, budget, shot)
+    if (proxyUrl && mainResponse.proxyAuthRejected) return proxyAuthenticationFailure(2, start)
 
     return {
       tier: 2,

@@ -185,6 +185,19 @@ describe("MainDocumentResponseTracker", () => {
       expect(await tracker.proxyRefused(settled)).toBe(false)
     })
 
+    test("a second challenge during the page read takes precedence over stale error markup", async () => {
+      const tracker = proxiedTracker()
+      tracker.observe(challenge() as never)
+      const settled = {
+        url: () => "https://example.com/",
+        content: async () => {
+          tracker.observe(challenge() as never)
+          return '<html><head><title data-l10n-id="certerror-page-title">Certificate error</title></head></html>'
+        },
+      }
+      expect(await tracker.proxyRefused(settled)).toBe(true)
+    })
+
     test("without a proxy a 407 is the origin's own answer and stays the document", async () => {
       const tracker = new MainDocumentResponseTracker(page as never, true)
       tracker.observe(response("https://example.com/", 407, { "x-origin": "yes" }, "origin 407") as never)
