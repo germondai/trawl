@@ -12,11 +12,12 @@ import { runtimePaths } from "../src/paths"
 import { emptyConfig, publicConfig, readConfig, validateConfig, writeConfig } from "../src/store"
 import { fixtureChildEnv } from "./helpers/child-env"
 
-test("native smoke retries only transient previews and still fails permanent or invalid responses", () => {
-  const result = Bun.spawnSync([
-    "python3",
-    "-c",
-    `
+test("native smoke retries only transient previews and still fails permanent or invalid responses", async () => {
+  const child = Bun.spawn(
+    [
+      "python3",
+      "-c",
+      `
 import sys, threading, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import patch
@@ -72,10 +73,22 @@ finally:
     server.server_close()
     thread.join(timeout=2)
 `,
-    join(import.meta.dir, "../scripts"),
-  ])
-  expect(result.exitCode, result.stderr.toString()).toBe(0)
-})
+      join(import.meta.dir, "../scripts"),
+    ],
+    { stdin: "ignore", stdout: "ignore", stderr: "pipe" },
+  )
+  let timedOut = false
+  const timer = setTimeout(() => {
+    timedOut = true
+    child.kill("SIGKILL")
+  }, 10_000)
+  try {
+    const [exitCode, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()])
+    expect(exitCode, timedOut ? "Smoke HTTP fixture exceeded its 10s process deadline" : stderr).toBe(0)
+  } finally {
+    clearTimeout(timer)
+  }
+}, 15_000)
 
 describe("managed runtime", () => {
   test("desktop quit and visibility preferences migrate, validate and persist", async () => {
