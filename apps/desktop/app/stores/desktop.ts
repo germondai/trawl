@@ -245,7 +245,11 @@ export const useDesktopStore = defineStore("desktop", () => {
     const next = await management<BrowserInstallation>({ action: "browserStatus" })
     if (revision === browserRevision) browser.value = next
   }
-  const install = () => useBrowserDownloadsStore().start(browser.value.supportedVersion ?? "152.0.4-beta.30")
+  async function install() {
+    const version = browser.value.supportedVersion
+    if (!version) throw new LocalizedError("ui.noSupportedBrowserBuildsAreAvailableOnThis")
+    return useBrowserDownloadsStore().start(version)
+  }
   function enqueueConfig(write: () => Promise<boolean>) {
     const pending = configWrites.then(write, write)
     configWrites = pending.catch(() => {})

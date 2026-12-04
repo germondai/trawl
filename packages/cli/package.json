@@ -27,10 +27,10 @@
     "@trawltools/client": "^1.0.0"
   },
   "devDependencies": {
-    "@types/bun": "^1.4.5",
-    "tsdown": "^0.23.7",
-    "typescript": "^7.0.2",
     "@trawl/config": "workspace:*",
-    "@trawl/runtime": "workspace:*"
+    "@trawl/runtime": "workspace:*",
+    "@types/bun": "^1.4.5",
+    "tsdown": "^0.23.8",
+    "typescript": "^7.0.2"
   }
 }

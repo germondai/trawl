@@ -98,6 +98,8 @@ error: Cannot find module '@sinclair/typebox' from '/app/apps/api/node_modules/e
 
 or, on older images, `error: Cannot find package 'memoirist' from '/app/apps/api/node_modules/elysia/dist/index.mjs'`.
 
+The `camoufox-js` example is from older images; current builds use the official `camoufox` package.
+
 **Cause:** A bug in Bun's default "isolated" install linker corrupted `node_modules` during the Docker build, leaving transitive dependencies (`camoufox-js`, `@sinclair/typebox`) missing or broken inside the image ([oven-sh/bun#23524](https://github.com/oven-sh/bun/issues/23524), [oven-sh/bun#29489](https://github.com/oven-sh/bun/issues/29489)).
 
 ::: tip Already fixed - just re-pull

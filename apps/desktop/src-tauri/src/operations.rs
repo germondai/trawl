@@ -424,11 +424,11 @@ mod tests {
                 let mut payload = vec![0; body.len()];
                 connection.read_exact(&mut payload).await.unwrap();
                 assert_eq!(payload, body.as_bytes());
-                connection.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nX-Trawl-Request-ID: fixture-id\r\nContent-Length: 11\r\n\r\n{\"ok\":true}").await.unwrap();
+                connection.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: application/json\r\nX-Trawl-Request-ID: fixture-id\r\nContent-Length: 11\r\n\r\n{\"ok\":true}").await.unwrap();
                 } else if step == 1 {
                   assert!(input.contains("get /prefix/requests/captured/captures/screenshot http/1.1"));
                   assert!(!input.contains("x-trawl-request-id:"));
-                  connection.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\nContent-Length: 4\r\n\r\n\xff\xd8\xff\xd9").await.unwrap();
+                  connection.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: image/jpeg\r\nContent-Length: 4\r\n\r\n\xff\xd8\xff\xd9").await.unwrap();
                 } else {
                   assert!(!input.contains("x-trawl-request-id:"));
                   if step == 2 {
@@ -443,13 +443,15 @@ mod tests {
                     assert!(input.contains("get /prefix/browser/pages/page-id/preview http/1.1"));
                   }
                   if step == 6 {
-                    connection.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1048577\r\n\r\n").await.unwrap();
+                    connection.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 1048577\r\n\r\n").await.unwrap();
                   } else if step == 3 {
-                    connection.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\nContent-Length: 4\r\n\r\n\xff\xd8\xff\xd9").await.unwrap();
+                    connection.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: image/jpeg\r\nContent-Length: 4\r\n\r\n\xff\xd8\xff\xd9").await.unwrap();
                   } else {
-                    connection.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 11\r\n\r\n{\"ok\":true}").await.unwrap();
+                    connection.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: 11\r\n\r\n{\"ok\":true}").await.unwrap();
                   }
                 }
+                // Allow the next request to start before this one-shot fixture drops its socket.
+                tokio::time::sleep(Duration::from_millis(5)).await;
               }
             });
             let opened = std::cell::Cell::new(false);

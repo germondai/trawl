@@ -26,6 +26,12 @@
   },
   "patchedDependencies": {
     "camoufox@0.5.9": "patches/camoufox@0.5.9.patch",
-    "playwright-core@1.62.1": "patches/playwright-core@1.62.1.patch"
+    "playwright-core@1.62.1": "patches/playwright-core@1.62.1.patch",
+    "@mapbox/node-pre-gyp@2.0.3": "patches/@mapbox%2Fnode-pre-gyp@2.0.3.patch"
+  },
+  "overrides": {
+    "vitepress@1.6.4>vite": "6.4.6",
+    "archiver@8.0.0>readdir-glob": "4.0.0",
+    "@mapbox/node-pre-gyp@2.0.3>tar": "8.0.2"
   }
 }

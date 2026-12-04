@@ -650,34 +650,72 @@ describe("Firefox launch preferences", () => {
     }
   })
 
-  test.each(["default", "legacy", "official"])(
-    "selects the %s browser launcher without changing managed paths",
-    (mode) => {
-      const script = `
+  test.each(["default", "managed"])("uses the official browser launcher in %s mode", (mode) => {
+    const script = `
       import assert from "node:assert/strict"
       import { join } from "node:path"
       import { mock } from "bun:test"
-      let selected, actual
-      mock.module("camoufox", () => ({ Camoufox: async (options) => { selected = "official"; actual = options } }))
-      mock.module("camoufox-js", () => ({ Camoufox: async (options) => { selected = "legacy"; actual = options } }))
-      delete process.env.TRAWL_BROWSER_LAUNCHER
-      if (${JSON.stringify(mode)} !== "default") process.env.TRAWL_BROWSER_LAUNCHER = ${JSON.stringify(mode)}
+      let actual
+      mock.module("camoufox", () => ({ Camoufox: async (options) => { actual = options } }))
+      mock.module("camoufox-js", () => { throw new Error("The retired launcher must not be loaded") })
+      delete process.env.TRAWL_MANAGED_INSTANCE
+      if (${JSON.stringify(mode)} === "managed") process.env.TRAWL_MANAGED_INSTANCE = "1"
       process.env.CAMOUFOX_INSTALL_DIR = join(process.cwd(), "managed-browser")
       const { launchCamoufox } = await import("../src/launcher.ts")
       const options = { headless: true, config: { "test.option": "kept" } }
       await launchCamoufox(options)
-      assert.equal(selected, ${JSON.stringify(mode === "legacy" ? "legacy" : "official")})
-      if (${JSON.stringify(mode)} === "official") {
+      if (${JSON.stringify(mode)} === "managed") {
         const binary = process.platform === "darwin" ? "Camoufox.app/Contents/MacOS/camoufox" : process.platform === "win32" ? "camoufox.exe" : "camoufox-bin"
         assert.equal(actual.executable_path, join(process.env.CAMOUFOX_INSTALL_DIR, binary))
         assert.equal(actual.geoip, false)
         assert.deepEqual(actual.config, options.config)
       } else assert.equal(actual, options)
     `
-      const result = Bun.spawnSync({ cmd: [process.execPath, "-e", script], cwd: import.meta.dir })
-      expect(result.exitCode, result.stderr.toString()).toBe(0)
-    },
-  )
+    const result = Bun.spawnSync({ cmd: [process.execPath, "-e", script], cwd: import.meta.dir })
+    expect(result.exitCode, result.stderr.toString()).toBe(0)
+  })
+
+  test("managed GeoIP preserves proxy routing and fails before launch on missing data", () => {
+    const script = `
+      import assert from "node:assert/strict"
+      import { join } from "node:path"
+      import { mock } from "bun:test"
+      const { geoipDeps } = await import("camoufox/dist/geolocation.js")
+      const { ProxyHelper, validateIP } = await import("camoufox/dist/ip.js")
+      process.env.TRAWL_MANAGED_INSTANCE = "1"
+      process.env.CAMOUFOX_INSTALL_DIR = join(process.cwd(), "managed-browser")
+      let actual, resolvedProxy, launched = 0, closed = 0, missing = false
+      mock.module("camoufox", () => ({ Camoufox: async (options) => { launched++; actual = options } }))
+      mock.module("camoufox/dist/ip.js", () => ({ ProxyHelper, validateIP,
+        publicIP: async (proxy) => { resolvedProxy = proxy; return "8.8.8.8" }
+      }))
+      geoipDeps.openDatabase = async (path) => {
+        assert.equal(path, join(process.env.CAMOUFOX_INSTALL_DIR, "GeoLite2-City.mmdb"))
+        return {
+          get(ip) {
+            assert.equal(ip, "8.8.8.8")
+            return missing ? null : { country: { iso_code: "US" }, location: { longitude: 0, latitude: 0, time_zone: "America/Los_Angeles" } }
+          },
+          close() { closed++ }
+        }
+      }
+      const { launchCamoufox } = await import("../src/launcher.ts")
+      await launchCamoufox({ geoip: "8.8.8.8", config: { "test.option": "kept" } })
+      assert.equal(actual.config["timezone"], "America/Los_Angeles")
+      assert.equal(actual.config["geolocation:longitude"], 0)
+      assert.equal(actual.config["geolocation:latitude"], 0)
+      assert.equal(actual.config["test.option"], "kept")
+      assert.equal(actual.geoip, false)
+      await launchCamoufox({ geoip: true, proxy: { server: "http://owned.proxy:8080" } })
+      assert.equal(resolvedProxy, "http://owned.proxy:8080")
+      missing = true
+      await assert.rejects(launchCamoufox({ geoip: "8.8.8.8" }), /no valid location/)
+      assert.equal(launched, 2)
+      assert.equal(closed, 3)
+    `
+    const result = Bun.spawnSync({ cmd: [process.execPath, "-e", script], cwd: import.meta.dir })
+    expect(result.exitCode, result.stderr.toString()).toBe(0)
+  })
 
   test("seeds a writable launcher cache before launch without replacing existing data", () => {
     const script = `

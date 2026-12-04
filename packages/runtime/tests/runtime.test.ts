@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises"
 import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
+import { MODEL_PIN } from "fpgen-js"
 import { browserExecutable, browserRoot } from "../src/browser"
 import { browserVersion } from "../src/browser-assets"
 import { control, instanceState, startControl } from "../src/control"
@@ -51,6 +52,12 @@ describe("managed runtime", () => {
       await mkdir(dirname(file), { recursive: true })
       await writeFile(file, "owned fixture")
     }
+    await mkdir(join(paths.browser, "fpgen"), { recursive: true })
+    for (const file of [...MODEL_PIN.files, "values.dat", ".pinned-model"])
+      await writeFile(
+        join(paths.browser, "fpgen", file),
+        file === ".pinned-model" ? MODEL_PIN.sha256 : "owned model fixture",
+      )
     await writeFile(
       join(paths.browser, "trawl-browser.json"),
       JSON.stringify({

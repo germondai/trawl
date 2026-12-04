@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Bound native smoke-test retries for transient page-preview timeouts without changing application preview limits or accepting a permanently unavailable preview.
+- Scope PR checks to affected workspaces: engine changes run a Linux headless runtime check without rebuilding applications; native desktop inputs retain platform builds, and release/manual verification retains the full gate.
 - Add system, light and dark app appearance preferences, including native window and Android system bar appearance.
 - Keep smooth scrolling enabled for regular trackpad gestures while isolating horizontal predictive navigation.
 - Keep predictive navigation previews stable through neutral, release and direction changes, with a small edge tolerance for trackpad drift.
@@ -134,6 +136,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Resolve known npm advisories in the documentation/build toolchain with scoped dependency overrides and a tested Node Pre Gyp archive API migration.
+- Align Tauri API/CLI and Rust runtime at 2.13 with GTK 0.19 on Linux. Refresh Vue, Lenis and Lucide icons, and align the SDK/CLI bundler constraints.
+- Complete the official Camoufox launcher migration, remove the retired launcher and its unused SQLite/fingerprint dependencies, and share the recommended browser catalog between Docker and native installations. Keep historical versions selectable and add verified Camoufox 159.0-beta.43 assets for all five desktop targets.
 - Restore native runtime builds and managed browser installation with the verified GeoLite2 City 2026.12.01 snapshot after the previous upstream asset was removed (#322).
 - Preserve managed-browser certificate data and launcher selection when integrating v1.13.0. Align shared vision settings and secret redaction, Nuxt dependencies, and the documented Android build toolchain.
 - Accept dotted session IDs in `/v1`, native session APIs, MCP and the TypeScript client for hostname-based FlareSolverr clients (#310).

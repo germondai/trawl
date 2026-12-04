@@ -2,6 +2,7 @@ import { expect, spyOn, test } from "bun:test"
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
+import { MODEL_PIN } from "fpgen-js"
 import { browserExecutable, browserRoot, browserStatus, installBrowser } from "../src/browser"
 import { browserVersion } from "../src/browser-assets"
 import { startControl } from "../src/control"
@@ -19,6 +20,12 @@ async function fixture(paths: RuntimePaths) {
     await mkdir(dirname(file), { recursive: true })
     await writeFile(file, "owned fixture")
   }
+  await mkdir(join(paths.browser, "fpgen"), { recursive: true })
+  for (const file of [...MODEL_PIN.files, "values.dat", ".pinned-model"])
+    await writeFile(
+      join(paths.browser, "fpgen", file),
+      file === ".pinned-model" ? MODEL_PIN.sha256 : "owned model fixture",
+    )
   await writeFile(
     join(paths.browser, "trawl-browser.json"),
     JSON.stringify({ version: browserVersion, platform: process.platform, arch: process.arch, securityBackport: true }),
@@ -54,6 +61,36 @@ test("browser status distinguishes missing, supported, older and incomplete inst
     await rm(home, { recursive: true, force: true })
   }
 })
+test("the browser catalog preserves every platform choice and one verified default", async () => {
+  const { supportedBrowsers } = await import("../src/browser-assets")
+  const platforms = ["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64", "win32-x64"]
+  for (const platform of platforms) {
+    const builds = supportedBrowsers.filter((build) => build.assets[platform])
+    expect(new Set(builds.map((build) => build.version)).size).toBe(builds.length)
+    expect(builds.length).toBeGreaterThan(1)
+    expect(builds.find((build) => build.version === browserVersion)?.deprecated).not.toBe(true)
+    for (const build of builds) {
+      const asset = build.assets[platform]!
+      expect(asset.url).toStartWith(`https://github.com/daijro/camoufox/releases/download/v${build.version}/`)
+      expect(asset.sha256).toMatch(/^[a-f0-9]{64}$/)
+      expect(asset.size).toBeGreaterThan(0)
+      expect(build.securityManifestHashes[platform]).toMatch(/^[a-f0-9]{64}$/)
+    }
+  }
+  const home = await mkdtemp(join(tmpdir(), "trawl-browser-catalog-"))
+  try {
+    const choices = (await browserStatus(runtimePaths(home))).choices
+    expect(choices.map((choice) => choice.version)).toEqual(
+      supportedBrowsers
+        .filter((build) => build.assets[`${process.platform}-${process.arch}`])
+        .map((build) => build.version),
+    )
+    expect(choices.filter((choice) => choice.recommended).map((choice) => choice.version)).toEqual([browserVersion])
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
 test("browser imports reject unsupported, nested and linked sources without changing the installed browser", async () => {
   const home = await mkdtemp(join(tmpdir(), "trawl-browser-import-"))
   const paths = runtimePaths(home)
@@ -129,11 +166,9 @@ test("managed browser versions switch without downloads and keep other installed
         securityBackport: true,
       }),
     )
-    if (other.launcher === "official") {
-      for (const file of [...MODEL_PIN.files, "values.dat", ".pinned-model"]) {
-        await mkdir(dirname(join(slot, "fpgen", file)), { recursive: true })
-        await writeFile(join(slot, "fpgen", file), file === ".pinned-model" ? MODEL_PIN.sha256 : "owned model fixture")
-      }
+    for (const file of [...MODEL_PIN.files, "values.dat", ".pinned-model"]) {
+      await mkdir(dirname(join(slot, "fpgen", file)), { recursive: true })
+      await writeFile(join(slot, "fpgen", file), file === ".pinned-model" ? MODEL_PIN.sha256 : "owned model fixture")
     }
     expect((await browserStatus(paths)).choices.find((choice) => choice.version === other.version)).toMatchObject({
       installed: true,
@@ -382,7 +417,7 @@ test("browser recommendations stay platform-scoped and unknown installations nev
   const { browserBuildLabels, supportedBrowsers } = await import("../src/browser-assets")
   expect(browserBuildLabels(browserVersion, "darwin-arm64").recommended).toBe(true)
   expect(browserBuildLabels("156.0.1-beta.39", "darwin-arm64")).toEqual({
-    latest: true,
+    latest: false,
     recommended: false,
     deprecated: false,
     nightly: false,
@@ -421,7 +456,7 @@ test("browser recommendations stay platform-scoped and unknown installations nev
 
 test("nightly and deprecated metadata are explicit and cannot displace latest or recommended builds", async () => {
   const { browserBuildLabels, supportedBrowsers } = await import("../src/browser-assets")
-  const build = supportedBrowsers[0]
+  const build = supportedBrowsers.find((build) => build.version === browserVersion)
   if (!build) throw new Error("Missing default browser fixture")
   const platform = "darwin-arm64"
   const catalog = [
