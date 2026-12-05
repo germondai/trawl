@@ -14,6 +14,18 @@ val tauriProperties = Properties().apply {
     }
 }
 
+val signingProfilePath = providers.environmentVariable("TRAWL_ANDROID_SIGNING_PROPERTIES").orNull
+val signingProfile = signingProfilePath?.let { rootProject.file(it) }
+    ?: rootProject.file("keystore.properties")
+check(signingProfilePath == null || signingProfilePath.isNotBlank() && signingProfile.isFile) {
+    "TRAWL_ANDROID_SIGNING_PROPERTIES must reference an existing signing profile"
+}
+val releaseSigning = Properties().apply {
+    if (signingProfile.isFile) signingProfile.reader(Charsets.UTF_8).use { load(it) }
+}
+fun signingProperty(name: String): String = releaseSigning.getProperty(name)?.takeIf { it.isNotBlank() }
+    ?: error("Signing profile requires $name")
+
 android {
     sourceSets.getByName("main").assets.srcDir(file("../../../../../../packages/config/locales"))
     compileSdk = 36
@@ -26,6 +38,20 @@ android {
         targetSdk = 36
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
+    }
+    if (signingProfile.isFile) {
+        signingConfigs.create("release") {
+            storeFile = rootProject.file(signingProperty("storeFile")).also {
+                check(it.isFile) { "Signing keystore does not exist" }
+            }
+            storeType = releaseSigning.getProperty("storeType", "PKCS12")
+            keyAlias = signingProperty("keyAlias")
+            storePassword = releaseSigning.getProperty("passwordFile")?.let {
+                rootProject.file(it).readText(Charsets.UTF_8).trimEnd('\r', '\n')
+            } ?: signingProperty("password")
+            check(!storePassword.isNullOrEmpty()) { "Signing password must not be empty" }
+            keyPassword = storePassword
+        }
     }
     buildTypes {
         getByName("debug") {
@@ -41,6 +67,7 @@ android {
             }
         }
         getByName("release") {
+            signingConfig = signingConfigs.findByName("release")
             optimization {
                enable = true
             }
