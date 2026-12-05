@@ -17,11 +17,13 @@ export interface TrawlOptions {
   apiKey?: string
   headers?: RequestInit["headers"]
   timeoutMs?: number
+  maxResponseBytes?: number
   fetch?: Fetch
 }
 
 export interface RequestOptions {
   timeoutMs?: number
+  maxResponseBytes?: number
   signal?: AbortSignal
 }
 

@@ -88,9 +88,6 @@ export class Trawl {
       { ...options, skipHttp: true, consoleLogs: true, networkLogs: true, redirectChain: true },
       request,
     )
-    for (const field of ["consoleLogs", "networkLogs", "redirectChain"] as const)
-      if (result[field] !== undefined && !Array.isArray(result[field]))
-        throw new TrawlError("TRAWL returned invalid browser diagnostics", { kind: "protocol" })
     return {
       ...result,
       consoleLogs: result.consoleLogs ?? [],

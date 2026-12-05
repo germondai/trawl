@@ -1,6 +1,7 @@
 import type { Cookie, InputCookie, ScrapeResponse } from "./api"
 
 export type * from "./api"
+export { CAPTCHA_TYPES } from "./api"
 export type * from "./observability"
 
 export interface ScrapeResult extends Omit<ScrapeResponse, "body"> {

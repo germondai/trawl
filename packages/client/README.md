@@ -35,8 +35,8 @@ console.log(page.html, page.totalMs, page.timings)
 
 All native scrape options are available, including cookies, an upstream proxy,
 screenshots, response capture, MHTML, favicons and blocked evidence. Requests return
-`ScrapeResponse`, the JSON API representation. Its optional `body` is a numeric-keyed
-object, not a `Uint8Array`; use `html` for the decoded text.
+`ScrapeResponse`, the JSON API representation. Optional `body` is a numeric-keyed
+object or `{ type: "Buffer", data: number[] }`; use `html` for decoded text.
 
 Offline WAF provider metadata appears in `page.waf` by default on supported servers.
 Set `detectWaf: false` to opt out, or disable it instance-wide with `WAF_DETECTION_ENABLED=false`.
@@ -129,6 +129,8 @@ const session = await trawl.sessions.create({ keepPage: true })
 try {
   await session.scrape({ url: "https://example.com/account" })
   const title = await session.eval("document.title")
+  await session.type({ selector: "#query", text: "owned input" })
+  await session.click({ selector: "#submit" })
   const cookies = await session.cookies()
   console.log(title, cookies)
 } finally {
@@ -144,7 +146,27 @@ Create sessions intended for MCP with `publicOnly: true`; ordinary sessions keep
 trusted-operator access to private targets and cannot be used by MCP.
 
 For a saved ID, use `trawl.sessions.scrape(id, options)`, `.eval(id, expression)`,
-`.cookies(id)` and `.destroy(id)`. Session creation and deletion are not retried.
+`.cookies(id)`, `.click(id, target)`, `.type(id, input)`, `.solveCaptchas(id, options)`
+and `.destroy(id)`. Session mutations are not retried. The selectors above are
+illustrative; derive them from the page you control.
+
+`click()` accepts one target: `{ selector }`, `{ text }` (exact text), or `{ x, y }`
+in viewport CSS pixels. `type({ selector, text })` clears the field and enters the
+text with key events; an empty string clears it. Both resolve to `undefined` on
+success. On a session handle, the second argument accepts client `timeoutMs`,
+`maxResponseBytes` and `signal`; server `maxTimeout` belongs in the first argument.
+For `trawl.sessions` calls with a leading ID, client options are the third argument.
+
+`solveCaptchas({ awaitTypes?, maxTimeout? })` returns `{ attempted: string[],
+solved: string[] }`. An empty result means no widget was attempted; an attempted
+kind missing from `solved` did not succeed. Use this operation only on applications
+you maintain or through the provider's supported test flow. The SDK forwards the
+request; it does not implement a solver. A server without these session endpoints
+returns an API error; the client does not emulate them through eval.
+
+Use `try/finally` to close each session. Client cancellation stops waiting; it does
+not establish that a remote mutation was rolled back or a session was closed.
+Do not blindly replay a timed-out click, type or create. Check remote state first.
 
 ## Connection options
 
@@ -156,6 +178,7 @@ For a saved ID, use `trawl.sessions.scrape(id, options)`, `.eval(id, expression)
 | `apiKey` | Optional bearer token for a gateway or instance that verifies API keys. |
 | `headers` | Additional headers sent to the TRAWL API. These are separate from target-site `scrape({ headers })`. |
 | `timeoutMs` | Optional client deadline, including response-body consumption. |
+| `maxResponseBytes` | JSON response budget in UTF-8 bytes; defaults to 64 MiB. Overridable per request. |
 | `fetch` | Optional implementation of the standard fetch function. |
 
 Credentials, query strings and fragments are rejected in `baseURL`. API redirects
@@ -186,6 +209,15 @@ extra client deadline unless configured. Set the client deadline above the serve
 budget when you need its full error response. Aborting the client does not guarantee
 immediate cancellation on the server. Automatic retries are disabled for every method.
 
+JSON reading stops at `maxResponseBytes`, including when `Content-Length` is
+missing or inaccurate. Oversized responses throw a `protocol` error and cancel
+the source. Lower this budget for small metadata calls, or raise it deliberately
+for large HTML, screenshot or MHTML responses. Binary artifacts retain their own
+8 MiB limit; browser previews keep their smaller server-advertised budget.
+Timeouts and cancellation also bound waiting for a custom fetch that ignores its
+signal. Such a provider still owns its underlying work; the SDK cancels a late
+response body when it becomes available.
+
 ## Errors and instance information
 
 ```ts
@@ -206,6 +238,19 @@ the response in `data` and any `Retry-After` header in `retryAfter`. Request opt
 and transport errors containing credentials are not retained. Server response data
 may contain sensitive page content; decide what your application can log.
 
+| Error | Meaning | What to check |
+| --- | --- | --- |
+| `api` | The TRAWL API returned a non-2xx HTTP status. | Inspect `status`, `message`, `data` and any `requestId`; use the ID to correlate server logs. Respect `retryAfter` when supplied. |
+| `network` | The API connection or response stream failed. | Check API availability, DNS, TLS and the gateway/custom fetch. Raw transport exceptions are omitted to avoid retaining credentials. |
+| `timeout` | The configured client deadline expired. | The server may still be working. Check its state before repeating a mutation; align the client deadline with the server budget. |
+| `aborted` | The caller's AbortSignal cancelled the operation. | Treat the remote outcome as unknown until checked; cancellation does not roll back server work. |
+| `protocol` | The response failed schema, byte-budget or stream validation. | Check SDK/server compatibility, gateway responses and the configured size limit. `status` and `data` are available when retained for that failure. |
+| `TypeError` | Local input validation failed before sending the operation. | Fix the reported option, body, identifier or connection setting. This is separate from `TrawlError`. |
+
+`timings`, `blockedEvidence` and `waf` are present only when the server supplied
+valid metadata. Their absence means unavailable, not zero attempts or no block.
+No error automatically retries the operation.
+
 `result.statusCode` is the target website's status. A fetched 404 or 502 can be a
 valid API result. Failed API requests throw instead. `health()` also throws while
 the server returns HTTP 503; its parsed readiness response is available in `error.data`.
@@ -216,6 +261,11 @@ JSON API. Core SDK operations target TRAWL 1.9.1 and newer. The new `read()` and
 `extract()` endpoints require the server changes currently under Unreleased;
 earlier releases return HTTP 404. The client does not silently repeat the operation
 through another endpoint.
+
+`scrape().html` is the decoded document. Optional `body` preserves the API's raw
+navigation bytes: a numeric-keyed object from Bun's Uint8Array serialization, or
+`{ type: "Buffer", data: number[] }` from browser responses. Both wire forms are
+validated and retained. Use `html` for ordinary text processing.
 
 ## Dashboard metrics
 
@@ -254,3 +304,9 @@ returns a bounded JPEG of that page. The host must explicitly enable authenticat
 browser inspection. Previews do not acquire or navigate a browser. Visible sessions
 can use the existing `sessions.create({ headful: true, keepPage: true })` API when
 the host's separate headed pool and graphical environment support it.
+
+## Runnable examples
+
+See the [examples guide](examples/README.md) for a local walkthrough that pairs
+SDK calls with asserted, actual JSON responses and a screenshot, plus the
+single-job and backend integration demos.

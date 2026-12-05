@@ -1,4 +1,5 @@
 import { TrawlError } from "./errors"
+import { isBytes } from "./responses"
 
 export interface StreamOptions {
   signal?: AbortSignal
@@ -28,7 +29,8 @@ export async function* parseEvents<T>(
   for (;;) {
     const next = await read()
     if (next.done) return
-    if (!next.value) continue
+    if (!isBytes(next.value)) throw new TrawlError("Invalid stream bytes", { kind: "protocol" })
+    if (!next.value.byteLength) continue
     for (let offset = 0; offset < next.value.byteLength; offset += 4096) {
       try {
         buffer += decoder.decode(next.value.subarray(offset, offset + 4096), { stream: true })

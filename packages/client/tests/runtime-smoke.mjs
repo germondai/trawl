@@ -94,6 +94,8 @@ async function run() {
       }
       if (request.url.endsWith("/eval")) return Response.json({ value: "Owned title" })
       if (request.url.endsWith("/cookies")) return Response.json({ cookies: [] })
+      if (request.url.endsWith("/click") || request.url.endsWith("/type")) return Response.json({ status: "ok" })
+      if (request.url.endsWith("/solveCaptchas")) return Response.json({ attempted: [], solved: [] })
       if (request.method === "DELETE") return Response.json({ status: "ok" })
       if (request.url.endsWith("/sessions"))
         return Response.json({ id: "owned", createdAt: 1, expiresAt: 2, busy: false, keepPage: true })
@@ -113,6 +115,9 @@ async function run() {
   assert((await session.scrape(input)).html === page.html, "Wrong session scrape")
   assert((await session.eval("document.title")) === "Owned title", "Wrong eval response")
   assert((await session.cookies()).length === 0, "Wrong cookies response")
+  assert((await session.click({ selector: "#submit" })) === undefined, "Wrong click response")
+  assert((await session.type({ selector: "#query", text: "Owned" })) === undefined, "Wrong type response")
+  assert((await session.solveCaptchas()).attempted.length === 0, "Wrong session result")
   await session.close()
   assert((await client.browser.list()).pages[0].id === pageId, "Wrong observed page")
   assert((await client.browser.preview(pageId))[0] === 255, "Wrong preview bytes")
@@ -124,7 +129,7 @@ async function run() {
   } catch (error) {
     assert(error instanceof TrawlError && error.status === 503, "Wrong API error")
   }
-  assert(requests === 15, "Unexpected request retry")
+  assert(requests === 18, "Unexpected request retry")
   return { requests, passed: true }
 }
 
