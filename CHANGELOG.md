@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Support private external Android release signing profiles with password files, preserving unsigned CI builds when no profile is selected.
+
 - Complete SDK session interaction methods with shared request types and configurable JSON response budgets.
 
 - Add a local SDK walkthrough with asserted API responses, HTML/JSON reports, screenshots, session cleanup and explicit HTTP-only skips.

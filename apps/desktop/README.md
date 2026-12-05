@@ -154,6 +154,9 @@ Manual checks still required on real hardware:
 
 ## Application updates (release setup)
 
+See [signing and update keys](SIGNING.md) for the direct-distribution options,
+required key material, existing updater identity and key continuity checks.
+
 App settings checks the official `app-updates.json` attachment on the latest GitHub Release. Desktop downloads are verified with the public key in `src-tauri/tauri.conf.json`; installation stops owned work and restarts the application. On Android, Download update opens the official APK in the browser. Open the downloaded APK to install it through Android's system installer. Android checks the signing identity when updating an existing installation. Keep the same Android signing identity between releases.
 
 Create desktop updater bundles with `bun --cwd apps/desktop native:update:package`, setting `TAURI_SIGNING_PRIVATE_KEY` to the protected key path and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` when required. The private key is not stored in the repository. Back it up securely; replacing the configured public key breaks updates for existing installations. Normal development packages do not require this signing key.
