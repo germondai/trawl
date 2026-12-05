@@ -332,8 +332,10 @@ test("hCaptcha uses stable rendered pixels when canvas readback is protected", a
 }, 20_000)
 
 // An invisible widget: no checkbox, and the site resets it as soon as it has the token.
-function invisibleFixture(tokenIssued: boolean) {
+function invisibleFixture(tokenIssued: boolean, invisible = true) {
   const clicks: string[] = []
+  let disconnected = 0
+  let disposed = 0
   const page = {
     waitForSelector: async (selector: string) => {
       if (!selector.includes(":not(")) throw new Error("no challenge opened")
@@ -344,24 +346,40 @@ function invisibleFixture(tokenIssued: boolean) {
         return this
       },
       getAttribute: async () =>
-        "https://newassets.hcaptcha.com/captcha/v1/abc/static/hcaptcha.html#frame=checkbox-invisible",
+        `https://newassets.hcaptcha.com/captcha/v1/abc/static/hcaptcha.html#frame=${invisible ? "checkbox-invisible" : "checkbox"}`,
       evaluateAll: async () => (selector.includes("h-captcha-response") ? [""] : []),
     }),
     // The page-side watcher reports whether a token was written to the widget.
     evaluate: async () => tokenIssued,
+    evaluateHandle: async () => ({
+      evaluate: async (read: any) =>
+        read({
+          issued: () => tokenIssued,
+          disconnect: () => {
+            disconnected++
+          },
+        }),
+      dispose: async () => {
+        disposed++
+      },
+    }),
     frameLocator: () => ({
       first() {
         return this
       },
       locator: (control: string) => ({
         isVisible: async () => false,
+        scrollIntoViewIfNeeded: async () => {},
+        waitFor: async () => {
+          throw new Error("The callback reset the checkbox; no challenge is open")
+        },
         click: async () => {
           clicks.push(control)
         },
       }),
     }),
   } as unknown as Page
-  return { page, clicks }
+  return { page, clicks, observation: () => ({ disconnected, disposed }) }
 }
 
 test("hCaptcha never presses a checkbox on an invisible widget and sees a token the site cleared", async () => {
@@ -373,3 +391,18 @@ test("hCaptcha never presses a checkbox on an invisible widget and sees a token 
   expect(await solveHcaptcha(idle.page, 4000)).toBeFalse()
   expect(idle.clicks).toEqual([])
 })
+
+test("a visible checkbox reports an observed token even when its callback reset the widget", async () => {
+  const { page, clicks } = invisibleFixture(true, false)
+  expect(await solveHcaptcha(page, 10_000)).toBeTrue()
+  expect(clicks).toEqual(["#checkbox"])
+})
+
+test.each([false, true])(
+  "the token observer is released after an invisible widget finishes, issued=%s",
+  async (issued) => {
+    const { page, observation } = invisibleFixture(issued)
+    expect(await solveHcaptcha(page, 4000)).toBe(issued)
+    expect(observation()).toEqual({ disconnected: 1, disposed: 1 })
+  },
+)

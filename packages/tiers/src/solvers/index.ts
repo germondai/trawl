@@ -50,14 +50,9 @@ const AWAITED_DETECT_MS = 15_000
 //
 // IMPORTANT: we distinguish in-page widgets from the CF interstitial (just-solved)
 // by requiring the page's own URL to NOT be a CF challenge/platform URL.
-// A mount that is empty and not displayed belongs to a prompt the site only shows on
-// demand; once it has stayed that way this long there is no widget to wait for.
-const DORMANT_MOUNT_MS = 1500
-
 async function detectTurnstile(page: Page, timeoutMs: number, signal?: AbortSignal): Promise<boolean> {
   const POLL_INTERVAL = 300
   const deadline = Date.now() + timeoutMs
-  let dormantSince: number | undefined
 
   while (Date.now() < deadline) {
     // If the current page is itself a CF challenge, skip - we're still in the interstitial,
@@ -97,13 +92,6 @@ async function detectTurnstile(page: Page, timeoutMs: number, signal?: AbortSign
         .catch(() => undefined)
 
       if (viaDOM === "iframe") return true
-      if (viaDOM === "dormant") {
-        dormantSince ??= Date.now()
-        if (Date.now() - dormantSince >= DORMANT_MOUNT_MS) {
-          console.log("[solvers] turnstile mount is empty and hidden, skipping")
-          return false
-        }
-      } else dormantSince = undefined
       if (viaDOM === "token") {
         console.log("[solvers] turnstile already auto-solved (token present)")
         return true
@@ -241,7 +229,7 @@ export async function solvePageCaptchas(
             .catch(() => false)
         : hasRecaptchaV2(page, DETECT_MS)
       : Promise.resolve(false),
-    mightHaveGeetest ? hasGeetestSlide(page, DETECT_MS) : Promise.resolve(false),
+    mightHaveGeetest ? hasGeetestSlide(page, DETECT_MS, awaitTypes?.includes("geetest")) : Promise.resolve(false),
     mightHaveAltcha ? hasAltchaWidget(page, DETECT_MS) : Promise.resolve(false),
     mightHaveFriendlyCaptcha ? hasFriendlyCaptchaWidget(page, DETECT_MS) : Promise.resolve(false),
     mightHaveCap ? hasCapWidget(page, DETECT_MS, signal) : Promise.resolve(false),

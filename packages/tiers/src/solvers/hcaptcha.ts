@@ -47,6 +47,7 @@ export async function solveHcaptcha(page: Page, timeoutMs = 30_000, signal?: Abo
   signal = signal
     ? AbortSignal.any([signal, AbortSignal.timeout(Math.max(1, timeoutMs))])
     : AbortSignal.timeout(Math.max(1, timeoutMs))
+  let solved: (SolvedProbe & { dispose(): Promise<void> }) | undefined
   try {
     const hasWidget = await page
       .waitForSelector(WIDGET_FRAME, { timeout: Math.max(1, Math.min(8000, deadline - Date.now())), state: "attached" })
@@ -57,7 +58,7 @@ export async function solveHcaptcha(page: Page, timeoutMs = 30_000, signal?: Abo
     // Pick the first hCaptcha iframe (may be multiple on demo pages with difficulty tabs)
     const widget = page.frameLocator(WIDGET_FRAME).first()
 
-    const solved = await solvedProbe(page, widget, deadline - Date.now())
+    solved = await solvedProbe(page, widget, deadline - Date.now())
 
     // An invisible widget has no checkbox to press: the site opens the challenge itself.
     const widgetSrc = await attempt(() =>
@@ -97,6 +98,7 @@ export async function solveHcaptcha(page: Page, timeoutMs = 30_000, signal?: Abo
       }
     }
 
+    if (await solved()) return true
     const challenge = page.frameLocator(CHALLENGE_FRAME).first()
     if (visionConfigured() && (await solveHcaptchaVision(page, challenge, solved, deadline - Date.now(), signal)))
       return true
@@ -107,6 +109,8 @@ export async function solveHcaptcha(page: Page, timeoutMs = 30_000, signal?: Abo
   } catch (err) {
     console.log("[hcaptcha] error:", err instanceof Error ? err.message : err)
     return false
+  } finally {
+    await solved?.dispose()
   }
 }
 
@@ -563,54 +567,69 @@ type SolvedProbe = (waitMs?: number) => Promise<boolean>
 // comes first. Tokens present before the solve do not count. A site may reset or remove
 // the widget inside its own callback, so the token is also watched as it is issued:
 // hCaptcha writes it to the widget iframe's data-hcaptcha-response attribute first.
-async function solvedProbe(page: Page, checkbox: FrameLocator, lifetimeMs: number): Promise<SolvedProbe> {
+async function solvedProbe(page: Page, checkbox: FrameLocator, lifetimeMs: number) {
   const tokens = () =>
     attempt(() =>
       page.locator(RESPONSE_FIELD).evaluateAll((fields) => fields.map((field) => (field as HTMLTextAreaElement).value)),
     )
   const before = new Set((await tokens()) ?? [])
-  let issued = false
-  void attempt(() =>
-    page.evaluate(
-      ({ known, ms }) =>
-        new Promise<boolean>((resolve) => {
-          const fresh = (token: string | null) => Boolean(token && token.length > 20 && !known.includes(token))
-          const finish = (seen: boolean) => {
-            observer.disconnect()
-            clearTimeout(timer)
-            resolve(seen)
-          }
-          const observer = new MutationObserver((records) => {
-            for (const record of records) {
-              const current = (record.target as Element).getAttribute("data-hcaptcha-response")
-              if (fresh(record.oldValue) || fresh(current)) return finish(true)
+  const observation = await attempt(() =>
+    page.evaluateHandle(
+      ({ known, ms, widgetSelector }) => {
+        const attribute = "data-hcaptcha-response"
+        const prior = new Set(known)
+        for (const widget of document.querySelectorAll(widgetSelector)) {
+          const token = widget.getAttribute(attribute)
+          if (token) prior.add(token)
+        }
+        let issued = false
+        const fresh = (token: string | null) => Boolean(token && token.length > 20 && !prior.has(token))
+        const disconnect = () => {
+          observer.disconnect()
+          clearTimeout(timer)
+        }
+        const observer = new MutationObserver((records) => {
+          for (const record of records) {
+            const widget = record.target as Element
+            if (widget.matches(widgetSelector) && (fresh(record.oldValue) || fresh(widget.getAttribute(attribute)))) {
+              issued = true
+              disconnect()
+              break
             }
-          })
-          const timer = setTimeout(() => finish(false), ms)
-          observer.observe(document, {
-            subtree: true,
-            attributes: true,
-            attributeFilter: ["data-hcaptcha-response"],
-            attributeOldValue: true,
-          })
-        }),
-      { known: [...before], ms: Math.max(1, lifetimeMs) },
+          }
+        })
+        const timer = setTimeout(disconnect, ms)
+        observer.observe(document, {
+          subtree: true,
+          attributes: true,
+          attributeFilter: [attribute],
+          attributeOldValue: true,
+        })
+        return { issued: () => issued, disconnect }
+      },
+      { known: [...before], ms: Math.max(1, lifetimeMs), widgetSelector: WIDGET_FRAME },
     ),
-  ).then((seen) => {
-    if (seen === true) issued = true
-  })
+  )
   const check = async () =>
-    issued ||
+    (await attempt(async () => observation?.evaluate((state) => state.issued()))) ||
     (await isChecked(checkbox)) ||
     Boolean((await tokens())?.some((token) => token.length > 20 && !before.has(token)))
-  return async (waitMs = 0) => {
-    const until = Date.now() + waitMs
-    for (;;) {
-      if (await check()) return true
-      if (Date.now() >= until) return false
-      await sleep(Math.min(250, Math.max(1, until - Date.now())))
-    }
-  }
+  return Object.assign(
+    async (waitMs = 0) => {
+      const until = Date.now() + waitMs
+      for (;;) {
+        if (await check()) return true
+        if (Date.now() >= until) return false
+        await sleep(Math.min(250, Math.max(1, until - Date.now())))
+      }
+    },
+    {
+      dispose: async () => {
+        await attempt(async () => observation?.evaluate((state) => state.disconnect()))
+        await attempt(async () => observation?.dispose())
+      },
+    },
+  )
 }
 
 async function solveHcaptchaVision(

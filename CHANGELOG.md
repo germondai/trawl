@@ -146,9 +146,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Solve invisible hCaptcha widgets, which have no checkbox to click and open their challenge on their own.
 
-- Report an hCaptcha as solved when the site resets the widget in its callback and clears the token before the solver reads it.
+- Report an hCaptcha as solved when the site resets the widget in its callback and clears the token before the solver reads it, including checkbox auto-pass without vision. Ignore pre-existing attribute tokens and release the token observer after the operation (#326).
 
-- Stop waiting the whole request deadline for a Turnstile widget that never renders, including an empty hidden mount a site keeps for an on-demand prompt.
+- Bound discovery of empty hidden Turnstile mounts while retaining the complete discovery window for delayed rendering. Explicit GeeTest waits also cover widgets injected before their SDK is present (#326).
 
 - Resolve known npm advisories in the documentation/build toolchain with scoped dependency overrides and a tested Node Pre Gyp archive API migration.
 - Align Tauri API/CLI and Rust runtime at 2.13 with GTK 0.19 on Linux. Refresh Vue, Lenis and Lucide icons, and align the SDK/CLI bundler constraints.

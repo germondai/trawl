@@ -100,7 +100,7 @@ test("a rendered Turnstile widget keeps its full solving window", async () => {
   expect(await solveTurnstile(page, 30_000)).toBe(true)
 }, 30_000)
 
-test("an empty hidden Turnstile mount is skipped without waiting out the detection window", async () => {
+test("an empty hidden Turnstile mount respects the detection budget without attempting a solve", async () => {
   const page = {
     url: () => "https://example.com/owned-fixture",
     content: async () =>
@@ -109,6 +109,29 @@ test("an empty hidden Turnstile mount is skipped without waiting out the detecti
     evaluate: async (fn: unknown) => (String(fn).includes('"dormant"') ? "dormant" : undefined),
   } as unknown as Page
   const started = Date.now()
-  expect(await solvePageCaptchas(page, 60_000)).toEqual({ attempted: [], solved: [] })
-  expect(Date.now() - started).toBeLessThan(4000)
+  expect(await solvePageCaptchas(page, 600)).toEqual({ attempted: [], solved: [] })
+  expect(Date.now() - started).toBeLessThan(1500)
 })
+
+test.each([false, true])(
+  "a hidden mount can render later in the discovery window, awaited=%s",
+  async (awaited) => {
+    const started = Date.now()
+    const ready = () => Date.now() - started >= 2400
+    const page = {
+      url: () => "http://owned-fixture.invalid/page",
+      mainFrame: () => ({}),
+      content: async () => '<div hidden><div id="cf-turnstile"></div></div>',
+      frames: () => (ready() ? [{ url: () => "https://challenges.cloudflare.com/owned-fixture" }] : []),
+      evaluate: async (fn: unknown) => (String(fn).includes('"dormant"') ? "dormant" : undefined),
+      evaluateHandle: async () => ({
+        evaluate: async (read: any) => read({ verified: () => true, rendered: () => true, disconnect() {} }),
+        dispose: async () => {},
+      }),
+    } as unknown as Page
+    expect(
+      await solvePageCaptchas(page, 5000, undefined, undefined, undefined, 0, awaited ? ["turnstile"] : undefined),
+    ).toEqual({ attempted: ["turnstile"], solved: ["turnstile"] })
+  },
+  7000,
+)

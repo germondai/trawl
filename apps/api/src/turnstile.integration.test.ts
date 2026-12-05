@@ -36,6 +36,22 @@ describe.skipIf(process.env.TRAWL_TURNSTILE_TESTS !== "1")("embedded Turnstile l
         const url = new URL(request.url)
         const mode = url.pathname.slice(1)
         const delay = Number(url.searchParams.get("delay")) || 600
+        if (mode === "delayed-mount")
+          return new Response(
+            `<html><body><h1>Owned delayed widget fixture</h1><div class="cf-turnstile" hidden></div>
+            <p id="status">waiting</p><script>
+              setTimeout(() => {
+                const widget = document.querySelector('.cf-turnstile');
+                const field = document.createElement('input');
+                field.name = 'cf-turnstile-response';
+                field.value = 'owned-delayed-response-token';
+                widget.append(field);
+                widget.hidden = false;
+                document.querySelector('#status').textContent = 'solved';
+              }, ${delay});
+            </script></body></html>`,
+            { headers: { "content-type": "text/html" } },
+          )
         return new Response(
           `<html><body><h1>Owned widget fixture</h1>
           <div class="cf-turnstile"><input type="hidden" name="cf-turnstile-response"></div>
@@ -154,6 +170,32 @@ describe.skipIf(process.env.TRAWL_TURNSTILE_TESTS !== "1")("embedded Turnstile l
   }, 10000)
 
   for (const route of ["/scrape", "/v1"]) {
+    test(`${route} retains discovery of a delayed hidden widget`, async () => {
+      deps.minTier = 3
+      const response = await api.handle(
+        new Request(`http://localhost${route}`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            url: target("delayed-mount", 3000),
+            cmd: "request.get",
+            skipHttp: true,
+            solveEmbeddedCaptchas: true,
+            maxTier: 3,
+            maxTimeout: 8000,
+          }),
+        }),
+      )
+      const body = await response.json()
+      expect(response.status, JSON.stringify(body)).toBe(200)
+      if (route === "/scrape") {
+        expect(body.captchasSolved).toEqual(["turnstile"])
+        expect(body.html).toContain('id="status">solved')
+      } else {
+        expect(body.solution.response).toContain('id="status">solved')
+      }
+    }, 15000)
+
     test.each([2, 3] as const)(
       `${route} returns content after self-removal in Tier %s`,
       async (tier) => {
