@@ -18,6 +18,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Add `POST /sessions/:id/click`, `/type` and `/solveCaptchas` for kept pages. Click by selector, exact text or coordinates, type with real key events, then solve a CAPTCHA that only appears after the action. `awaitTypes` waits for named CAPTCHA types that are not in the page HTML yet.
+
+- Add `BROWSER_LOCALE`. `auto` takes the browser language from the egress IP like the timezone, so the two describe the same place; a language tag pins it.
+
+- Add `BROWSER_VIRTUAL_DISPLAY` to run the main pool behind a virtual display instead of headless. Headless browsers in the container expose no WebGL context. The main pool then serves headed requests as well, without a separate headed pool.
+
+- Add `BROWSER_OS` to pin every browser to one advertised operating system (`windows`, `macos` or `linux`) instead of rotating the installed profiles.
+
 - Add named CLI server profiles, a persistent default and per-command server selection with `--server` or `TRAWL_SERVER`.
 
 - Add interactive headless runtime installation, update and removal through the CLI. Automatic downloads verify the matching GitHub release archive before activation.
@@ -135,6 +143,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Keep tray instance selection in the background when the window is closed, and gray the tray logo while the local server is stopped. Center the stopped Overview in a full-height card and move smooth scrolling to the end of Application behavior.
 
 ### Fixed
+
+- Solve invisible hCaptcha widgets, which have no checkbox to click and open their challenge on their own.
+
+- Report an hCaptcha as solved when the site resets the widget in its callback and clears the token before the solver reads it, including checkbox auto-pass without vision. Ignore pre-existing attribute tokens and release the token observer after the operation (#326).
+
+- Bound discovery of empty hidden Turnstile mounts while retaining the complete discovery window for delayed rendering. Explicit GeeTest waits also cover widgets injected before their SDK is present (#326).
 
 - Resolve known npm advisories in the documentation/build toolchain with scoped dependency overrides and a tested Node Pre Gyp archive API migration.
 - Align Tauri API/CLI and Rust runtime at 2.13 with GTK 0.19 on Linux. Refresh Vue, Lenis and Lucide icons, and align the SDK/CLI bundler constraints.

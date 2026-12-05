@@ -406,6 +406,34 @@ export const settings: readonly Setting[] = [
     max: 2147483647,
   },
   {
+    name: "BROWSER_VIRTUAL_DISPLAY",
+    default: "false",
+    kind: "boolean",
+    description:
+      "Run the regular pool behind a virtual display instead of headless. Enables WebGL in the container and lets the regular pool serve headful requests; uses more memory per browser.",
+    group: "browser",
+    restart: true,
+  },
+  {
+    name: "BROWSER_OS",
+    default: "",
+    kind: "enum",
+    choices: ["windows", "macos", "linux"],
+    description:
+      "Pin every browser to one advertised operating system instead of rotating the installed profiles. Windows and macOS need an image built with CAMOUFOX_KEEP_SPOOFED_OS_FONTS=1.",
+    group: "browser",
+    restart: true,
+  },
+  {
+    name: "BROWSER_LOCALE",
+    default: "",
+    kind: "string",
+    description:
+      "Language the browsers report. Empty keeps each profile's default; auto takes the language of the egress IP's country, like the timezone; a language tag such as pt-BR pins it.",
+    group: "browser",
+    restart: true,
+  },
+  {
     name: "SCRAPE_MIN_TIER",
     default: "1",
     kind: "enum",

@@ -53,7 +53,7 @@ browserTests("hCaptcha with owned browser fixtures", () => {
   })
 
   async function fixture(
-    kind: "checkbox" | "click" | "drag" | "grid",
+    kind: "checkbox" | "checkbox-reset" | "click" | "drag" | "grid",
     accept = true,
     tileFails = false,
     delayPaint = false,
@@ -70,7 +70,7 @@ browserTests("hCaptcha with owned browser fixtures", () => {
     })
     process.env.VISION_URL = `http://127.0.0.1:${server.port}/vision`
     process.env.VISION_MODEL = "owned-fixture"
-    if (kind === "checkbox") {
+    if (kind === "checkbox" || kind === "checkbox-reset") {
       delete process.env.VISION_URL
       delete process.env.VISION_MODEL
     }
@@ -100,7 +100,7 @@ browserTests("hCaptcha with owned browser fixtures", () => {
       if (url.pathname === "/widget")
         body = `<!doctype html><button id="checkbox" aria-checked="false" style="width:40px;height:40px">Check</button><script>
         const checkbox = document.querySelector('#checkbox');
-        checkbox.onclick = () => ${kind === "checkbox" ? "checkbox.setAttribute('aria-checked','true')" : "parent.postMessage('challenge','*')"};
+        checkbox.onclick = () => ${kind === "checkbox" ? "checkbox.setAttribute('aria-checked','true')" : kind === "checkbox-reset" ? "parent.postMessage('token-reset','*')" : "parent.postMessage('challenge','*')"};
         onmessage = event => { if (event.data === 'solved') checkbox.setAttribute('aria-checked','true') };
       </script>`
       else if (url.pathname === "/challenge")
@@ -143,6 +143,13 @@ browserTests("hCaptcha with owned browser fixtures", () => {
         <iframe id="challenge" src="http://127.0.0.2:${server.port}/challenge?hcaptcha.com&frame=challenge" style="display:none;position:absolute;left:150px;top:1400px;width:500px;height:500px"></iframe>
         <textarea name="h-captcha-response"></textarea><script>
           onmessage = event => {
+            if(event.data === 'token-reset') {
+              const widget = document.querySelector('iframe');
+              widget.setAttribute('data-hcaptcha-response', 'owned-reset-response-token-123456');
+              widget.setAttribute('data-hcaptcha-response', '');
+              document.querySelector('textarea').value = '';
+              document.body.dataset.issued = 'true';
+            }
             if(event.data === 'challenge') document.querySelector('#challenge').style.display = 'block';
             if(event.data === 'solved') {
               document.querySelector('iframe').contentWindow.postMessage('solved','*');
@@ -163,6 +170,43 @@ browserTests("hCaptcha with owned browser fixtures", () => {
     expect(await solveHcaptcha(page, 10_000)).toBeTrue()
     expect(calls).toBe(0)
   }, 15_000)
+
+  test.each([false, true])(
+    "observes a synchronously cleared token only when fresh=%s and disconnects",
+    async (fresh) => {
+      const page = await fixture("checkbox-reset")
+      if (!fresh)
+        await page
+          .locator("iframe")
+          .first()
+          .evaluate((widget) => widget.setAttribute("data-hcaptcha-response", "owned-reset-response-token-123456"))
+      await page.evaluate(() => {
+        const state = window as unknown as { activeObservers: number }
+        state.activeObservers = 0
+        const NativeObserver = MutationObserver
+        window.MutationObserver = class extends NativeObserver {
+          private active = false
+          observe(...args: Parameters<MutationObserver["observe"]>) {
+            if (!this.active) state.activeObservers++
+            this.active = true
+            super.observe(...args)
+          }
+          disconnect() {
+            if (this.active) state.activeObservers--
+            this.active = false
+            super.disconnect()
+          }
+        }
+      })
+      expect(await solveHcaptcha(page, 10_000)).toBe(fresh)
+      expect(await page.locator("body").getAttribute("data-issued")).toBe("true")
+      expect(await page.locator("iframe").first().getAttribute("data-hcaptcha-response")).toBe("")
+      expect(await page.locator('textarea[name="h-captcha-response"]').inputValue()).toBe("")
+      expect(await page.evaluate(() => (window as unknown as { activeObservers: number }).activeObservers)).toBe(0)
+      expect(calls).toBe(0)
+    },
+    15_000,
+  )
 
   for (const kind of ["click", "drag", "grid"] as const) {
     test(`registers ${kind} input before verification`, async () => {

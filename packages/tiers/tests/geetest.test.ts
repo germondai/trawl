@@ -104,6 +104,27 @@ test("GeeTest SDK initialization retains a bounded wait for a visible widget", a
   expect(await hasGeetestSlide(page as never, 250)).toBe(false)
 })
 
+test("explicitly awaited GeeTest can appear after the initial page inspection", async () => {
+  const { solvePageCaptchas } = await import("../src/solvers")
+  let waited = false
+  const page = {
+    frames: () => [],
+    evaluate: async (fn: unknown) =>
+      String(fn).includes("initializing") ? { visible: false, initializing: false } : false,
+    waitForSelector: async (_selector: string, options: { timeout: number; state: string }) => {
+      expect(options.state).toBe("visible")
+      expect(options.timeout).toBeGreaterThan(0)
+      expect(options.timeout).toBeLessThanOrEqual(1000)
+      waited = true
+      return {}
+    },
+  }
+  const result = await solvePageCaptchas(page as never, 1000, undefined, undefined, undefined, 0, ["geetest"])
+  expect(waited).toBe(true)
+  expect(result.attempted).toContain("geetest-slide")
+  expect(result.solved).toEqual([])
+})
+
 test.each([false, true])(
   "GeeTest completes a browser-animated drag with transient geometry=%s",
   async (staleGeometry) => {

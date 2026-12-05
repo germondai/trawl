@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 import { Elysia } from "elysia"
 import { scrape } from "../../../packages/tiers/src/orchestrator"
+import { hasGeetestSlide } from "../../../packages/tiers/src/solvers/geetest"
 import { RequestBudget } from "../../../packages/tiers/src/utils/deadline"
 import { getDeps, getPool, initPool, shutdownPools } from "./deps"
 import { scrapeRoute } from "./routes/scrape"
@@ -38,6 +39,25 @@ describe.skipIf(process.env.TRAWL_BROWSER_SESSION_TESTS !== "1")("persistent bro
           return new Response("owned forbidden response")
         }
         if (path === "/slow") await Bun.sleep(2000)
+        if (path === "/interaction")
+          return new Response(
+            `<html><head><title>Owned interaction fixture</title></head><body>
+            <h1>Retained page</h1><p>${"Owned session interaction content. ".repeat(20)}</p>
+            <input id="field"><button id="show">Show widget</button><div id="pending" hidden></div>
+            <script>document.querySelector('#show').onclick = () => {
+              const widget = document.querySelector('#pending');
+              widget.className = 'cf-turnstile';
+              setTimeout(() => {
+                const field = document.createElement('input');
+                field.name = 'cf-turnstile-response';
+                field.value = 'owned-session-response-token';
+                widget.append(field);
+                widget.hidden = false;
+                document.body.dataset.ready = document.querySelector('#field').value;
+              }, 2400);
+            };</script></body></html>`,
+            { headers: { "content-type": "text/html" } },
+          )
         if (path === "/login" && request.method === "POST") {
           posts++
           expect(await request.text()).toBe("user=fixture")
@@ -182,6 +202,53 @@ describe.skipIf(process.env.TRAWL_BROWSER_SESSION_TESTS !== "1")("persistent bro
     expect(next.body.html).toContain('data-tab-storage="empty"')
     expect((await send("/sessions/small", undefined, "DELETE")).status).toBe(200)
   }, 65000)
+
+  test("kept-page click and type can be followed by an awaited delayed widget", async () => {
+    expect((await send("/sessions", { id: "interaction", keepPage: true })).status).toBe(201)
+    try {
+      const loaded = await send("/sessions/interaction/scrape", { url: url("/interaction"), maxTimeout: 15000 })
+      expect(loaded.status, JSON.stringify(loaded.body)).toBe(200)
+      expect((await send("/sessions/interaction/type", { selector: "#field", text: "owned input" })).status).toBe(200)
+      expect((await send("/sessions/interaction/click", { selector: "#show" })).status).toBe(200)
+      const result = await send("/sessions/interaction/solveCaptchas", { awaitTypes: ["turnstile"], maxTimeout: 6000 })
+      expect(result.status, JSON.stringify(result.body)).toBe(200)
+      expect(result.body).toEqual({ attempted: ["turnstile"], solved: ["turnstile"] })
+      const state = await send("/sessions/interaction/eval", { expression: "document.body.dataset.ready" })
+      expect(state.body.value).toBe("owned input")
+    } finally {
+      await send("/sessions/interaction", undefined, "DELETE")
+    }
+    await expectAvailableBrowser()
+  }, 25000)
+
+  test("an explicit widget wait observes delayed insertion and respects its timeout on a kept page", async () => {
+    expect((await send("/sessions", { id: "widget-wait", keepPage: true })).status).toBe(201)
+    const budget = new RequestBudget(10000)
+    try {
+      expect((await send("/sessions/widget-wait/scrape", { url: url("/account"), maxTimeout: 15000 })).status).toBe(200)
+      await getDeps().sessions?.use("widget-wait", "", budget, async (_handle, _context, _storage, page) => {
+        if (!page) throw new Error("Expected a retained fixture page")
+        await page.evaluate(() => {
+          setTimeout(() => {
+            const widget = document.createElement("div")
+            widget.className = "geetest_radar_tip"
+            widget.textContent = "Owned delayed widget"
+            document.body.append(widget)
+          }, 1000)
+        })
+        expect(await hasGeetestSlide(page, 200)).toBeFalse()
+        expect(await hasGeetestSlide(page, 3000, true)).toBeTrue()
+        await page.locator(".geetest_radar_tip").evaluate((widget) => widget.remove())
+        const started = Date.now()
+        expect(await hasGeetestSlide(page, 250, true)).toBeFalse()
+        expect(Date.now() - started).toBeLessThan(1500)
+      })
+    } finally {
+      budget.dispose()
+      await send("/sessions/widget-wait", undefined, "DELETE")
+    }
+    await expectAvailableBrowser()
+  }, 25000)
 
   test("FlareSolverr implicit creation, cookie import, screenshots and age rotation", async () => {
     const imported = await send("/v1", {
