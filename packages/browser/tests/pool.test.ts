@@ -79,6 +79,15 @@ describe("BrowserPool mode", () => {
     pool.release(first.id, first.lease)
     expect(pool.getStats().available).toBe(1)
   })
+
+  test("pins every browser to the requested operating system", async () => {
+    const { factory } = makeFactory()
+    const pool = createPool({ poolSize: 3, os: "windows", browserFactory: factory })
+    await pool.init()
+
+    const handles = await Promise.all([pool.acquire(), pool.acquire(), pool.acquire()])
+    expect(handles.map((handle) => handle.fingerprint.platform)).toEqual(["Win32", "Win32", "Win32"])
+  })
 })
 
 describe("BrowserPool recycling", () => {

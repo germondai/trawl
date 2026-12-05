@@ -15,9 +15,12 @@ import {
   BROWSER_GEOIP_IP,
   BROWSER_HARDWARE_CONCURRENCY,
   BROWSER_IDLE_TIMEOUT_MS,
+  BROWSER_LOCALE,
   BROWSER_MAX_CONTENT_PROCESSES,
+  BROWSER_OS,
   BROWSER_SESSION_MAX_ENTRIES,
   BROWSER_SESSION_TTL_SECONDS,
+  BROWSER_VIRTUAL_DISPLAY,
   CLOSE_TIMEOUT_MS,
   DNS_RESOLVER,
   DNS_SERVERS,
@@ -304,6 +307,9 @@ export const initPool = async ({
     blockAds: BROWSER_BLOCK_ADS,
     hardwareConcurrency: BROWSER_HARDWARE_CONCURRENCY,
     geoipIp: BROWSER_GEOIP_IP,
+    locale: BROWSER_LOCALE,
+    os: BROWSER_OS,
+    virtualDisplay: BROWSER_VIRTUAL_DISPLAY,
     stallAfterMs: STALL_TIMEOUT_MS,
     closeTimeoutMs: CLOSE_TIMEOUT_MS,
     drainTimeoutMs: SHUTDOWN_DRAIN_MS,
@@ -324,6 +330,8 @@ export const initPool = async ({
       blockAds: BROWSER_BLOCK_ADS,
       hardwareConcurrency: BROWSER_HARDWARE_CONCURRENCY,
       geoipIp: BROWSER_GEOIP_IP,
+      locale: BROWSER_LOCALE,
+      os: BROWSER_OS,
       virtualDisplay: true,
       label: "pool:headful",
       stallAfterMs: STALL_TIMEOUT_MS,
@@ -379,8 +387,12 @@ export const getDeps = (): OrchestratorDeps => {
     directNetworkProxy,
     acquireBrowser: async (d: string, budgetMs?: number, options?: AcquireOptions) => {
       if (options?.headful) {
-        const headful = state.headfulPool
-        if (!headful) throw new Error("Headed browsing requires BROWSER_HEADFUL_POOL_SIZE greater than 0")
+        // A main pool behind a virtual display is itself headful.
+        const headful = state.headfulPool ?? (BROWSER_VIRTUAL_DISPLAY ? p : undefined)
+        if (!headful)
+          throw new Error(
+            "Headed browsing requires BROWSER_HEADFUL_POOL_SIZE greater than 0 or BROWSER_VIRTUAL_DISPLAY",
+          )
         const handle = await headful.acquire(d, budgetMs, options?.signal, options?.browserId)
         handleOwners.set(handle, headful)
         return handle
