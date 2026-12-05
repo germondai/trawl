@@ -1,4 +1,5 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
+import { runInNewContext } from "node:vm"
 import { type Fetch, type ScrapeResponse, Trawl, TrawlError } from "../src/index"
 
 const page: ScrapeResponse = {
@@ -12,6 +13,8 @@ const page: ScrapeResponse = {
   timings: [{ tier: 1, status: "success", durationMs: 1 }],
   totalMs: 1,
 }
+
+const pool = { total: 1, available: 1, busy: 0, stalled: 0, live: 1, restarts: 0, avgRestarts: 0 }
 
 function fixture(handler: (request: Request) => Response | Promise<Response>) {
   const requests: Request[] = []
@@ -227,10 +230,12 @@ describe("TRAWL client", () => {
     { error: "Scrape deadline exceeded", timings: [{ tier: 3, status: "timeout", durationMs: 10 }] },
     { status: "error", message: "Browser pool saturated", solution: { status: 0 } },
   ])("preserves API error envelopes without retrying", async (body) => {
-    const { client, requests } = fixture(() => Response.json(body, { status: 429, headers: { "retry-after": "2" } }))
+    const { client, requests } = fixture(() =>
+      Response.json(body, { status: 429, headers: { "retry-after": "2", "x-trawl-request-id": "owned-request" } }),
+    )
     const error = await client.scrape({ url: page.url }).catch((error: unknown) => error)
     expect(error).toBeInstanceOf(TrawlError)
-    expect(error).toMatchObject({ kind: "api", status: 429, retryAfter: "2", data: body })
+    expect(error).toMatchObject({ kind: "api", status: 429, retryAfter: "2", requestId: "owned-request", data: body })
     expect(requests).toHaveLength(1)
   })
 
@@ -280,6 +285,22 @@ describe("TRAWL client", () => {
     expect(String(error)).not.toContain("owned-secret")
   })
 
+  test("preserves text HTTP failures and drops prototype keys from JSON errors", async () => {
+    const text = "<html>Gateway unavailable</html>"
+    const gateway = fixture(() => new Response(text, { status: 502 })).client
+    await expect(gateway.info()).rejects.toMatchObject({ kind: "api", status: 502, data: text })
+    const client = fixture(
+      () =>
+        new Response('{"error":"Blocked","__proto__":{"polluted":true},"constructor":{"prototype":{}}}', {
+          status: 503,
+        }),
+    ).client
+    const error = await client.info().catch((error: unknown) => error)
+    expect(error).toMatchObject({ kind: "api", status: 503, data: { error: "Blocked" } })
+    expect(Object.hasOwn((error as TrawlError).data as object, "__proto__")).toBe(false)
+    expect(Object.hasOwn((error as TrawlError).data as object, "constructor")).toBe(false)
+  })
+
   test("validates optional solver outcomes on successful scrape timings", async () => {
     const timing = { ...page.timings[0], captchas: [{ kind: "altcha", outcome: "solved" as const }] }
     let timings: unknown[] = [timing]
@@ -290,7 +311,6 @@ describe("TRAWL client", () => {
   })
 
   test("supports info, readiness and stats responses", async () => {
-    const pool = { total: 1, available: 1, busy: 0, stalled: 0, live: 1, restarts: 0, avgRestarts: 0 }
     const { client } = fixture((request) => {
       if (request.url.endsWith("/health")) return Response.json({ status: "ok", uptime: 1, pool })
       if (request.url.endsWith("/stats")) return Response.json({ browsers: 1, ...pool, headful: null })
@@ -312,7 +332,7 @@ describe("TRAWL client", () => {
       lookups: { hit: 1, miss: 0, error: 0 },
       writes: { ok: 0, error: 0 },
     }
-    let body = { status: "ok", uptime: 1, pool: {}, cache }
+    let body = { status: "ok", uptime: 1, pool, cache }
     const { client } = fixture(() => Response.json(body))
     expect((await client.health()).cache).toEqual(cache)
     body = { ...body, cache: { ...cache, connectFailures: -1 } }
@@ -398,6 +418,125 @@ describe("TRAWL client", () => {
     }
   })
 
+  test.each(["connect", "body"])("deadlines bound a custom fetch that ignores abort during %s", async (stage) => {
+    let cancelled = false
+    const client = new Trawl({
+      fetch: async () => {
+        if (stage === "connect") return new Promise<Response>(() => {})
+        return new Response(
+          new ReadableStream({
+            pull() {
+              return new Promise(() => {})
+            },
+            cancel() {
+              cancelled = true
+              return new Promise(() => {})
+            },
+          }),
+        )
+      },
+    })
+    const started = performance.now()
+    await expect(client.info({ timeoutMs: 20 })).rejects.toMatchObject({ kind: "timeout" })
+    expect(performance.now() - started).toBeLessThan(500)
+    expect(cancelled).toBe(stage === "body")
+  })
+
+  test("caller abort stops an uncooperative fetch without cancelling a concurrent successful request", async () => {
+    const abort = new AbortController()
+    const signals: AbortSignal[] = []
+    const client = new Trawl({
+      fetch: async (_input, init) => {
+        if (init?.signal) signals.push(init.signal)
+        if (signals.length === 1) return new Promise<Response>(() => {})
+        return Response.json(page)
+      },
+    })
+    const pending = client.scrape({ url: page.url }, { signal: abort.signal })
+    expect(await client.scrape({ url: page.url })).toEqual(page)
+    abort.abort()
+    await expect(pending).rejects.toMatchObject({ kind: "aborted" })
+    expect(signals[0]?.aborted).toBe(true)
+    expect(signals[1]?.aborted).toBe(false)
+  })
+
+  test("cancels a response delivered by custom fetch after its deadline", async () => {
+    let deliver: (response: Response) => void = () => {}
+    let cancelled = false
+    const client = new Trawl({ fetch: () => new Promise<Response>((resolve) => (deliver = resolve)) })
+    await expect(client.info({ timeoutMs: 20 })).rejects.toMatchObject({ kind: "timeout" })
+    deliver(
+      new Response(
+        new ReadableStream({
+          cancel() {
+            cancelled = true
+            return new Promise(() => {})
+          },
+        }),
+      ),
+    )
+    await Bun.sleep(0)
+    expect(cancelled).toBe(true)
+  })
+
+  test.each([undefined, "1", "65"])("bounds JSON bytes even with content-length %s", async (length) => {
+    let cancelled = false
+    let reads = 0
+    const client = new Trawl({
+      maxResponseBytes: 64,
+      fetch: async () =>
+        new Response(
+          new ReadableStream(
+            {
+              pull(controller) {
+                reads++
+                controller.enqueue(new Uint8Array(65))
+              },
+              cancel() {
+                cancelled = true
+              },
+            },
+            { highWaterMark: 0 },
+          ),
+          { headers: length === undefined ? {} : { "content-length": length } },
+        ),
+    })
+    await expect(client.info()).rejects.toMatchObject({ kind: "protocol" })
+    expect(reads).toBe(length === "65" ? 0 : 1)
+    expect(cancelled).toBe(true)
+  })
+
+  test("JSON limits count UTF-8 bytes and allow a per-request override", async () => {
+    const result = { ...page, html: "<p>žluťoučký 🚀</p>" }
+    const body = JSON.stringify(result)
+    const maximum = new TextEncoder().encode(body).byteLength
+    const client = new Trawl({ maxResponseBytes: maximum - 1, fetch: async () => new Response(body) })
+    await expect(client.scrape({ url: page.url })).rejects.toMatchObject({ kind: "protocol" })
+    expect(await client.scrape({ url: page.url }, { maxResponseBytes: maximum })).toEqual(result)
+    for (const maxResponseBytes of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 2_147_483_648])
+      expect(() => new Trawl({ maxResponseBytes })).toThrow("maxResponseBytes")
+    await expect(client.info({ maxResponseBytes: 0 })).rejects.toThrow("maxResponseBytes")
+  })
+
+  test("accepts response bytes from another JavaScript realm", async () => {
+    const bytes = runInNewContext("new Uint8Array(input)", {
+      input: Array.from(new TextEncoder().encode(JSON.stringify(page))),
+    })
+    expect(bytes instanceof Uint8Array).toBe(false)
+    const client = new Trawl({
+      fetch: async () =>
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue(bytes)
+              controller.close()
+            },
+          }),
+        ),
+    })
+    expect(await client.scrape({ url: page.url })).toEqual(page)
+  })
+
   test("validates connection deadlines and allows a request override", async () => {
     for (const timeoutMs of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, 2_147_483_648])
       expect(() => new Trawl({ timeoutMs })).toThrow("timeoutMs")
@@ -405,6 +544,33 @@ describe("TRAWL client", () => {
     await expect(client.scrape({ url: page.url }, { timeoutMs: 0 })).rejects.toThrow("timeoutMs")
     expect(requests).toHaveLength(0)
     expect(await client.scrape({ url: page.url }, { timeoutMs: 1000 })).toEqual(page)
+  })
+
+  test("repeated reads release caller cancellation listeners and response reader locks", async () => {
+    const controller = new AbortController()
+    const added = spyOn(controller.signal, "addEventListener")
+    const removed = spyOn(controller.signal, "removeEventListener")
+    const bodies: ReadableStream<Uint8Array>[] = []
+    const client = new Trawl({
+      fetch: async () => {
+        const response = Response.json(page)
+        if (!response.body) throw new Error("Owned JSON response has no body")
+        bodies.push(response.body)
+        return response
+      },
+    })
+    try {
+      for (let index = 0; index < 32; index++)
+        await client.scrape({ url: page.url }, { signal: controller.signal, timeoutMs: 1000 })
+      expect(new Set(removed.mock.calls.map((call) => call[1]))).toEqual(
+        new Set(added.mock.calls.map((call) => call[1])),
+      )
+      expect(added).toHaveBeenCalledTimes(32)
+      expect(bodies.every((body) => !body.locked)).toBe(true)
+    } finally {
+      added.mockRestore()
+      removed.mockRestore()
+    }
   })
 
   test.each(["ftp://host", "https://user:password@host", "https://host/?key=secret", "//other.example"])(

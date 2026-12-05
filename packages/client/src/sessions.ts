@@ -3,10 +3,14 @@ import type {
   Cookie,
   CreateBrowserSession,
   ScrapeResponse,
+  SessionClickRequest,
   SessionCloseResponse,
   SessionCookiesResponse,
   SessionEvalResponse,
   SessionListResponse,
+  SessionSolveCaptchasRequest,
+  SessionSolveCaptchasResponse,
+  SessionTypeRequest,
 } from "../../types/src/api"
 import type { RequestCaptures } from "../../types/src/artifacts"
 import type { SessionActivity, SessionActivityPage } from "../../types/src/observability"
@@ -129,6 +133,41 @@ export class Sessions {
     return response.cookies
   }
 
+  async click(id: string, options: SessionClickRequest, request: RequestOptions = {}): Promise<void> {
+    await this.#transport.request(
+      `${sessionPath(id)}/click`,
+      { ...request, method: "POST", body: options },
+      (value): value is SessionCloseResponse => isRecord(value) && value.status === "ok",
+    )
+  }
+
+  async type(id: string, options: SessionTypeRequest, request: RequestOptions = {}): Promise<void> {
+    await this.#transport.request(
+      `${sessionPath(id)}/type`,
+      { ...request, method: "POST", body: options },
+      (value): value is SessionCloseResponse => isRecord(value) && value.status === "ok",
+    )
+  }
+
+  async solveCaptchas(
+    id: string,
+    options: SessionSolveCaptchasRequest = {},
+    request: RequestOptions = {},
+  ): Promise<SessionSolveCaptchasResponse> {
+    return this.#transport.request(
+      `${sessionPath(id)}/solveCaptchas`,
+      { ...request, method: "POST", body: options },
+      (value): value is SessionSolveCaptchasResponse =>
+        isRecord(value) &&
+        [value.attempted, value.solved].every(
+          (items) =>
+            Array.isArray(items) &&
+            items.length <= 64 &&
+            items.every((item) => typeof item === "string" && item.length <= 256),
+        ),
+    )
+  }
+
   async destroy(id: string, options: RequestOptions = {}): Promise<void> {
     await this.#transport.request(
       sessionPath(id),
@@ -159,6 +198,21 @@ export class TrawlSession {
 
   cookies(options?: RequestOptions): Promise<Cookie[]> {
     return this.#sessions.cookies(this.id, options)
+  }
+
+  click(options: SessionClickRequest, request?: RequestOptions): Promise<void> {
+    return this.#sessions.click(this.id, options, request)
+  }
+
+  type(options: SessionTypeRequest, request?: RequestOptions): Promise<void> {
+    return this.#sessions.type(this.id, options, request)
+  }
+
+  solveCaptchas(
+    options?: SessionSolveCaptchasRequest,
+    request?: RequestOptions,
+  ): Promise<SessionSolveCaptchasResponse> {
+    return this.#sessions.solveCaptchas(this.id, options, request)
   }
 
   close(options?: RequestOptions): Promise<void> {

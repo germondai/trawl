@@ -1,5 +1,5 @@
 import type { BlockedEvidence, TierResult, WafDetection } from "../../types/src/api"
-import { isRecord, isWafDetection } from "./responses"
+import { isBlockedEvidence, isRecord, isTierResult, isWafDetection } from "./responses"
 import type { TrawlErrorKind } from "./types"
 
 export interface TrawlErrorDetails {
@@ -30,9 +30,7 @@ export class TrawlError extends Error {
     this.requestId = details.requestId
     const data = isRecord(details.data) ? details.data : undefined
     this.waf = isWafDetection(data?.waf) ? data.waf : undefined
-    this.timings = Array.isArray(data?.timings) ? (data.timings as TierResult[]) : undefined
-    this.blockedEvidence = isRecord(data?.blockedEvidence)
-      ? (data.blockedEvidence as unknown as BlockedEvidence)
-      : undefined
+    this.timings = Array.isArray(data?.timings) && data.timings.every(isTierResult) ? data.timings : undefined
+    this.blockedEvidence = isBlockedEvidence(data?.blockedEvidence) ? data.blockedEvidence : undefined
   }
 }

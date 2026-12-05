@@ -198,7 +198,7 @@ test("streams over real HTTP with header auth, replay cursors and cleanup on ear
   }
 })
 
-test("idle deadlines cancel a stalled stream without using a whole-response timeout", async () => {
+test("idle deadlines do not wait for an uncooperative stream cancellation", async () => {
   let cancelled = false
   const client = new Trawl({
     fetch: async () =>
@@ -206,13 +206,16 @@ test("idle deadlines cancel a stalled stream without using a whole-response time
         new ReadableStream({
           cancel() {
             cancelled = true
+            return new Promise(() => {})
           },
         }),
         { headers: { "content-type": "text/event-stream" } },
       ),
   })
   const events = client.logs.events({ idleTimeoutMs: 10 })
+  const started = performance.now()
   await expect(events.next()).rejects.toMatchObject({ kind: "timeout" })
+  expect(performance.now() - started).toBeLessThan(500)
   expect(cancelled).toBe(true)
 })
 
@@ -225,6 +228,9 @@ test("external cancellation tears down a pending stream read", async () => {
           start(controller) {
             controller.enqueue(encode(frame))
           },
+          cancel() {
+            return new Promise(() => {})
+          },
         }),
         { headers: { "content-type": "text/event-stream" } },
       ),
@@ -234,6 +240,130 @@ test("external cancellation tears down a pending stream read", async () => {
   const pending = events.next()
   abort.abort()
   await expect(pending).rejects.toMatchObject({ kind: "aborted" })
+})
+
+test("early stream return does not wait forever for source cancellation", async () => {
+  let cancelled = false
+  const client = new Trawl({
+    fetch: async () =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(encode(frame))
+          },
+          cancel() {
+            cancelled = true
+            return new Promise(() => {})
+          },
+        }),
+        { headers: { "content-type": "text/event-stream" } },
+      ),
+  })
+  const events = client.logs.events()
+  expect((await events.next()).value).toMatchObject({ type: "entry" })
+  const started = performance.now()
+  await expect(events.return(undefined)).resolves.toMatchObject({ done: true })
+  expect(performance.now() - started).toBeLessThan(500)
+  expect(cancelled).toBe(true)
+})
+
+test("caller abort cancels the source while the consumer is paused after an event", async () => {
+  let cancelled = false
+  const abort = new AbortController()
+  const client = new Trawl({
+    fetch: async () =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(encode(frame))
+          },
+          cancel() {
+            cancelled = true
+            return new Promise(() => {})
+          },
+        }),
+        { headers: { "content-type": "text/event-stream" } },
+      ),
+  })
+  const events = client.logs.events({ signal: abort.signal })
+  await events.next()
+  abort.abort()
+  expect(cancelled).toBe(true)
+  await expect(events.next()).rejects.toMatchObject({ kind: "aborted" })
+})
+
+test("stream connection deadlines bound a custom fetch that ignores abort", async () => {
+  const client = new Trawl({ fetch: () => new Promise<Response>(() => {}) })
+  const started = performance.now()
+  await expect(client.logs.events({ connectTimeoutMs: 20 }).next()).rejects.toMatchObject({ kind: "timeout" })
+  expect(performance.now() - started).toBeLessThan(500)
+})
+
+test.each(["empty", "heartbeat"])("eager %s chunks allow deadlines and caller cancellation to run", async (kind) => {
+  let cancelled = false
+  const abort = new AbortController()
+  const client = new Trawl({
+    fetch: async () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          pull(controller) {
+            controller.enqueue(kind === "empty" ? new Uint8Array(0) : encode(": heartbeat\n\n"))
+          },
+          cancel() {
+            cancelled = true
+          },
+        }),
+        { headers: { "content-type": "text/event-stream" } },
+      ),
+  })
+  const timer = kind === "heartbeat" ? setTimeout(() => abort.abort(), 20) : undefined
+  const started = performance.now()
+  try {
+    await expect(
+      client.logs.events({ idleTimeoutMs: kind === "empty" ? 20 : 1000, signal: abort.signal }).next(),
+    ).rejects.toMatchObject({ kind: kind === "empty" ? "timeout" : "aborted" })
+    expect(performance.now() - started).toBeLessThan(500)
+    expect(cancelled).toBe(true)
+  } finally {
+    clearTimeout(timer)
+  }
+})
+
+test("idle deadlines pause while the consumer handles an event", async () => {
+  let source: ReadableStreamDefaultController<Uint8Array> | undefined
+  const client = new Trawl({
+    fetch: async () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            source = controller
+            controller.enqueue(encode(frame))
+          },
+        }),
+        { headers: { "content-type": "text/event-stream" } },
+      ),
+  })
+  const events = client.logs.events({ idleTimeoutMs: 10 })
+  expect((await events.next()).value).toMatchObject({ type: "entry" })
+  await Bun.sleep(30)
+  source?.enqueue(encode(frame))
+  expect((await events.next()).value).toMatchObject({ type: "entry" })
+  await events.return(undefined)
+})
+
+test("stream chunks must contain bytes", async () => {
+  const client = new Trawl({
+    fetch: async () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue("not bytes" as unknown as Uint8Array)
+          },
+        }),
+        { headers: { "content-type": "text/event-stream" } },
+      ),
+  })
+  await expect(client.logs.events().next()).rejects.toMatchObject({ kind: "protocol" })
 })
 
 test.each([

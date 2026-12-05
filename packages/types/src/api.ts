@@ -236,8 +236,8 @@ export interface ScrapeResponse {
   captchasSolved?: string[] // captcha types solved during this request (e.g. ['turnstile', 'recaptcha-v2'])
   captchaDiagnostics?: { kind: string; status: string }[]
   proxyUsed?: boolean // true if the winning tier routed through a proxy
-  // JSON representation of the navigation bytes returned by the native API.
-  body?: Record<string, number>
+  // Bun Uint8Array JSON uses numeric keys; browser Buffer JSON uses type/data.
+  body?: Record<string, number> | { type: "Buffer"; data: number[] }
   // Upstream response headers (lowercased keys), preserved verbatim so the proxy
   // can forward Set-Cookie, Content-Disposition, Content-Range, cache validators, etc.
   responseHeaders?: Record<string, string>
@@ -376,6 +376,41 @@ export interface CreateBrowserSession {
 export interface SessionEvalRequest {
   expression: string
   maxTimeout?: number
+}
+
+export type SessionClickRequest = (
+  | { selector: string; text?: never; x?: never; y?: never }
+  | { text: string; selector?: never; x?: never; y?: never }
+  | { x: number; y: number; selector?: never; text?: never }
+) & { maxTimeout?: number }
+
+export interface SessionTypeRequest {
+  selector: string
+  text: string
+  maxTimeout?: number
+}
+
+export const CAPTCHA_TYPES = [
+  "turnstile",
+  "recaptcha",
+  "hcaptcha",
+  "geetest",
+  "altcha",
+  "friendly-captcha",
+  "cap",
+  "shumei",
+  "baxia-nc",
+] as const
+export type CaptchaType = (typeof CAPTCHA_TYPES)[number]
+
+export interface SessionSolveCaptchasRequest {
+  awaitTypes?: CaptchaType[]
+  maxTimeout?: number
+}
+
+export interface SessionSolveCaptchasResponse {
+  attempted: string[]
+  solved: string[]
 }
 
 export interface ServerInfoResponse {

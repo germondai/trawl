@@ -18,6 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Complete SDK session interaction methods with shared request types and configurable JSON response budgets.
+
+- Add a local SDK walkthrough with asserted API responses, HTML/JSON reports, screenshots, session cleanup and explicit HTTP-only skips.
+
 - Add `POST /sessions/:id/click`, `/type` and `/solveCaptchas` for kept pages. Click by selector, exact text or coordinates, type with real key events, then solve a CAPTCHA that only appears after the action. `awaitTypes` waits for named CAPTCHA types that are not in the page HTML yet.
 
 - Add `BROWSER_LOCALE`. `auto` takes the browser language from the egress IP like the timezone, so the two describe the same place; a language tag pins it.
@@ -144,6 +148,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Bound SDK cancellation and stream cleanup, validate nested response metadata, and accept documented navigation bytes and cross-realm byte streams.
 - Return validation errors for malformed or non-HTTP target URLs before running native or FlareSolverr requests.
 
 - Solve invisible hCaptcha widgets, which have no checkbox to click and open their challenge on their own.

@@ -1,3 +1,4 @@
+import { CAPTCHA_TYPES, type CaptchaType } from "@trawl/types"
 import { sleep } from "../utils/deadline"
 // Solve embedded widgets after interstitial resolution. Built-in solvers run
 // first; an explicitly configured external solver can handle remaining widgets.
@@ -29,18 +30,7 @@ export interface SolveResult {
   solved: string[]
 }
 
-export const CAPTCHA_TYPES = [
-  "turnstile",
-  "recaptcha",
-  "hcaptcha",
-  "geetest",
-  "altcha",
-  "friendly-captcha",
-  "cap",
-  "shumei",
-  "baxia-nc",
-] as const
-export type CaptchaType = (typeof CAPTCHA_TYPES)[number]
+export { CAPTCHA_TYPES, type CaptchaType }
 
 const AWAITED_DETECT_MS = 15_000
 
