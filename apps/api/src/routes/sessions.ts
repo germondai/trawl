@@ -1,11 +1,46 @@
 import { PoolExhaustedError } from "@trawl/browser"
-import { normalizeProxy, RequestBudget, RequestValidationError, validateSessionId } from "@trawl/tiers"
+import {
+  CAPTCHA_TYPES,
+  type CaptchaType,
+  normalizeProxy,
+  RequestBudget,
+  RequestValidationError,
+  validateSessionId,
+} from "@trawl/tiers"
 import type { CreateBrowserSession, SessionEvalRequest } from "@trawl/types"
 import { Elysia } from "elysia"
 import { captures } from "../captures"
 import { getDeps, getPool } from "../deps"
 import { metrics } from "../metrics"
 import { recordSessionEval } from "../sessionActivity"
+
+function objectBody(body: unknown): Record<string, unknown> {
+  if (typeof body !== "object" || body === null || Array.isArray(body))
+    throw new RequestValidationError("Request body must be a JSON object", 400)
+  return body as Record<string, unknown>
+}
+
+function maxTimeout(body: unknown): number | undefined {
+  const value = (body as { maxTimeout?: unknown }).maxTimeout
+  if (value === undefined) return undefined
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 1)
+    throw new RequestValidationError("maxTimeout must be a positive number", 400)
+  return value
+}
+
+function optionalText(value: unknown, name: string): string | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== "string" || !value.trim())
+    throw new RequestValidationError(`${name} must be a non-empty string`, 400)
+  return value
+}
+
+function optionalCoordinate(value: unknown, name: string): number | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0)
+    throw new RequestValidationError(`${name} must be a non-negative number`, 400)
+  return value
+}
 
 export function sessionsRoute(deps = getDeps, poolReady: () => unknown = getPool) {
   const sessions = () => {
@@ -84,6 +119,53 @@ export function sessionsRoute(deps = getDeps, poolReady: () => unknown = getPool
       const budget = new RequestBudget(deps().defaultMaxTimeout ?? 60_000)
       try {
         return { cookies: await sessions().cookies(params.id, budget) }
+      } finally {
+        budget.dispose()
+      }
+    })
+    .post("/sessions/:id/click", async ({ params, body }) => {
+      const input = objectBody(body) as { selector?: unknown; text?: unknown; x?: unknown; y?: unknown }
+      const target = {
+        selector: optionalText(input.selector, "selector"),
+        text: optionalText(input.text, "text"),
+        x: optionalCoordinate(input.x, "x"),
+        y: optionalCoordinate(input.y, "y"),
+      }
+      if (!target.selector && !target.text && (target.x === undefined || target.y === undefined))
+        throw new RequestValidationError("click requires selector, text, or x/y coordinates", 400)
+      const budget = new RequestBudget(maxTimeout(body) ?? deps().defaultMaxTimeout ?? 30_000)
+      try {
+        await sessions().click(params.id, budget, target)
+        return { status: "ok" }
+      } finally {
+        budget.dispose()
+      }
+    })
+    .post("/sessions/:id/type", async ({ params, body }) => {
+      const input = objectBody(body) as { selector?: unknown; text?: unknown }
+      const selector = optionalText(input.selector, "selector")
+      if (!selector) throw new RequestValidationError("selector must be a non-empty string", 400)
+      if (typeof input.text !== "string") throw new RequestValidationError("text must be a string", 400)
+      const budget = new RequestBudget(maxTimeout(body) ?? deps().defaultMaxTimeout ?? 30_000)
+      try {
+        await sessions().type(params.id, budget, selector, input.text)
+        return { status: "ok" }
+      } finally {
+        budget.dispose()
+      }
+    })
+    .post("/sessions/:id/solveCaptchas", async ({ params, body }) => {
+      const input = (body === undefined ? {} : objectBody(body)) as { awaitTypes?: unknown }
+      const known = CAPTCHA_TYPES as readonly unknown[]
+      if (
+        input.awaitTypes !== undefined &&
+        (!Array.isArray(input.awaitTypes) || !input.awaitTypes.every((type) => known.includes(type)))
+      )
+        throw new RequestValidationError(`awaitTypes must be an array of: ${CAPTCHA_TYPES.join(", ")}`, 400)
+      const budget = new RequestBudget(maxTimeout(input) ?? deps().defaultMaxTimeout ?? 180_000)
+      try {
+        const result = await sessions().solveCaptchas(params.id, budget, input.awaitTypes as CaptchaType[] | undefined)
+        return { attempted: result.attempted, solved: result.solved }
       } finally {
         budget.dispose()
       }

@@ -2,8 +2,9 @@ import { type BrowserHandle, closeTemporaryContext, newFreshContext } from "@tra
 import type { BrowserSession, Cookie, CreateBrowserSession } from "@trawl/types"
 import type { Page } from "patchright"
 import type { AcquireOptions } from "./orchestrator"
+import { type CaptchaType, type SolveResult, solvePageCaptchas } from "./solvers"
 import { toCookies } from "./utils/cookies"
-import { RequestBudget } from "./utils/deadline"
+import { RequestBudget, sleep } from "./utils/deadline"
 import { RequestValidationError } from "./utils/sanitize"
 
 type Context = Awaited<ReturnType<typeof newFreshContext>>
@@ -214,6 +215,52 @@ export class BrowserSessions {
 
   async cookies(id: string, budget: RequestBudget): Promise<Cookie[]> {
     return this.use(id, "", budget, async (_handle, context) => toCookies(await context.cookies()))
+  }
+
+  async solveCaptchas(id: string, budget: RequestBudget, awaitTypes?: CaptchaType[]): Promise<SolveResult> {
+    if (!this.require(id).options.keepPage)
+      throw new RequestValidationError("Session does not retain a page; create it with keepPage", 400)
+    return this.use(id, "", budget, async (_handle, _context, _storage, page) => {
+      if (!page) throw new RequestValidationError("Session page is unavailable", 410)
+      return solvePageCaptchas(page, budget.remaining(), budget.signal, undefined, undefined, 0, awaitTypes)
+    })
+  }
+
+  async click(
+    id: string,
+    budget: RequestBudget,
+    options: { selector?: string; text?: string; x?: number; y?: number },
+  ): Promise<void> {
+    if (!this.require(id).options.keepPage)
+      throw new RequestValidationError("Session does not retain a page; create it with keepPage", 400)
+    return this.use(id, "", budget, async (_handle, _context, _storage, page) => {
+      if (!page) throw new RequestValidationError("Session page is unavailable", 410)
+      if (options.selector) {
+        await page.click(options.selector, { timeout: budget.remaining() })
+      } else if (options.text) {
+        await page.getByText(options.text, { exact: true }).click({ timeout: budget.remaining() })
+      } else if (options.x !== undefined && options.y !== undefined) {
+        await page.mouse.click(options.x, options.y)
+      }
+    })
+  }
+
+  async type(id: string, budget: RequestBudget, selector: string, text: string): Promise<void> {
+    if (!this.require(id).options.keepPage)
+      throw new RequestValidationError("Session does not retain a page; create it with keepPage", 400)
+    return this.use(id, "", budget, async (_handle, _context, _storage, page) => {
+      if (!page) throw new RequestValidationError("Session page is unavailable", 410)
+      const field = page.locator(selector)
+      await field.click({ timeout: budget.remaining() })
+      await field.fill("", { timeout: budget.remaining() })
+      // Real key events, one character at a time; a field filled in one step fires none.
+      const characters = [...text]
+      for (const [index, character] of characters.entries()) {
+        await page.keyboard.type(character)
+        const share = budget.remaining() / (2 * (characters.length - index))
+        await sleep(Math.max(0, Math.min(40 + Math.random() * 110, share)), budget.signal)
+      }
+    })
   }
 
   async use<T>(
