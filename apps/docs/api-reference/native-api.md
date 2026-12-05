@@ -516,7 +516,7 @@ HTTP status codes:
 | Code | Meaning                                                              |
 | ---- | -------------------------------------------------------------------- |
 | 200  | `tier` succeeded                                                     |
-| 400  | Malformed request body                                               |
+| 400  | Malformed request body or target URL (absolute HTTP(S) URL required)   |
 | 429  | Pool exhausted - all browsers busy past `BROWSER_ACQUIRE_TIMEOUT_MS` |
 | 503  | Browser pool initializing                                            |
 | 500  | Internal error                                                       |

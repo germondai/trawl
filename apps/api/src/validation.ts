@@ -21,6 +21,14 @@ function requireUrl(req: RequestRecord): void {
   if (typeof req.url !== "string" || req.url.trim().length === 0) {
     throw new RequestValidationError("url must be a non-empty string", 400)
   }
+  let url: URL
+  try {
+    url = new URL(req.url)
+  } catch {
+    throw new RequestValidationError("url must be an absolute HTTP(S) URL", 400)
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:")
+    throw new RequestValidationError("url must be an absolute HTTP(S) URL", 400)
 }
 
 export function requestUrl(body: unknown): string {

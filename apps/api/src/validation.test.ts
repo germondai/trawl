@@ -32,6 +32,29 @@ describe("API request validation", () => {
     expect(() => validateScrapeRequest({ method: "GET", url: "https://example.com" })).not.toThrow()
   })
 
+  test("rejects malformed, relative and unsupported target URLs in both API shapes", () => {
+    for (const url of [
+      "not-a-url",
+      "/relative",
+      "https://",
+      "file:///owned",
+      "data:text/plain,owned",
+      "ftp://example.com",
+    ]) {
+      expect(() => validateScrapeRequest({ url })).toThrow(
+        new RequestValidationError("url must be an absolute HTTP(S) URL", 400),
+      )
+      expect(() => validateFlareSolverrRequest({ url })).toThrow(
+        new RequestValidationError("url must be an absolute HTTP(S) URL", 400),
+      )
+    }
+    for (const url of ["http://127.0.0.1:8191/", "https://example.com", "http://[::1]:8191/"]) {
+      expect(() => validateScrapeRequest({ url })).not.toThrow()
+      expect(() => validateFlareSolverrRequest({ url })).not.toThrow()
+    }
+    expect(() => validateFlareSolverrRequest({ cmd: "sessions.list" })).not.toThrow()
+  })
+
   test("accepts boolean screenshot flags and rejects other values", () => {
     expect(() => validateScrapeRequest({ url: "https://example.com", screenshot: true })).not.toThrow()
     expect(() => validateScrapeRequest({ url: "https://example.com", screenshot: false })).not.toThrow()
