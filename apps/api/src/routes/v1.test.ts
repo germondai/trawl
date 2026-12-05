@@ -7,6 +7,32 @@ import { MetricsStore } from "../metrics"
 import { v1Route } from "./v1"
 
 describe("POST /v1", () => {
+  test("rejects malformed target URLs with the compatibility error envelope before scraping", async () => {
+    const store = new MetricsStore()
+    let calls = 0
+    const app = v1Route({
+      poolReady: () => true,
+      metricsStore: store,
+      runScrape: async () => {
+        calls++
+        throw new Error("must not scrape")
+      },
+    })
+    try {
+      const response = await app.handle(
+        new Request("http://localhost/v1", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ cmd: "request.get", url: "not-a-url" }),
+        }),
+      )
+      expect(response.status).toBe(400)
+      expect(await response.json()).toMatchObject({ status: "error", message: "url must be an absolute HTTP(S) URL" })
+      expect(calls).toBe(0)
+    } finally {
+      store.close()
+    }
+  })
   test("uses the configured proxy for sessionless requests and fails closed when the pool is unavailable", async () => {
     const configured = "http://configured.example:8080"
     const explicit = "http://explicit.example:8080"

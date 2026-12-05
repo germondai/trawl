@@ -144,6 +144,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Return validation errors for malformed or non-HTTP target URLs before running native or FlareSolverr requests.
+
 - Solve invisible hCaptcha widgets, which have no checkbox to click and open their challenge on their own.
 
 - Report an hCaptcha as solved when the site resets the widget in its callback and clears the token before the solver reads it, including checkbox auto-pass without vision. Ignore pre-existing attribute tokens and release the token observer after the operation (#326).

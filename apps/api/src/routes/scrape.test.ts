@@ -66,6 +66,34 @@ const post = (body: unknown) =>
 const blockedRequest = { url: "https://example.com", skipHttp: true, maxTier: 2, maxTimeout: 4_000 }
 
 describe("POST /scrape on a blocked outcome", () => {
+  test("rejects malformed target URLs before running scrape/read/extract", async () => {
+    const store = new MetricsStore()
+    let calls = 0
+    const app = scrapeRoute(
+      () => {
+        calls++
+        return blockedDeps()
+      },
+      () => ({}),
+      store,
+    )
+    try {
+      for (const path of ["/scrape", "/read", "/extract"]) {
+        const response = await app.handle(
+          new Request(`http://localhost${path}`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ url: "not-a-url" }),
+          }),
+        )
+        expect(response.status).toBe(400)
+        expect(await response.json()).toMatchObject({ error: "url must be an absolute HTTP(S) URL" })
+      }
+      expect(calls).toBe(0)
+    } finally {
+      store.close()
+    }
+  })
   test("returns requested WAF attribution without exposing wall evidence", async () => {
     const waf = {
       engine: "wafmeow" as const,
