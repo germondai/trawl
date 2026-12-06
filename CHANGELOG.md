@@ -116,6 +116,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Update Vue type tooling to vue-tsc 3.4.0, color-mode to 4.2.0, desktop Lucide icons to 1.2.164 and native system reporting to sysinfo 0.40.5.
+
 - Integrate the v1.13.0 proxy replay, redirect and queued-session fixes, official Docker browser launcher and release CI while preserving managed native browser selection.
 
 - Refresh compatible dependencies for Nuxt, native Rust components, Android Gradle tooling, Redis, and nginx. CLI and SDK start at version 1.0.0.
