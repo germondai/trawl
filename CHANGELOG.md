@@ -152,6 +152,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Preserve the Windows installer's manufacturer identity so upgrades from earlier desktop builds can find and run the previous uninstaller.
 - Bound SDK cancellation and stream cleanup, validate nested response metadata, and accept documented navigation bytes and cross-realm byte streams.
 - Return validation errors for malformed or non-HTTP target URLs before running native or FlareSolverr requests.
 
