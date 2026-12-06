@@ -30,7 +30,7 @@ tauri-plugin-updater = "2"
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-autostart = "2"
 tauri-plugin-single-instance = "2"
-sysinfo = { version = "0.40.4", default-features = false, features = ["system"] }
+sysinfo = { version = "0.40.5", default-features = false, features = ["system"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 trawl-mobile-runtime = { path = "../../../native/mobile-runtime" }
