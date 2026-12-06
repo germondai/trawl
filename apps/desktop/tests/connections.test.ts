@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import { emptyConfig } from "@trawl/config/catalog"
+import type { HealthResponse } from "@trawltools/client"
 import { createPinia, setActivePinia } from "pinia"
 import { useDesktopStore } from "../app/stores/desktop"
 
@@ -21,7 +22,11 @@ describe("native desktop connections", () => {
     browserInspection: false,
   }
   let release: ((value: { status: number; body: string }) => void) | undefined
-  const health = { status: "ok", uptime: 1, pool: {} }
+  const health: HealthResponse = {
+    status: "ok",
+    uptime: 1,
+    pool: { total: 1, busy: 0, available: 1, restarts: 0, avgRestarts: 0, stalled: 0, live: 1 },
+  }
   const metrics = {
     startedAt: null,
     rangeMinutes: 60,
