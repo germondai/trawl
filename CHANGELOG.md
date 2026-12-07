@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Apply the pool's Firefox content-process preferences to Camoufox's temporary GPU probe during startup (#339).
 - Retry a failed initial browser launch once after backoff and confirmed cleanup; include CPU and memory limits in launch-timeout diagnostics (#339).
+- Add `MITM_PRESERVE_CHARSET`. When enabled, the challenge-aware proxy re-encodes browser-rendered HTML into the charset the upstream response declares (single-byte encodings such as windows-1251) instead of serializing it as UTF-8, so clients that decode with the indexer's own encoding, such as Prowlarr with a windows-1251 indexer, no longer corrupt Cyrillic titles.
 
 ## [2.0.0] - 2026-12-08
 

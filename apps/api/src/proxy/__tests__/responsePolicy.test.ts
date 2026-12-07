@@ -240,6 +240,192 @@ describe("responseFromScrapeResult", () => {
   })
 })
 
+describe("responseFromScrapeResult with preserveCharset", () => {
+  test("re-encodes rendered browser-tier HTML into the declared windows-1251 charset", () => {
+    const html = "<html><body>Рик и Морти</body></html>"
+    const response = responseFromScrapeResult(
+      result({
+        tier: 3,
+        html,
+        body: Buffer.from("upstream challenge"),
+        contentType: "text/html; charset=windows-1251",
+        responseHeaders: {
+          "content-type": "text/html; charset=windows-1251",
+          "content-encoding": "gzip",
+          "content-length": "999",
+          "set-cookie": "session=value",
+          "cache-control": "private",
+        },
+      }),
+      { preserveCharset: true },
+    )
+    expect(response.contentType).toBe("text/html; charset=windows-1251")
+    expect(response.headers["content-type"]).toBe(response.contentType)
+    // Prowlarr-style decoding: the indexer's request encoding over the response bytes.
+    expect(new TextDecoder("windows-1251").decode(response.body)).toBe(html)
+    expect(response.body.every((byte) => byte <= 0xff)).toBe(true)
+    expect(response.headers["content-encoding"]).toBeUndefined()
+    expect(response.headers["content-length"]).toBeUndefined()
+    expect(response.headers["set-cookie"]).toBe("session=value")
+    expect(response.headers["cache-control"]).toBe("private")
+  })
+
+  test("keeps other MIME parameters when preserving the charset", () => {
+    const response = responseFromScrapeResult(
+      result({
+        tier: 2,
+        html: "<html>Рик</html>",
+        body: Buffer.from("challenge"),
+        contentType: 'text/html; profile="example;charset=legacy"; charset=windows-1251',
+      }),
+      { preserveCharset: true },
+    )
+    expect(response.contentType).toBe('text/html; profile="example;charset=legacy"; charset=windows-1251')
+    expect(new TextDecoder("windows-1251").decode(response.body)).toBe("<html>Рик</html>")
+  })
+
+  test("re-encodes an HTML-only Tier 1 fallback into the declared charset", () => {
+    const response = responseFromScrapeResult(
+      result({ tier: 1, html: "Рик", contentType: "text/html; charset=windows-1251" }),
+      { preserveCharset: true },
+    )
+    expect(response.contentType).toBe("text/html; charset=windows-1251")
+    expect(new TextDecoder("windows-1251").decode(response.body)).toBe("Рик")
+  })
+
+  test("escapes characters the declared charset cannot represent as numeric references", () => {
+    const html = "<html><body>Рик и Морти 😀</body></html>"
+    const response = responseFromScrapeResult(
+      result({
+        tier: 3,
+        html,
+        body: Buffer.from("challenge"),
+        contentType: "text/html; charset=windows-1251",
+      }),
+      { preserveCharset: true },
+    )
+    // The response stays in the declared charset; the unrepresentable emoji
+    // becomes a numeric character reference, which HTML clients decode.
+    expect(response.contentType).toBe("text/html; charset=windows-1251")
+    expect(new TextDecoder("windows-1251").decode(response.body)).toBe(
+      "<html><body>Рик и Морти &#x1f600;</body></html>",
+    )
+  })
+
+  test("falls back to UTF-8 when the content type declares no charset", () => {
+    const html = "<html><body>Рик и Морти</body></html>"
+    const response = responseFromScrapeResult(
+      result({ tier: 3, html, body: Buffer.from("challenge"), contentType: "text/html" }),
+      { preserveCharset: true },
+    )
+    expect(response.contentType).toBe("text/html; charset=utf-8")
+    expect(response.body.toString("utf8")).toBe(html)
+  })
+
+  test("falls back to UTF-8 when the declared charset is unsupported", () => {
+    const html = "<html><body>Рик</body></html>"
+    const response = responseFromScrapeResult(
+      result({
+        tier: 3,
+        html,
+        body: Buffer.from("challenge"),
+        contentType: "text/html; charset=x-unknown-charset",
+      }),
+      { preserveCharset: true },
+    )
+    expect(response.contentType).toBe("text/html; charset=utf-8")
+    expect(response.body.toString("utf8")).toBe(html)
+  })
+
+  test("falls back to UTF-8 for multi-byte declared charsets", () => {
+    const html = "<html>第1話</html>"
+    const response = responseFromScrapeResult(
+      result({
+        tier: 3,
+        html,
+        body: Buffer.from("challenge"),
+        contentType: "text/html; charset=shift_jis",
+      }),
+      { preserveCharset: true },
+    )
+    expect(response.contentType).toBe("text/html; charset=utf-8")
+    expect(response.body.toString("utf8")).toBe(html)
+  })
+
+  test("keeps UTF-8 declarations as plain UTF-8 serialization", () => {
+    const html = "<html><body>Рик</body></html>"
+    const response = responseFromScrapeResult(
+      result({
+        tier: 3,
+        html,
+        body: Buffer.from("challenge"),
+        contentType: "text/html; charset=utf-8",
+      }),
+      { preserveCharset: true },
+    )
+    expect(response.contentType).toBe("text/html; charset=utf-8")
+    expect(response.body.toString("utf8")).toBe(html)
+  })
+
+  test("defaults to the UTF-8 policy without the option", () => {
+    const html = "<html><body>Рик и Морти</body></html>"
+    const response = responseFromScrapeResult(
+      result({
+        tier: 3,
+        html,
+        body: Buffer.from("challenge"),
+        contentType: "text/html; charset=windows-1251",
+      }),
+    )
+    expect(response.contentType).toBe("text/html; charset=utf-8")
+    expect(response.body.toString("utf8")).toBe(html)
+  })
+
+  test("keeps Tier 1 body bytes byte-faithful even with preserveCharset", () => {
+    const bytes = Buffer.from([0xd0, 0xe8, 0xea])
+    const contentType = "text/html; charset=windows-1251"
+    const input = result({
+      tier: 1,
+      html: "Рик",
+      body: bytes,
+      contentType,
+      responseHeaders: { "content-type": contentType, etag: '"original"' },
+    })
+    expect(responseFromScrapeResult(input, { preserveCharset: true })).toEqual(responseFromScrapeResult(input))
+  })
+
+  test("keeps non-HTML browser-tier responses byte-identical with preserveCharset", () => {
+    const bytes = Buffer.from('{"ok":true}')
+    const input = result({
+      tier: 3,
+      html: '{"ok":true}',
+      body: bytes,
+      contentType: "application/json",
+      responseHeaders: { "content-type": "application/json", "content-encoding": "gzip" },
+    })
+    expect(responseFromScrapeResult(input, { preserveCharset: true })).toEqual(responseFromScrapeResult(input))
+  })
+
+  test("recomputes Content-Length for the re-encoded body", () => {
+    const response = responseFromScrapeResult(
+      result({
+        tier: 3,
+        html: "<html><body>Рик и Морти</body></html>",
+        body: Buffer.from("challenge"),
+        contentType: "text/html; charset=windows-1251",
+        responseHeaders: { "content-type": "text/html; charset=windows-1251", "content-length": "999" },
+      }),
+      { preserveCharset: true },
+    )
+    expect(response.headers["content-length"]).toBeUndefined()
+    const head = serializeResponseHeaders(200, response.headers, response.contentType, {
+      bodyLength: response.body.length,
+    })
+    expect(head).toContain(`Content-Length: ${response.body.length}\r\n`)
+    expect(head.toLowerCase()).not.toContain("content-encoding:")
+  })
+})
+
 describe("responseFromBlockedEvidence", () => {
   const baseEvidence: BlockedEvidence = {
     tier: 3,

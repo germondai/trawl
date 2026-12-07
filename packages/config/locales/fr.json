@@ -1134,6 +1134,8 @@
   "settings.MITM_ALWAYS_SCRAPE.description": "Ignore le test direct du niveau 0 et achemine les requêtes via le collecteur. Désactive le streaming du niveau 0.",
   "settings.MITM_ESCALATE_429.label": "Escalader les réponses HTTP 429",
   "settings.MITM_ESCALATE_429.description": "Essaie le collecteur pour les réponses HTTP 429 non reconnues. Peut répéter les requêtes et utiliser des navigateurs.",
+  "settings.MITM_PRESERVE_CHARSET.label": "Conserver les jeux de caractères historiques",
+  "settings.MITM_PRESERVE_CHARSET.description": "Ré-encoder le HTML rendu par le navigateur dans le jeu de caractères déclaré par la réponse amont (jeux mono-octet comme windows-1251) au lieu d'UTF-8, pour les clients qui décodent avec le jeu de caractères propre à l'indexeur.",
   "settings.MITM_DEBUG.label": "Journaliser les requêtes du proxy",
   "settings.MITM_DEBUG.description": "Journalise les requêtes proxy. Les erreurs sont toujours enregistrées.",
   "settings.STT_URL.label": "Point d’accès de transcription vocale",

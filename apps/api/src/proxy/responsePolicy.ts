@@ -1,4 +1,4 @@
-import { isCharsetLessUtf8HtmlFragment } from "@trawl/tiers"
+import { encodeLegacyCharset, isCharsetLessUtf8HtmlFragment, responseCharset } from "@trawl/tiers"
 import type { BlockedEvidence, ScrapeResult } from "@trawl/types"
 
 export interface ProxyBufferedResponse {
@@ -38,7 +38,21 @@ function utf8ContentType(contentType: string): string {
   return `${retained.join("; ")}; charset=utf-8`
 }
 
-export function responseFromScrapeResult(result: ScrapeResult): ProxyBufferedResponse {
+export interface ScrapeResponseOptions {
+  /**
+   * Re-encode rendered HTML into the charset the upstream response declares
+   * (single-byte encodings such as windows-1251) instead of serializing it as
+   * UTF-8. Opt-in: clients like Prowlarr decode with the indexer's request
+   * encoding rather than the response Content-Type, so serving the declared
+   * charset keeps legacy-encoded pages readable there.
+   */
+  preserveCharset?: boolean
+}
+
+export function responseFromScrapeResult(
+  result: ScrapeResult,
+  options: ScrapeResponseOptions = {},
+): ProxyBufferedResponse {
   const upstreamContentType =
     result.contentType ?? result.responseHeaders?.["content-type"] ?? "text/html; charset=utf-8"
   const useRenderedHtml =
@@ -46,16 +60,35 @@ export function responseFromScrapeResult(result: ScrapeResult): ProxyBufferedRes
     result.html.length > 0 &&
     (result.tier >= 2 || result.body === undefined) &&
     !isCharsetLessUtf8HtmlFragment(upstreamContentType, result.body, result.html)
-  const contentType = useRenderedHtml ? utf8ContentType(upstreamContentType) : upstreamContentType
   // Playwright exposes browser response bodies after content decoding while
   // retaining the upstream representation headers. Those headers cannot be
   // forwarded with the decoded bytes. Tier 1, by contrast, carries wire bytes.
   const bodyWasTransformed = useRenderedHtml || result.tier >= 2
-  const body = useRenderedHtml
+  let contentType = useRenderedHtml ? utf8ContentType(upstreamContentType) : upstreamContentType
+  let body = useRenderedHtml
     ? Buffer.from(result.html, "utf8")
     : result.body
       ? Buffer.from(result.body)
       : Buffer.from(result.html, "utf8")
+
+  if (useRenderedHtml && options.preserveCharset) {
+    const charset = responseCharset(upstreamContentType)
+    // A UTF-8 BOM on the wire decodes independently of the declared charset;
+    // re-encoding such pages back into the declared charset can mislabel them.
+    // This is rare for the legacy-encoded indexers this option targets and no
+    // worse than the default UTF-8 policy for those clients, so the BOM is not
+    // special-cased.
+    const encoded = charset === undefined ? undefined : encodeLegacyCharset(result.html, charset)
+    if (encoded !== undefined) {
+      // The rendered DOM re-encoded into the declared charset. Keep the
+      // upstream Content-Type so the header, the HTML charset metadata and
+      // request-side encodings (e.g. Prowlarr's Request.Encoding) all agree.
+      contentType = upstreamContentType
+      body = Buffer.from(encoded)
+    }
+    // Otherwise keep the UTF-8 serialization: no declared charset, an
+    // unsupported charset, or a multi-byte charset we cannot re-encode to.
+  }
 
   const headers: Record<string, string> = {}
   for (const [name, value] of Object.entries(result.responseHeaders ?? {})) {

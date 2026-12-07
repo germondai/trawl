@@ -1134,6 +1134,8 @@
   "settings.MITM_ALWAYS_SCRAPE.description": "Preskočí priamy test úrovne 0 a pošle požiadavky cez scraper. Vypne streamovanie úrovne 0.",
   "settings.MITM_ESCALATE_429.label": "Eskalovať odpovede HTTP 429",
   "settings.MITM_ESCALATE_429.description": "Skúsi scraper pri nerozpoznaných odpovediach HTTP 429. Môže opakovať požiadavky a používať prehliadače.",
+  "settings.MITM_PRESERVE_CHARSET.label": "Zachovať staršie znakové sady",
+  "settings.MITM_PRESERVE_CHARSET.description": "Znova zakódovať HTML vykreslené prehliadačom do znakovej sady deklarovanej upstream odpoveďou (jednobajtové kódovania ako windows-1251) namiesto UTF-8, pre klientov, ktorí dekódujú vlastným kódovaním indexéra.",
   "settings.MITM_DEBUG.label": "Logovať požiadavky proxy",
   "settings.MITM_DEBUG.description": "Zaznamenáva požiadavky proxy. Chyby sa zaznamenávajú vždy.",
   "settings.STT_URL.label": "Endpoint prepisu reči",
