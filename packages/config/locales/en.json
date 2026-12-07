@@ -1134,6 +1134,8 @@
   "settings.MITM_ALWAYS_SCRAPE.description": "Skip the direct Tier 0 probe and route requests through the scraper. Disables Tier 0 streaming.",
   "settings.MITM_ESCALATE_429.label": "Escalate HTTP 429 responses",
   "settings.MITM_ESCALATE_429.description": "Try the scraper for unrecognized HTTP 429 responses. Can repeat requests and use browsers.",
+  "settings.MITM_PRESERVE_CHARSET.label": "Preserve legacy charsets",
+  "settings.MITM_PRESERVE_CHARSET.description": "Re-encode browser-rendered HTML into the charset the upstream response declares (single-byte encodings such as windows-1251) instead of UTF-8, for clients that decode with the indexer's own encoding.",
   "settings.MITM_DEBUG.label": "Log proxy requests",
   "settings.MITM_DEBUG.description": "Logs proxied requests. Errors are always logged.",
   "settings.STT_URL.label": "Speech-to-text endpoint",

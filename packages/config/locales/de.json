@@ -1134,6 +1134,8 @@
   "settings.MITM_ALWAYS_SCRAPE.description": "Überspringt die direkte Prüfung der Stufe 0 und leitet Anfragen durch den Scraper. Deaktiviert Streaming in Stufe 0.",
   "settings.MITM_ESCALATE_429.label": "HTTP-429-Antworten eskalieren",
   "settings.MITM_ESCALATE_429.description": "Versucht den Scraper bei unbekannten HTTP-429-Antworten. Kann Anfragen wiederholen und Browser verwenden.",
+  "settings.MITM_PRESERVE_CHARSET.label": "Legacy-Zeichensätze beibehalten",
+  "settings.MITM_PRESERVE_CHARSET.description": "Im Browser gerendertes HTML in den von der Upstream-Antwort deklarierten Zeichensatz (Ein-Byte-Zeichensätze wie windows-1251) statt UTF-8 umkodieren, für Clients, die mit der eigenen Codierung des Indexers dekodieren.",
   "settings.MITM_DEBUG.label": "Proxy-Anfragen protokollieren",
   "settings.MITM_DEBUG.description": "Protokolliert Proxy-Anfragen. Fehler werden immer protokolliert.",
   "settings.STT_URL.label": "Endpunkt für Spracherkennung",
