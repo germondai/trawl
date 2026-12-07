@@ -75,6 +75,17 @@ http://host.docker.internal:8191  # Mac/Windows Docker Desktop
 http://172.17.0.1:8191            # Linux Docker default bridge
 ```
 
+## Legacy charsets (windows-1251 and friends)
+
+Prowlarr decodes indexer responses with the indexer's own `Encoding` setting before the response
+`Content-Type` charset. When a legacy-encoded indexer (for example RuTracker, which declares
+`windows-1251`) is unblocked through a browser tier, the rendered HTML is serialized as UTF-8 and
+Prowlarr corrupts every Cyrillic title.
+
+If you use the forward proxy (port `8192`) with such an indexer, set `MITM_PRESERVE_CHARSET=true` so
+TRAWL re-encodes browser-rendered HTML into the charset the upstream response declares. See
+[Proxy client setup](/proxy/client-setup#legacy-charsets-windows-1251-and-friends).
+
 ## Troubleshooting
 
 **Test fails with "connection refused"**

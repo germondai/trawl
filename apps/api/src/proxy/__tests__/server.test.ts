@@ -3,7 +3,7 @@ import type net from "node:net"
 import { PassThrough } from "node:stream"
 import { gunzipSync, gzipSync, zstdCompressSync, zstdDecompressSync } from "node:zlib"
 import type { BrowserHandle } from "@trawl/browser"
-import type { OrchestratorDeps } from "@trawl/tiers"
+import { encodeLegacyCharset, type OrchestratorDeps } from "@trawl/tiers"
 import { writeResponseFromBuffer } from "../httpResponse"
 import { serveViaScrape, shouldBypassTier0 } from "../server"
 
@@ -154,6 +154,154 @@ describe("writeResponseFromBuffer - Set-Cookie newline folding", () => {
     const cookieLines = lines.filter((l) => l.toLowerCase().startsWith("set-cookie:"))
     expect(cookieLines).toHaveLength(1)
     expect(cookieLines[0]).toContain("token=xyz")
+  })
+})
+
+describe("serveViaScrape legacy charset policy", () => {
+  // Controlled local fixture: a windows-1251 upstream whose solved page the
+  // browser tier renders as Unicode. Prowlarr decodes responses with the
+  // indexer's request encoding (windows-1251) before the response Content-Type.
+  const encode1251 = (text: string): Uint8Array => {
+    const encoded = encodeLegacyCharset(text, "windows-1251")
+    if (!encoded) throw new Error("windows-1251 should be encodable")
+    return encoded
+  }
+  const mockSolvedDeps = (upstreamBody: Uint8Array, headers: Record<string, string>): OrchestratorDeps => {
+    const mainFrame = {}
+    const solvedPage = {
+      url: () => "https://example.com/search",
+      title: async () => "Results",
+      content: async () => new TextDecoder("windows-1251").decode(upstreamBody),
+      goto: async () => {},
+      on: (event: string, handler: (response: unknown) => void) => {
+        if (event !== "response") return
+        handler({
+          url: () => "https://example.com/search",
+          status: () => 200,
+          headers: () => headers,
+          allHeaders: async () => headers,
+          body: async () => Buffer.from(upstreamBody),
+          request: () => ({ isNavigationRequest: () => true, frame: () => mainFrame }),
+        })
+      },
+      off: () => {},
+      once: () => {},
+      mainFrame: () => mainFrame,
+      frames: () => [],
+      context: () => ({ cookies: async () => [] }),
+      evaluate: async () => "test-agent",
+      setExtraHTTPHeaders: async () => {},
+      waitForLoadState: async () => {},
+      close: async () => {},
+      screenshot: async () => Buffer.from("fake-jpeg-bytes"),
+    }
+    return {
+      acquireBrowser: async () =>
+        ({
+          id: 1,
+          lease: 1,
+          headful: false,
+          context: { newPage: async () => solvedPage, addCookies: async () => {}, cookies: async () => [] },
+          browser: {},
+          fingerprint: { userAgent: "test-agent", platform: "Linux x86_64", locale: "en-US", timezone: "UTC" },
+        }) satisfies BrowserHandle,
+      releaseBrowser: () => {},
+      loadSession: async () => ({ cookies: [], userAgent: "test-agent", savedAt: 1 }),
+      saveSession: async () => {},
+      invalidateSession: async () => {},
+      minTier: 2,
+    }
+  }
+
+  test("serves browser-rendered windows-1251 HTML as UTF-8 by default and mismatches request-side decoding", async () => {
+    const html = `<html><body><h1>Рик и Морти</h1><p>${"Результаты поиска. ".repeat(5)}</p></body></html>`
+    const upstreamBody = encode1251(html)
+    const upstream = Bun.serve({
+      port: 0,
+      fetch: () =>
+        new Response(new Uint8Array(upstreamBody), {
+          headers: {
+            "content-type": "text/html; charset=windows-1251",
+            "content-length": String(upstreamBody.length),
+          },
+        }),
+    })
+    const stream = new PassThrough()
+    const chunks: Buffer[] = []
+    stream.on("data", (chunk: Buffer) => chunks.push(chunk))
+    try {
+      await serveViaScrape(stream as unknown as net.Socket, "https://example.com/search", "GET", {}, undefined, {
+        port: 8192,
+        host: "127.0.0.1",
+        caDir: "",
+        maxTier: 2,
+        maxTimeout: 2000,
+        deps: mockSolvedDeps(upstreamBody, { "content-type": "text/html; charset=windows-1251" }),
+      })
+      const raw = Buffer.concat(chunks)
+      const boundary = raw.indexOf("\r\n\r\n")
+      const head = raw.subarray(0, boundary).toString("latin1").toLowerCase()
+      const body = raw.subarray(boundary + 4)
+      expect(head).toContain("http/1.1 200 ok")
+      expect(head).toContain("content-type: text/html; charset=utf-8")
+      expect(new TextDecoder("utf-8").decode(body)).toBe(html)
+      // The mismatch this policy documents: a Prowlarr indexer declaring
+      // windows-1251 decodes these UTF-8 bytes with windows-1251 and corrupts
+      // every Cyrillic title into mojibake like "Р РµР·СѓР»СЊС‚Р°С‚С‹" (with
+      // U+00A0 from UTF-8 continuation bytes standing in for spaces).
+      expect(new TextDecoder("windows-1251").decode(body)).not.toBe(html)
+      expect(new TextDecoder("windows-1251").decode(body)).toContain("РµР·СѓР»СЊС‚Р°С‚С‹")
+    } finally {
+      upstream.stop(true)
+      stream.destroy()
+    }
+  })
+
+  test("serves browser-rendered windows-1251 HTML re-encoded to the declared charset with preserveCharset", async () => {
+    const html = `<html><body><h1>Рик и Морти</h1><p>${"Результаты поиска. ".repeat(5)}</p></body></html>`
+    const upstreamBody = encode1251(html)
+    const upstream = Bun.serve({
+      port: 0,
+      fetch: () =>
+        new Response(gzipSync(new Uint8Array(upstreamBody)), {
+          headers: {
+            "content-type": "text/html; charset=windows-1251",
+            "content-encoding": "gzip",
+            "content-length": "999",
+            etag: '"wire-validator"',
+          },
+        }),
+    })
+    const stream = new PassThrough()
+    const chunks: Buffer[] = []
+    stream.on("data", (chunk: Buffer) => chunks.push(chunk))
+    try {
+      await serveViaScrape(stream as unknown as net.Socket, "https://example.com/search", "GET", {}, undefined, {
+        port: 8192,
+        host: "127.0.0.1",
+        caDir: "",
+        maxTier: 2,
+        maxTimeout: 2000,
+        preserveCharset: true,
+        deps: mockSolvedDeps(upstreamBody, { "content-type": "text/html; charset=windows-1251" }),
+      })
+      const raw = Buffer.concat(chunks)
+      const boundary = raw.indexOf("\r\n\r\n")
+      const head = raw.subarray(0, boundary).toString("latin1").toLowerCase()
+      const body = raw.subarray(boundary + 4)
+      expect(head).toContain("http/1.1 200 ok")
+      expect(head).toContain("content-type: text/html; charset=windows-1251")
+      // Request-side and header decoding now agree with the declared charset.
+      expect(new TextDecoder("windows-1251").decode(body)).toBe(html)
+      expect(body.every((byte) => byte <= 0xff)).toBe(true)
+      // Transformed-body headers stay dropped; Content-Length matches the bytes.
+      expect(head).not.toContain("content-encoding:")
+      expect(head).not.toContain("etag:")
+      expect(head).toContain(`content-length: ${body.length}`)
+    } finally {
+      upstream.stop(true)
+      stream.destroy()
+    }
   })
 })
 

@@ -1134,6 +1134,8 @@
   "settings.MITM_ALWAYS_SCRAPE.description": "Pomija bezpośredni test poziomu 0 i kieruje żądania przez scraper. Wyłącza strumieniowanie poziomu 0.",
   "settings.MITM_ESCALATE_429.label": "Eskaluj odpowiedzi HTTP 429",
   "settings.MITM_ESCALATE_429.description": "Próbuje scrapera dla nierozpoznanych odpowiedzi HTTP 429. Może powtarzać żądania i używać przeglądarek.",
+  "settings.MITM_PRESERVE_CHARSET.label": "Zachowaj starsze zestawy znaków",
+  "settings.MITM_PRESERVE_CHARSET.description": "Koduj ponownie HTML renderowany przez przeglądarkę do zestawu znaków zadeklarowanego w odpowiedzi źródłowej (jednobajtowe zestawy, np. windows-1251) zamiast UTF-8, dla klientów dekodujących własnym zestawem indeksatora.",
   "settings.MITM_DEBUG.label": "Zapisuj żądania proxy w logu",
   "settings.MITM_DEBUG.description": "Zapisuje żądania proxy. Błędy są zawsze rejestrowane.",
   "settings.STT_URL.label": "Endpoint transkrypcji mowy",
