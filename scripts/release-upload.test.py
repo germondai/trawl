@@ -5,6 +5,7 @@ import importlib.util
 import pathlib
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 
 spec = importlib.util.spec_from_file_location("release_upload", pathlib.Path(__file__).with_name("release-upload.py"))
@@ -50,6 +51,16 @@ class ReleaseTransferTests(unittest.TestCase):
                 else:
                     result = transfer.assemble_parts(record, root, lambda name: root / name)
                     self.assertEqual(result.read_bytes(), content)
+
+    def test_draft_rechecked_by_id_before_writing(self):
+        expected = {"id": 123, "target_commitish": "approved"}
+        allowed = {"draft": True, "tag_name": "v2.0.0", "target_commitish": "approved"}
+        with patch.object(transfer, "api", return_value=allowed) as api:
+            transfer.check_draft(expected)
+            api.assert_called_once_with("releases/123")
+        for changed in ({"draft": False}, {"target_commitish": "moved"}, {"tag_name": "wrong"}):
+            with self.subTest(changed=changed), patch.object(transfer, "api", return_value={**allowed, **changed}), self.assertRaises(ValueError):
+                transfer.check_draft(expected)
 
     def test_invalid_filenames_and_size_are_rejected(self):
         for name in ("../escape", "app.apk?token=private", "--clobber", "/absolute"):

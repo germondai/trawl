@@ -1,6 +1,7 @@
 """Transfer reviewed v2 assets on a GitHub runner; signing remains offline."""
 
 import hashlib
+import http.client
 import json
 import os
 import pathlib
@@ -79,20 +80,46 @@ def release_assets(release_id):
     raise ValueError("Too many staged release assets")
 
 
-def upload(path, entry, release_id):
+def check_draft(release):
+    current = api(f"releases/{release['id']}")
+    require(current["draft"] and current["tag_name"] == TAG and current["target_commitish"] == release["target_commitish"], "Approved draft state changed")
+
+
+def upload(path, entry, release):
     check_file(path, entry)
+    release_id = release["id"]
     current = release_assets(release_id).get(entry["name"])
     if current is None:
-        command(["gh", "release", "upload", TAG, str(path), "--repo", REPO])
+        check_draft(release)
+        connection = http.client.HTTPSConnection("uploads.github.com", timeout=120)
+        try:
+            connection.putrequest("POST", f"/repos/{REPO}/releases/{release_id}/assets?name={entry['name']}")
+            connection.putheader("Authorization", "Bearer " + os.environ["GH_TOKEN"])
+            connection.putheader("User-Agent", "trawl-release-transfer")
+            connection.putheader("Content-Type", "application/octet-stream")
+            connection.putheader("Content-Length", str(entry["bytes"]))
+            connection.endheaders()
+            with path.open("rb") as stream:
+                while chunk := stream.read(1024 * 1024):
+                    connection.send(chunk)
+            response = connection.getresponse()
+            require(response.status == 201, f"Asset upload failed (HTTP {response.status})")
+            response.read(1024 * 1024)
+        finally:
+            connection.close()
         current = release_assets(release_id).get(entry["name"])
     require(current is not None and current["size"] == entry["bytes"], "Published asset size mismatch")
     require(current["digest"] == "sha256:" + entry["sha256"], "Published asset digest mismatch")
     print(json.dumps({"uploaded": entry["name"], "sha256": entry["sha256"]}), flush=True)
 
 
-def download_staged(name, directory):
-    command(["gh", "release", "download", TAG, "--repo", REPO, "--pattern", name, "--dir", str(directory)])
-    return directory / name
+def download_staged(name, directory, release_id):
+    metadata = release_assets(release_id).get(name)
+    require(metadata is not None, "Missing staged asset")
+    target = directory / name
+    with target.open("xb") as stream:
+        command(["gh", "api", f"repos/{REPO}/releases/assets/{metadata['id']}", "-H", "Accept: application/octet-stream"], stream)
+    return target
 
 
 def assemble_parts(entry, directory, fetch_part):
@@ -127,7 +154,7 @@ def main():
     release = selected[0]
     with tempfile.TemporaryDirectory(prefix="trawl-release-") as temporary:
         directory = pathlib.Path(temporary)
-        plan_file = download_staged("release-upload-plan.json", directory)
+        plan_file = download_staged("release-upload-plan.json", directory, release["id"])
         require(plan_file.stat().st_size < 1024**2 and digest(plan_file) == expected, "Release plan integrity mismatch")
         plan = json.loads(plan_file.read_text())
         require(plan["version"] == "2.0.0", "Unexpected release version")
@@ -159,7 +186,7 @@ def main():
                 target = directory / entry["name"]
                 extract_member(archive, entry, target)
                 archive.unlink()
-                upload(target, entry, release["id"])
+                upload(target, entry, release)
                 receipts.append({key: entry[key] for key in ("name", "bytes", "sha256")})
             archives = plan["macArchives"]
             require(len(archives) == 2, "Expected two macOS updater archives")
@@ -186,7 +213,7 @@ def main():
                     command(["hdiutil", "detach", str(mount)])
                     mount.rmdir()
                 generated = {"name": entry["name"], "bytes": target.stat().st_size, "sha256": digest(target)}
-                upload(target, generated, release["id"])
+                upload(target, generated, release)
                 receipts.append({**generated, "sourceDmgSha256": dmg["sha256"]})
         else:
             entries = plan["androidAssets"]
@@ -196,8 +223,8 @@ def main():
                 valid_file(entry)
                 existing = release_assets(release["id"]).get(entry["name"])
                 if existing is None:
-                    target = assemble_parts(entry, directory, lambda name: download_staged(name, directory))
-                    upload(target, entry, release["id"])
+                    target = assemble_parts(entry, directory, lambda name: download_staged(name, directory, release["id"]))
+                    upload(target, entry, release)
                 else:
                     require(existing["size"] == entry["bytes"] and existing["digest"] == "sha256:" + entry["sha256"], "Existing APK integrity mismatch")
                 staged = release_assets(release["id"])
@@ -207,6 +234,7 @@ def main():
                     current = staged.get(part["name"])
                     if current is not None:
                         require(current["digest"] == "sha256:" + part["sha256"] and current["size"] == part["bytes"], "Upload part changed before cleanup")
+                        check_draft(release)
                         api(f"releases/assets/{current['id']}", method="DELETE")
                 receipts.append({key: entry[key] for key in ("name", "bytes", "sha256")})
         run_id = os.environ.get("GITHUB_RUN_ID", "")
@@ -215,7 +243,7 @@ def main():
         receipt = directory / f"{phase}-upload-receipt-{run_id}-{attempt}.json"
         receipt.write_text(json.dumps({"releaseCommit": plan["releaseCommit"], "nativeCommit": plan["nativeCommit"], "assets": receipts}, indent=2) + "\n")
         entry = {"name": receipt.name, "bytes": receipt.stat().st_size, "sha256": digest(receipt)}
-        upload(receipt, entry, release["id"])
+        upload(receipt, entry, release)
 
 
 if __name__ == "__main__":
