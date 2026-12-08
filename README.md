@@ -13,7 +13,7 @@ TRAWL starts with HTTP, reuses verified clearance and opens Camoufox when a brow
 
 The HTTP tier can clear supported ALTCHA and Friendly Captcha v1 access forms with bounded local computation. Ordinary embedded widgets keep their browser lifecycle. [Coverage and limits](apps/docs/getting-started/challenge-support.md).
 
-[Website](https://trawltools.com) · [Documentation](https://docs.trawltools.com) · [Latest release](https://github.com/germondai/trawl/releases/latest)
+[Website](https://trawltools.com), [Documentation](https://docs.trawltools.com), [Latest release](https://github.com/germondai/trawl/releases/latest)
 
 ## Features
 
@@ -40,11 +40,11 @@ The HTTP tier can clear supported ALTCHA and Friendly Captcha v1 access forms wi
       <td valign="middle">
         <b><a href="https://get.brightdata.com/trawl" target="_blank">Bright Data</a></b> - The most powerful platform for Web Unlocker, SERP API and web scraping tools.<br><br>
         <b>Why <a href="https://get.brightdata.com/trawl" target="_blank">Bright Data</a>?</b><br>
-        • <a href="https://get.brightdata.com/trawl-web-unlocker" target="_blank">Web Unlocker</a> - bypass any anti-bot protection<br>
-        • <a href="https://get.brightdata.com/trawl-serp-api" target="_blank">SERP API</a> - real-time Google, Bing & more results<br>
-        • Scraping Browser & dedicated scrapers<br>
-        • Massive residential proxy network<br>
-        • Built for scale and reliability<br><br>
+        <a href="https://get.brightdata.com/trawl-web-unlocker" target="_blank">Web Unlocker</a> - bypass any anti-bot protection<br>
+        <a href="https://get.brightdata.com/trawl-serp-api" target="_blank">SERP API</a> - real-time Google, Bing & more results<br>
+        Scraping Browser & dedicated scrapers<br>
+        Massive residential proxy network<br>
+        Built for scale and reliability<br><br>
         <b>Get started for free with <a href="https://get.brightdata.com/trawl" target="_blank">Bright Data</a>!</b>
       </td>
     </tr>
@@ -57,15 +57,15 @@ The HTTP tier can clear supported ALTCHA and Friendly Captcha v1 access forms wi
       <td valign="middle">
         <b><a href="https://go.nodemaven.com/germondaioctoberGH" target="_blank">NodeMaven</a></b> - The most efficient proxy provider for Web Scrapping and Automation with the Highest Quality IP on the market.<br><br>
         <b>Why <a href="https://go.nodemaven.com/germondaioctoberGH" target="_blank">NodeMaven</a>?</b><br>
-        • ZIP targeting<br>
-        • 99.9% uptime<br>
-        • IP filtering: all proxies have fraud score <97%<br>
-        • No KYC required<br>
-        • Unique free tools: Proxy Bandwidth Checker, Meta Tag Checker, IP Lookup and others!<br><br>
+        ZIP targeting<br>
+        99.9% uptime<br>
+        IP filtering: all proxies have fraud score <97%<br>
+        No KYC required<br>
+        Unique free tools: Proxy Bandwidth Checker, Meta Tag Checker, IP Lookup and others!<br><br>
         <b>Special codes for <a href="https://trawltools.com" target="_blank">TRAWL</a> users:</b><br>
-        • <code>TRAWL35</code> - 35% off to Mobile and Residential Proxies<br>
-        • <code>TRAWL40</code> - 40% off to ISP (Static) Proxies<br>
-        • <code>TRAWL2X</code> - 2X traffic for Black Friday
+        <code>TRAWL35</code> - 35% off to Mobile and Residential Proxies<br>
+        <code>TRAWL40</code> - 40% off to ISP (Static) Proxies<br>
+        <code>TRAWL2X</code> - 2X traffic for Black Friday
       </td>
     </tr>
     <tr>
@@ -78,11 +78,11 @@ The HTTP tier can clear supported ALTCHA and Friendly Captcha v1 access forms wi
         <b><a href="https://www.thordata.com/?ls=dtw&lk=dtw" target="_blank">Thordata</a></b> - Residential Proxies & Web Data APIs<br><br>
         <p>Give <b>TRAWL</b> reliable upstream access with <b>100M+ residential IPs across 190+ countries</b>, including city and ASN targeting.</p>
         <b>Why <a href="https://www.thordata.com/?ls=dtw&lk=dtw" target="_blank">Thordata</a>?</b><br>
-        • <b>Residential Proxies:</b> rotating and sticky sessions for scraping and browser automation<br>
-        • <b>SERP API:</b> structured Google, Bing, and other search results for research workflows<br>
-        • <b>Web Scraper API:</b> collect public web data through a simple API<br><br>
+        <b>Residential Proxies:</b> rotating and sticky sessions for scraping and browser automation<br>
+        <b>SERP API:</b> structured Google, Bing, and other search results for research workflows<br>
+        <b>Web Scraper API:</b> collect public web data through a simple API<br><br>
         <b><a href="https://trawltools.com" target="_blank">TRAWL</a> users:</b><br>
-        • Start with free trial traffic and get <b>10% off</b> with code <code>TRAWL10</code>
+        Start with free trial traffic and get <b>10% off</b> with code <code>TRAWL10</code>
       </td>
     </tr>
   </table>
@@ -100,7 +100,7 @@ Selected same-machine comparisons show faster first and repeat responses than Fl
 
 Measured **2026-10-17** on a development build after v1.8.0. These are verified minima from the recorded sample. First requests used a warm browser with an empty target cache; repeats are fresh fetches with reusable clearance. Results vary by site, IP and session state.
 
-[Full comparison, medians and CPU/RAM](benchmarks/RESULTS.md) · [Method](benchmarks/README.md) · [Performance guide](apps/docs/getting-started/performance.md) · [Low-resource setup](apps/docs/getting-started/low-resource.md)
+[Full comparison, medians and CPU/RAM](benchmarks/RESULTS.md), [Method](benchmarks/README.md), [Performance guide](apps/docs/getting-started/performance.md), [Low-resource setup](apps/docs/getting-started/low-resource.md)
 
 ## Native apps, CLI and SDK
 
@@ -149,7 +149,7 @@ curl -X POST http://localhost:8191/scrape \
 
 Returns HTML, cookies, the winning tier and timings. Set `solveEmbeddedCaptchas: false` for page content only; omit it to attempt supported embedded form widgets. Access challenges still need to clear. A delivered page does not by itself prove a form CAPTCHA was solved.
 
-[Native API](apps/docs/api-reference/native-api.md) · [Custom headers](apps/docs/api-reference/custom-headers.md)
+[Native API](apps/docs/api-reference/native-api.md), [Custom headers](apps/docs/api-reference/custom-headers.md)
 
 ### JavaScript and TypeScript client
 
@@ -167,7 +167,7 @@ curl -X POST http://localhost:8191/v1 \
 
 Set your client's FlareSolverr URL to `http://trawl:8191` on a shared Docker network, or the TRAWL host address otherwise. `/v1` prioritizes page delivery and skips optional embedded widget solving by default.
 
-[Prowlarr setup](apps/docs/integrations/prowlarr.md) · [Jackett setup](apps/docs/integrations/jackett.md) · [Compatibility reference](apps/docs/api-reference/flaresolvr-compat.md)
+[Prowlarr setup](apps/docs/integrations/prowlarr.md), [Jackett setup](apps/docs/integrations/jackett.md), [Compatibility reference](apps/docs/api-reference/flaresolvr-compat.md)
 
 ### MCP for AI clients
 
@@ -205,13 +205,13 @@ Some challenges need a particular browser mode, a different egress IP or an exte
 
 The optional 2Captcha fallback supports captured Cloudflare Challenge Pages and supported declarative Turnstile/reCAPTCHA v2 widgets without a site profile. Other documented tasks require a site profile. It is disabled without a provider key; paid-service acceptance remains unverified.
 
-[Full coverage matrix and external task catalogue](apps/docs/getting-started/challenge-support.md) · [Solver configuration](apps/docs/getting-started/configuration.md#optional-external-captcha-solver)
+[Full coverage matrix and external task catalogue](apps/docs/getting-started/challenge-support.md), [Solver configuration](apps/docs/getting-started/configuration.md#optional-external-captcha-solver)
 
 ## HTTP/HTTPS forward proxy
 
 Enable `MITM_ENABLED=true` and point your HTTP-compatible client at port `8192`. Normal traffic is forwarded directly; detected challenge responses escalate through TRAWL's browser tiers. HTTPS clients must trust the generated TRAWL CA. Keep the proxy private and persist its CA directory.
 
-[Proxy setup](apps/docs/proxy/overview.md) · [Install the CA](apps/docs/proxy/ca-installation.md) · [Prowlarr and other clients](apps/docs/proxy/client-setup.md)
+[Proxy setup](apps/docs/proxy/overview.md), [Install the CA](apps/docs/proxy/ca-installation.md), [Prowlarr and other clients](apps/docs/proxy/client-setup.md)
 
 ## Docker images
 
@@ -244,7 +244,7 @@ All tags use `ghcr.io/germondai/trawl`. Both release variants are published for 
 | `BROWSER_SESSION_MAX_ENTRIES`         | `4`     | Maximum named browser sessions per instance               |
 | `PROXY_URL` / `RESIDENTIAL_PROXY_URL` | unset   | Optional upstream proxies and proxy pools                 |
 
-[All settings](apps/docs/getting-started/configuration.md) · [Environment example](.env.example) · [Upgrade guide](apps/docs/deployment/configuration-migration.md)
+[All settings](apps/docs/getting-started/configuration.md), [Environment example](.env.example), [Upgrade guide](apps/docs/deployment/configuration-migration.md)
 
 ## Documentation and development
 

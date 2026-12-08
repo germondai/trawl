@@ -78,4 +78,4 @@ trawl bench --runs 20 --format json
 
 `doctor` reports local configuration validity, browser availability and instance status. Use `--output` to save the JSON report; review it before sharing, since it includes local paths and process information.
 
-`bench` measures sequential requests to the local server's health endpoint, reporting ready responses and minimum, median (p50), p95, maximum and mean latency. It does not fetch external pages or test browser execution. The default is 20 runs (1–100 supported); the server must already be running. It ignores the selected remote server profile.
+`bench` measures sequential requests to the local server's health endpoint, reporting ready responses and minimum, median (p50), p95, maximum and mean latency. It does not fetch external pages or test browser execution. The default is 20 runs (1 to 100 supported); the server must already be running. It ignores the selected remote server profile.
