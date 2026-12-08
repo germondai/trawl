@@ -15,6 +15,19 @@ on:
         description: Complete the prepared pinned GeoIP resource without building applications
         type: boolean
         default: false
+      transfer_v2_assets:
+        description: Transfer reviewed v2 assets to the prepared draft without signing or publishing
+        type: boolean
+        default: false
+      release_plan_sha256:
+        description: SHA-256 of the prepared release-upload-plan.json
+        type: string
+        default: ""
+      release_transfer_phase:
+        description: Reviewed transfer phase
+        type: choice
+        options: [native, android]
+        default: native
   pull_request:
     branches: [dev, main]
 
@@ -26,6 +39,25 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  transfer_v2_assets:
+    if: github.event_name == 'workflow_dispatch' && inputs.transfer_v2_assets && github.repository == 'germondai/trawl'
+    runs-on: macos-15
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Transfer the reviewed assets without signing keys
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_PLAN_SHA256: ${{ inputs.release_plan_sha256 }}
+          RELEASE_TRANSFER_PHASE: ${{ inputs.release_transfer_phase }}
+          COPYFILE_DISABLE: "1"
+        run: python3 scripts/release-upload.py
+
   geoip_resource:
     if: github.event_name == 'workflow_dispatch' && inputs.bootstrap_geoip_resource && github.repository == 'germondai/trawl'
     runs-on: ubuntu-latest
@@ -79,7 +111,7 @@ jobs:
 
   native:
     needs: changes
-    if: ${{ !inputs.bootstrap_geoip_resource && (needs.changes.outputs.runtime == 'true' || needs.changes.outputs.desktop_native == 'true') }}
+    if: ${{ !inputs.bootstrap_geoip_resource && !inputs.transfer_v2_assets && (needs.changes.outputs.runtime == 'true' || needs.changes.outputs.desktop_native == 'true') }}
     strategy:
       fail-fast: false
       max-parallel: 2
