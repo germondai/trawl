@@ -164,6 +164,31 @@ test("platform runtime changes exercise all targets without compiling Tauri", as
   expect(native.on.pull_request.paths).toBeUndefined()
   expect(native.jobs.native.strategy.matrix.runner).toContain("needs.changes.outputs.native_matrix")
   expect(native.on.workflow_dispatch.inputs.checks_only.default).toBe(false)
+  const packageDistributions = new Function(
+    "github",
+    "inputs",
+    `return (${native.jobs.native.env.TRAWL_PACKAGE_DISTRIBUTIONS.replace(/^\s*\$\{\{\s*|\s*\}\}\s*$/g, "")})`,
+  )
+  expect(packageDistributions({ event_name: "workflow_dispatch" }, { checks_only: false })).toBe(true)
+  expect(packageDistributions({ event_name: "workflow_dispatch" }, { checks_only: true })).toBe(false)
+  expect(packageDistributions({ event_name: "push" }, {})).toBe(false)
+  for (const [head, base, headRepository, expected] of [
+    ["dev", "main", "germondai/trawl", true],
+    ["feature", "dev", "germondai/trawl", false],
+    ["feature", "main", "germondai/trawl", false],
+    ["dev", "main", "contributor/trawl", false],
+  ] as const) {
+    expect(
+      packageDistributions(
+        {
+          event_name: "pull_request",
+          repository: "germondai/trawl",
+          event: { pull_request: { head: { ref: head, repo: { full_name: headRepository } }, base: { ref: base } } },
+        },
+        {},
+      ),
+    ).toBe(expected)
+  }
   for (const name of [
     "Package headless release runtime",
     "Retain headless release runtime",
@@ -171,7 +196,7 @@ test("platform runtime changes exercise all targets without compiling Tauri", as
     "Retain desktop installer",
   ]) {
     expect(native.jobs.native.steps.find((entry: any) => entry.name === name).if).toBe(
-      "github.event_name == 'workflow_dispatch' && !inputs.checks_only",
+      "env.TRAWL_PACKAGE_DISTRIBUTIONS == 'true'",
     )
   }
   for (const name of [
