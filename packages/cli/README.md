@@ -144,4 +144,4 @@ trawl bench --runs 20
 trawl bench --runs 20 --format json
 ```
 
-`doctor` reports local configuration and instance status. Review saved reports before sharing: they contain local paths. `bench` measures latency and readiness of the running local health API (1–100 sequential requests, 20 by default), not external HTTP requests or browser operations. It ignores remote server selection and reports min, p50, p95, max and mean latency.
+`doctor` reports local configuration and instance status. Review saved reports before sharing: they contain local paths. `bench` measures latency and readiness of the running local health API (1 to 100 sequential requests, 20 by default), not external HTTP requests or browser operations. It ignores remote server selection and reports min, p50, p95, max and mean latency.

@@ -1,6 +1,6 @@
 # Cloudflare interstitial benchmarks
 
-[Results](RESULTS.md) · [Measurements](../apps/web/public/benchmarks/latest.json) · [Performance guide](../apps/docs/getting-started/performance.md)
+[Results](RESULTS.md), [Measurements](../apps/web/public/benchmarks/latest.json), [Performance guide](../apps/docs/getting-started/performance.md)
 
 The website and generated report use one dataset, `apps/web/public/benchmarks/latest.json`.
 It records the 2026-10-17 comparison of the development build after v1.8.0, FlareSolverr and
