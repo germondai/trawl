@@ -1,10 +1,11 @@
 import { type BrowserHandle, closeTemporaryContext, newFreshContext } from "@trawl/browser"
 import type { BrowserSession, Cookie, CreateBrowserSession } from "@trawl/types"
-import type { Page } from "patchright"
+import type { FrameLocator, Locator, Page } from "patchright"
 import type { AcquireOptions } from "./orchestrator"
 import { type CaptchaType, type SolveResult, solvePageCaptchas } from "./solvers"
 import { toCookies } from "./utils/cookies"
 import { RequestBudget, sleep } from "./utils/deadline"
+import { moveMouse, notePointer, type Point, viewportOf } from "./utils/pointer"
 import { RequestValidationError } from "./utils/sanitize"
 
 type Context = Awaited<ReturnType<typeof newFreshContext>>
@@ -59,6 +60,53 @@ function stopObservation(entry: Entry) {
   try {
     stop?.()
   } catch {}
+}
+
+// The document a selector is resolved in: the page, or the innermost of the iframes named by
+// `frames`, CSS selectors for the iframe elements, outermost first.
+function scopeOf(page: Page, frames: readonly string[] = []): Page | FrameLocator {
+  return frames.reduce<Page | FrameLocator>((scope, frame) => scope.frameLocator(frame), page)
+}
+
+// Playwright's click leaves the pointer in the middle of the element. A click that navigated
+// away leaves nothing to measure, and the position is then unknown.
+async function centerOf(element: Locator, budget: RequestBudget): Promise<Point | undefined> {
+  try {
+    const box = await element.boundingBox({ timeout: Math.max(1, Math.min(250, budget.remaining())) })
+    return box ? { x: box.x + box.width / 2, y: box.y + box.height / 2 } : undefined
+  } catch {
+    return undefined
+  }
+}
+
+// An iframe's content box, relative to its border box: borders and padding are not part of the
+// framed document.
+async function contentBoxOf(
+  frame: Locator,
+  box: { width: number; height: number },
+): Promise<{ left: number; top: number; width: number; height: number }> {
+  const whole = { left: 0, top: 0, width: box.width, height: box.height }
+  try {
+    const content = await frame.evaluate((element) => {
+      const style = getComputedStyle(element)
+      const [left, right, top, bottom] = [
+        style.paddingLeft,
+        style.paddingRight,
+        style.paddingTop,
+        style.paddingBottom,
+      ].map((value) => Number.parseFloat(value) || 0)
+      return {
+        left: element.clientLeft + left,
+        top: element.clientTop + top,
+        width: element.clientWidth - left - right,
+        height: element.clientHeight - top - bottom,
+      }
+    })
+    const measured = [content?.left, content?.top, content?.width, content?.height]
+    return measured.every(Number.isFinite) && content.width > 0 && content.height > 0 ? content : whole
+  } catch {
+    return whole
+  }
 }
 
 // Contexts are owned by this process. Redis clearance cookies cannot preserve
@@ -201,10 +249,7 @@ export class BrowserSessions {
     budget: RequestBudget,
     onPage?: (requestId?: string) => void,
   ): Promise<unknown> {
-    if (!this.require(id).options.keepPage)
-      throw new RequestValidationError("Session does not retain a page; create it with keepPage", 400)
-    const result = await this.use(id, "", budget, async (_handle, _context, _storage, page) => {
-      if (!page) throw new RequestValidationError("Session page is unavailable", 410)
+    const result = await this.onKeptPage(id, budget, async (page) => {
       onPage?.(this.require(id).requestId)
       // Camoufox isolates ordinary evaluations from the site's globals and functions.
       return page.evaluate(expression.startsWith("mw:") ? expression : `mw:${expression}`)
@@ -218,11 +263,19 @@ export class BrowserSessions {
   }
 
   async solveCaptchas(id: string, budget: RequestBudget, awaitTypes?: CaptchaType[]): Promise<SolveResult> {
-    if (!this.require(id).options.keepPage)
-      throw new RequestValidationError("Session does not retain a page; create it with keepPage", 400)
-    return this.use(id, "", budget, async (_handle, _context, _storage, page) => {
-      if (!page) throw new RequestValidationError("Session page is unavailable", 410)
-      return solvePageCaptchas(page, budget.remaining(), budget.signal, undefined, undefined, 0, awaitTypes)
+    return this.onKeptPage(id, budget, async (page) => {
+      const result = await solvePageCaptchas(
+        page,
+        budget.remaining(),
+        budget.signal,
+        undefined,
+        undefined,
+        0,
+        awaitTypes,
+      )
+      // Only the hCaptcha solver records where it leaves the pointer.
+      if (result.attempted.some((type) => type !== "hcaptcha")) notePointer(page, undefined)
+      return result
     })
   }
 
@@ -231,27 +284,29 @@ export class BrowserSessions {
     budget: RequestBudget,
     options: { selector?: string; text?: string; x?: number; y?: number },
   ): Promise<void> {
-    if (!this.require(id).options.keepPage)
-      throw new RequestValidationError("Session does not retain a page; create it with keepPage", 400)
-    return this.use(id, "", budget, async (_handle, _context, _storage, page) => {
-      if (!page) throw new RequestValidationError("Session page is unavailable", 410)
+    return this.onKeptPage(id, budget, async (page) => {
       if (options.selector) {
+        notePointer(page, undefined)
         await page.click(options.selector, { timeout: budget.remaining() })
+        notePointer(page, await centerOf(page.locator(options.selector), budget))
       } else if (options.text) {
-        await page.getByText(options.text, { exact: true }).click({ timeout: budget.remaining() })
+        const element = page.getByText(options.text, { exact: true })
+        notePointer(page, undefined)
+        await element.click({ timeout: budget.remaining() })
+        notePointer(page, await centerOf(element, budget))
       } else if (options.x !== undefined && options.y !== undefined) {
         await page.mouse.click(options.x, options.y)
+        notePointer(page, { x: options.x, y: options.y })
       }
     })
   }
 
   async type(id: string, budget: RequestBudget, selector: string, text: string): Promise<void> {
-    if (!this.require(id).options.keepPage)
-      throw new RequestValidationError("Session does not retain a page; create it with keepPage", 400)
-    return this.use(id, "", budget, async (_handle, _context, _storage, page) => {
-      if (!page) throw new RequestValidationError("Session page is unavailable", 410)
+    return this.onKeptPage(id, budget, async (page) => {
       const field = page.locator(selector)
+      notePointer(page, undefined)
       await field.click({ timeout: budget.remaining() })
+      notePointer(page, await centerOf(field, budget))
       await field.fill("", { timeout: budget.remaining() })
       // Real key events, one character at a time; a field filled in one step fires none.
       const characters = [...text]
@@ -260,6 +315,74 @@ export class BrowserSessions {
         const share = budget.remaining() / (2 * (characters.length - index))
         await sleep(Math.max(0, Math.min(40 + Math.random() * 110, share)), budget.signal)
       }
+    })
+  }
+
+  // Moves the real mouse onto an element along a human-shaped path and leaves it resting there,
+  // so the page records trusted pointer movement and the element sees it enter. `frame` names
+  // the iframes the element is in. Returns where the pointer rests, in viewport pixels.
+  async hover(
+    id: string,
+    budget: RequestBudget,
+    target: { selector?: string; text?: string },
+    options: { frame?: readonly string[]; steps?: number } = {},
+  ): Promise<Point> {
+    return this.onKeptPage(id, budget, async (page) => {
+      const scope = scopeOf(page, options.frame)
+      const element = target.selector
+        ? scope.locator(target.selector)
+        : scope.getByText(target.text as string, { exact: true })
+      await element.scrollIntoViewIfNeeded({ timeout: budget.remaining() })
+      const box = await element.boundingBox({ timeout: budget.remaining() })
+      if (!box || box.width < 1 || box.height < 1) throw new Error("Hover target has no visible box")
+      const viewport = await viewportOf(page)
+      // Rest somewhere inside the visible part of the element, not dead centre.
+      const left = Math.max(0, box.x)
+      const top = Math.max(0, box.y)
+      const right = Math.min(viewport.width - 1, box.x + box.width)
+      const bottom = Math.min(viewport.height - 1, box.y + box.height)
+      const to = {
+        x: Math.round(left + Math.max(0, right - left) * (0.3 + Math.random() * 0.4)),
+        y: Math.round(top + Math.max(0, bottom - top) * (0.3 + Math.random() * 0.4)),
+      }
+      await moveMouse(page, to, { signal: budget.signal, maxMs: budget.remaining() / 2, steps: options.steps })
+      return to
+    })
+  }
+
+  // Moves the real mouse to a point along a human-shaped path. The point is in viewport pixels,
+  // or relative to the innermost iframe named by `frame`, counted from its content edge as the
+  // frame's own clientX and clientY are. Returns where the pointer rests, in viewport pixels.
+  async mouse(
+    id: string,
+    budget: RequestBudget,
+    point: Point,
+    options: { frame?: readonly string[]; steps?: number } = {},
+  ): Promise<Point> {
+    return this.onKeptPage(id, budget, async (page) => {
+      let to = point
+      const frames = options.frame ?? []
+      if (frames.length) {
+        const frame = scopeOf(page, frames.slice(0, -1)).locator(frames[frames.length - 1])
+        await frame.scrollIntoViewIfNeeded({ timeout: budget.remaining() })
+        const box = await frame.boundingBox({ timeout: budget.remaining() })
+        if (!box || box.width < 1 || box.height < 1) throw new Error("Frame has no visible box")
+        const content = await contentBoxOf(frame, box)
+        if (point.x >= content.width || point.y >= content.height)
+          throw new RequestValidationError(
+            `x and y must fall inside the frame's ${Math.floor(content.width)}x${Math.floor(content.height)} content`,
+            400,
+          )
+        to = { x: box.x + content.left + point.x, y: box.y + content.top + point.y }
+      }
+      const viewport = await viewportOf(page)
+      if (to.x < 0 || to.y < 0 || to.x >= viewport.width || to.y >= viewport.height)
+        throw new RequestValidationError(
+          `x and y must fall inside the ${viewport.width}x${viewport.height} viewport`,
+          400,
+        )
+      await moveMouse(page, to, { signal: budget.signal, maxMs: budget.remaining() / 2, steps: options.steps })
+      return to
     })
   }
 
@@ -427,6 +550,16 @@ export class BrowserSessions {
       entry.info.expiresAt = this.now() + this.ttlMs
       if (handle) this.deps.releaseBrowser(handle)
     }
+  }
+
+  // Runs an operation on the retained page.
+  private async onKeptPage<T>(id: string, budget: RequestBudget, operation: (page: Page) => Promise<T>): Promise<T> {
+    if (!this.require(id).options.keepPage)
+      throw new RequestValidationError("Session does not retain a page; create it with keepPage", 400)
+    return this.use(id, "", budget, async (_handle, _context, _storage, page) => {
+      if (!page) throw new RequestValidationError("Session page is unavailable", 410)
+      return operation(page)
+    })
   }
 
   async shutdown(): Promise<void> {
