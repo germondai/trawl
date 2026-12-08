@@ -42,6 +42,27 @@ function optionalCoordinate(value: unknown, name: string): number | undefined {
   return value
 }
 
+// One iframe selector, or a list of them from the outermost frame to the innermost.
+function optionalFrames(value: unknown): string[] | undefined {
+  if (value === undefined) return undefined
+  const frames = typeof value === "string" ? [value] : value
+  if (
+    !Array.isArray(frames) ||
+    frames.length < 1 ||
+    frames.length > 8 ||
+    !frames.every((frame) => typeof frame === "string" && frame.trim())
+  )
+    throw new RequestValidationError("frame must be an iframe selector or a list of 1 to 8 of them", 400)
+  return frames
+}
+
+function optionalSteps(value: unknown): number | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1 || value > 500)
+    throw new RequestValidationError("steps must be an integer from 1 to 500", 400)
+  return value
+}
+
 export function sessionsRoute(deps = getDeps, poolReady: () => unknown = getPool) {
   const sessions = () => {
     if (!poolReady()) throw new RequestValidationError("Browser pool initializing", 503)
@@ -150,6 +171,32 @@ export function sessionsRoute(deps = getDeps, poolReady: () => unknown = getPool
       try {
         await sessions().type(params.id, budget, selector, input.text)
         return { status: "ok" }
+      } finally {
+        budget.dispose()
+      }
+    })
+    .post("/sessions/:id/hover", async ({ params, body }) => {
+      const input = objectBody(body) as { selector?: unknown; text?: unknown; frame?: unknown; steps?: unknown }
+      const target = { selector: optionalText(input.selector, "selector"), text: optionalText(input.text, "text") }
+      if (!target.selector && !target.text) throw new RequestValidationError("hover requires selector or text", 400)
+      const options = { frame: optionalFrames(input.frame), steps: optionalSteps(input.steps) }
+      const budget = new RequestBudget(maxTimeout(body) ?? deps().defaultMaxTimeout ?? 30_000)
+      try {
+        return { status: "ok", ...(await sessions().hover(params.id, budget, target, options)) }
+      } finally {
+        budget.dispose()
+      }
+    })
+    .post("/sessions/:id/mouse", async ({ params, body }) => {
+      const input = objectBody(body) as { x?: unknown; y?: unknown; frame?: unknown; steps?: unknown }
+      const x = optionalCoordinate(input.x, "x")
+      const y = optionalCoordinate(input.y, "y")
+      if (x === undefined || y === undefined)
+        throw new RequestValidationError("mouse requires x and y coordinates", 400)
+      const options = { frame: optionalFrames(input.frame), steps: optionalSteps(input.steps) }
+      const budget = new RequestBudget(maxTimeout(body) ?? deps().defaultMaxTimeout ?? 30_000)
+      try {
+        return { status: "ok", ...(await sessions().mouse(params.id, budget, { x, y }, options)) }
       } finally {
         budget.dispose()
       }

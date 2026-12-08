@@ -95,6 +95,8 @@ async function run() {
       if (request.url.endsWith("/eval")) return Response.json({ value: "Owned title" })
       if (request.url.endsWith("/cookies")) return Response.json({ cookies: [] })
       if (request.url.endsWith("/click") || request.url.endsWith("/type")) return Response.json({ status: "ok" })
+      if (request.url.endsWith("/hover") || request.url.endsWith("/mouse"))
+        return Response.json({ status: "ok", x: 4, y: 8 })
       if (request.url.endsWith("/solveCaptchas")) return Response.json({ attempted: [], solved: [] })
       if (request.method === "DELETE") return Response.json({ status: "ok" })
       if (request.url.endsWith("/sessions"))
@@ -117,6 +119,8 @@ async function run() {
   assert((await session.cookies()).length === 0, "Wrong cookies response")
   assert((await session.click({ selector: "#submit" })) === undefined, "Wrong click response")
   assert((await session.type({ selector: "#query", text: "Owned" })) === undefined, "Wrong type response")
+  assert((await session.hover({ selector: "#submit" })).x === 4, "Wrong hover response")
+  assert((await session.mouse({ x: 4, y: 8 })).y === 8, "Wrong mouse response")
   assert((await session.solveCaptchas()).attempted.length === 0, "Wrong session result")
   await session.close()
   assert((await client.browser.list()).pages[0].id === pageId, "Wrong observed page")
@@ -129,7 +133,7 @@ async function run() {
   } catch (error) {
     assert(error instanceof TrawlError && error.status === 503, "Wrong API error")
   }
-  assert(requests === 18, "Unexpected request retry")
+  assert(requests === 20, "Unexpected request retry")
   return { requests, passed: true }
 }
 

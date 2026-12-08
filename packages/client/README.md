@@ -148,8 +148,8 @@ Create sessions intended for MCP with `publicOnly: true`; ordinary sessions keep
 trusted-operator access to private targets and cannot be used by MCP.
 
 For a saved ID, use `trawl.sessions.scrape(id, options)`, `.eval(id, expression)`,
-`.cookies(id)`, `.click(id, target)`, `.type(id, input)`, `.solveCaptchas(id, options)`
-and `.destroy(id)`. Session mutations are not retried. The selectors above are
+`.cookies(id)`, `.click(id, target)`, `.type(id, input)`, `.hover(id, target)`,
+`.mouse(id, point)`, `.solveCaptchas(id, options)` and `.destroy(id)`. Session mutations are not retried. The selectors above are
 illustrative; derive them from the page you control.
 
 `click()` accepts one target: `{ selector }`, `{ text }` (exact text), or `{ x, y }`
@@ -158,6 +158,12 @@ text with key events; an empty string clears it. Both resolve to `undefined` on
 success. On a session handle, the second argument accepts client `timeoutMs`,
 `maxResponseBytes` and `signal`; server `maxTimeout` belongs in the first argument.
 For `trawl.sessions` calls with a leading ID, client options are the third argument.
+
+`hover({ selector | text, frame?, steps? })` and `mouse({ x, y, frame?, steps? })` move
+the real mouse along a human-paced path without clicking. `frame` is an iframe selector,
+or a list from the outermost frame to the innermost; with it, mouse coordinates count
+from that frame's content edge. Both resolve to `{ status: "ok", x, y }`, where the
+pointer rests in viewport CSS pixels.
 
 `solveCaptchas({ awaitTypes?, maxTimeout? })` returns `{ attempted: string[],
 solved: string[] }`. An empty result means no widget was attempted; an attempted
