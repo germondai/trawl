@@ -11,6 +11,10 @@ on:
         description: Build only the Windows installer
         type: boolean
         default: false
+      bootstrap_geoip_resource:
+        description: Complete the prepared pinned GeoIP resource without building applications
+        type: boolean
+        default: false
   pull_request:
     branches: [dev, main]
 
@@ -22,6 +26,42 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  geoip_resource:
+    if: github.event_name == 'workflow_dispatch' && inputs.bootstrap_geoip_resource && github.repository == 'germondai/trawl'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Complete and verify the prepared GeoIP build resource
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          geoip_tag=resources-geoip-273fb3dc0053
+          geoip_hash=273fb3dc005316d03d7a2c6c9759bce437d4648975023aaedf21f11eb25b8755
+          mkdir -p "$RUNNER_TEMP/trawl-geoip-resource"
+          cd "$RUNNER_TEMP/trawl-geoip-resource"
+          curl --fail --location --max-time 120 --output GeoLite2-City.mmdb \
+            https://github.com/P3TERX/GeoLite.mmdb/releases/download/2026.12.04/GeoLite2-City.mmdb
+          test "$(wc -c < GeoLite2-City.mmdb)" -eq 50342380
+          printf '%s  %s\n' "$geoip_hash" GeoLite2-City.mmdb | sha256sum --check
+          geoip_draft=$(gh release view "$geoip_tag" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)
+          if [[ "$geoip_draft" == true ]]; then
+            geoip_existing=$(gh release view "$geoip_tag" --repo "$GITHUB_REPOSITORY" --json assets \
+              --jq '.assets[] | select(.name == "GeoLite2-City.mmdb") | .digest')
+            if [[ -z "$geoip_existing" ]]; then
+              timeout 180s gh release upload "$geoip_tag" GeoLite2-City.mmdb --repo "$GITHUB_REPOSITORY"
+            else
+              test "$geoip_existing" = "sha256:$geoip_hash"
+            fi
+            gh release edit "$geoip_tag" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
+          fi
+          curl --fail --location --max-time 120 --output published.mmdb \
+            "https://github.com/$GITHUB_REPOSITORY/releases/download/$geoip_tag/GeoLite2-City.mmdb"
+          printf '%s  %s\n' "$geoip_hash" published.mmdb | sha256sum --check
+
   changes:
     runs-on: ubuntu-latest
     outputs:
@@ -39,7 +79,7 @@ jobs:
 
   native:
     needs: changes
-    if: needs.changes.outputs.runtime == 'true' || needs.changes.outputs.desktop_native == 'true'
+    if: ${{ !inputs.bootstrap_geoip_resource && (needs.changes.outputs.runtime == 'true' || needs.changes.outputs.desktop_native == 'true') }}
     strategy:
       fail-fast: false
       max-parallel: 2
@@ -52,6 +92,12 @@ jobs:
       GOMAXPROCS: "2"
       TRAWL_BUILD_MIN_FREE_GIB: "4"
       TRAWL_HOME: ${{ github.workspace }}/.artifacts/v2/smoke-home
+      TRAWL_PACKAGE_DISTRIBUTIONS: >-
+        ${{ (github.event_name == 'workflow_dispatch' && !inputs.checks_only) ||
+            (github.event_name == 'pull_request' &&
+             github.event.pull_request.head.ref == 'dev' &&
+             github.event.pull_request.base.ref == 'main' &&
+             github.event.pull_request.head.repo.full_name == github.repository) }}
     defaults:
       run:
         shell: bash
@@ -140,12 +186,12 @@ jobs:
           & $harness[0].executable
           exit $LASTEXITCODE
       - name: Package headless release runtime
-        if: github.event_name == 'workflow_dispatch' && !inputs.checks_only
+        if: env.TRAWL_PACKAGE_DISTRIBUTIONS == 'true'
         run: |
           name=$(bun -p '"trawl-runtime-" + process.platform + "-" + process.arch + ".zip"')
           python packages/runtime/scripts/pack-release.py .artifacts/v2/runtime ".artifacts/v2/$name"
       - name: Retain headless release runtime
-        if: github.event_name == 'workflow_dispatch' && !inputs.checks_only
+        if: env.TRAWL_PACKAGE_DISTRIBUTIONS == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: trawl-headless-${{ matrix.runner }}
@@ -153,7 +199,7 @@ jobs:
           retention-days: 7
           if-no-files-found: error
       - name: Package desktop installer
-        if: github.event_name == 'workflow_dispatch' && !inputs.checks_only
+        if: env.TRAWL_PACKAGE_DISTRIBUTIONS == 'true'
         run: |
           case "$RUNNER_OS" in
             macOS) bundles=dmg ;;
@@ -163,7 +209,7 @@ jobs:
           esac
           bun --cwd apps/desktop native:package --bundles "$bundles" --config '{"build":{"beforeBuildCommand":""}}'
       - name: Retain desktop installer
-        if: github.event_name == 'workflow_dispatch' && !inputs.checks_only
+        if: env.TRAWL_PACKAGE_DISTRIBUTIONS == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: trawl-desktop-${{ matrix.runner }}

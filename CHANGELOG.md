@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [2.0.0] - 2026-12-08
 
+- Retain the verified native GeoIP snapshot as a pinned build resource instead of relying on expiring upstream release assets; preserve release PR runtime archives and installers for publication.
 - Document the v2 installation packages, upgrade precautions and direct-distribution signing limits.
 - Bound native smoke-test retries for transient page-preview timeouts without changing application preview limits or accepting a permanently unavailable preview.
 - Scope PR checks to affected workspaces: engine changes run a Linux headless runtime check without rebuilding applications; native desktop inputs retain platform builds, and release/manual verification retains the full gate.

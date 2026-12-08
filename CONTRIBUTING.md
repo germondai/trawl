@@ -131,11 +131,19 @@ is elsewhere. Workspace typechecks remain sequential to bound memory use.
 Use the corresponding scoped checks locally; run `bun run verify` before a
 release. `Native distributions` can be dispatched manually for the complete
 platform matrix, including installers. Enable its `checks_only` input to verify
-a branch without packaging release archives or installers. Local commands are
+a branch without packaging release archives or installers. Release PRs from this
+repository's `dev` to `main` also retain their verified runtime archives and
+installers for publication; ordinary PRs do not package distributions. Local commands are
 `bun run build:native` and `bun run dev:desktop`; they do not publish anything. Check disk and memory
 before native builds and keep `CARGO_BUILD_JOBS=2` on shared development machines.
 The SDK and CLI use the `@trawltools` npm scope. Native distributions are attached
 to the matching GitHub Release. Publishing either requires maintainer approval.
+
+If an upstream GeoIP snapshot is removed, retain the exact verified bytes in a
+prepared build-resource release before changing the pinned URL. The manual
+`bootstrap_geoip_resource` input completes that prepared resource on a GitHub
+runner, checks its size and SHA-256, and leaves the latest application release
+unchanged. This mode does not build applications or receive signing keys.
 
 ### Browser integration tests
 

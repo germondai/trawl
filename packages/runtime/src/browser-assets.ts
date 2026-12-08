@@ -35,7 +35,8 @@ export function browserBuildLabels(
   }
 }
 export const geoipAsset: Download = {
-  url: "https://github.com/P3TERX/GeoLite.mmdb/releases/download/2026.12.01/GeoLite2-City.mmdb",
+  // Retain the verified snapshot independently of upstream release pruning.
+  url: "https://github.com/germondai/trawl/releases/download/resources-geoip-273fb3dc0053/GeoLite2-City.mmdb",
   size: 50342380,
   sha256: "273fb3dc005316d03d7a2c6c9759bce437d4648975023aaedf21f11eb25b8755",
 }
