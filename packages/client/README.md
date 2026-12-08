@@ -4,9 +4,14 @@ A typed HTTP client for TRAWL's native API. Uses ofetch and standard Web APIs in
 Node.js 22+, Bun, Deno 2 and modern browsers. Both ESM and CommonJS exports include
 TypeScript declarations. The client does not install or launch a browser.
 
+## Install
+
+Install with `npm install @trawltools/client@1.0.0`, `bun add @trawltools/client@1.0.0`
+or `deno add npm:@trawltools/client@1.0.0`.
+
 ## Build and install locally
 
-The first npm publication is a separate release step. From the repository root:
+From the repository root:
 
 ```sh
 bun install --frozen-lockfile
@@ -14,9 +19,6 @@ bun --cwd packages/client build
 npm pack ./packages/client --ignore-scripts
 npm install ./trawltools-client-1.0.0.tgz
 ```
-
-After publication, install with `npm install @trawltools/client`, `bun add @trawltools/client`
-or `deno add npm:@trawltools/client`.
 
 ## Scrape
 

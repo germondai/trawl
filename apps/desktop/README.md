@@ -1,4 +1,4 @@
-# TRAWL desktop and Android (unreleased)
+# TRAWL desktop and Android
 
 Tauri 2 with a static Nuxt/NuxtUI frontend. On desktop, the system WebView displays local controls and the native API dashboard. It does not run the scraping browser or keep a separate Nuxt server alive.
 
@@ -13,7 +13,7 @@ bun --cwd apps/desktop native:dev
 bun --cwd apps/desktop native:package
 ```
 
-The macOS development bundle uses [Tauri's ad-hoc signing mode](https://v2.tauri.app/distribute/sign/macos/#ad-hoc-signing) to seal its bundle resources. An explicit `APPLE_SIGNING_IDENTITY` overrides that default for a distribution build. Ad-hoc signing does not provide Developer ID trust or notarization; public distribution still requires the signing and installation checks in the v2 plan.
+The macOS bundle uses [Tauri's ad-hoc signing mode](https://v2.tauri.app/distribute/sign/macos/#ad-hoc-signing) to seal its bundle resources. An explicit `APPLE_SIGNING_IDENTITY` overrides that default for a distribution build. Ad-hoc signing does not provide Developer ID trust or notarization. Direct distribution uses the [platform installation instructions](../../INSTALLATION.md), with package integrity, updater signatures and installation behavior checked separately from publisher identity. See [signing and update keys](SIGNING.md) for the available signing options.
 
 Browser tags share colors and explanatory tooltips: Recommended/Active are green, Latest blue, Repair ready teal, Needs repair/Deprecated orange, Unknown yellow, unsupported states red and Nightly violet. Installed/Not installed remain neutral. Catalog entries can explicitly set `deprecated: true` or `channel: "nightly"`; neither receives Latest or Recommended. The current verified catalog contains no deprecated or nightly entries. Beta version names do not imply Nightly, and unrecognized installations retain their existing unsupported/unknown status.
 

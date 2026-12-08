@@ -5,9 +5,9 @@ description: Use TRAWL's native API from Node.js, Bun, Deno and browser applicat
 
 # JavaScript client
 
-`@trawltools/client` is the independently versioned SDK workspace in this repository.
-Its first npm publication is a separate release step. You can build and install
-a tarball now; see the [package guide](https://github.com/germondai/trawl/blob/main/packages/client/README.md).
+`@trawltools/client` is the independently versioned SDK. Install it with
+`npm install @trawltools/client@1.0.0` or `bun add @trawltools/client@1.0.0`.
+For source builds and local tarballs, see the [package guide](https://github.com/germondai/trawl/blob/main/packages/client/README.md).
 
 The SDK uses ofetch with automatic retries disabled. It supports Node.js 22+, Bun,
 Deno 2 and modern browsers, with ESM, CommonJS and TypeScript declarations.

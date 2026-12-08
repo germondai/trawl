@@ -1,8 +1,8 @@
-# TRAWL CLI (unreleased)
+# TRAWL CLI
 
 The installed `trawl` command uses Node.js 22+. The bundled JavaScript can also be run explicitly with Bun or Deno 2.
 
-The CLI uses the native TRAWL API and manages an optional local server. The package is prepared as `@trawltools/cli`. Its npm installation does not download or install a local runtime.
+The CLI uses the native TRAWL API and manages an optional local server. Install it with `npm install -g @trawltools/cli@1.0.0`. Its npm installation does not download or install a local runtime.
 
 Run `trawl install` to download and verify the runtime for your platform and install the recommended browser. The command prompts before downloading each component. Use `--yes` for unattended setup and `--start` to also start the server in the background. Automatic setup requires a matching runtime archive on the latest stable GitHub release. Local bundles can be installed with `trawl runtime install --from`.
 

@@ -134,7 +134,8 @@ platform matrix, including installers. Enable its `checks_only` input to verify
 a branch without packaging release archives or installers. Local commands are
 `bun run build:native` and `bun run dev:desktop`; they do not publish anything. Check disk and memory
 before native builds and keep `CARGO_BUILD_JOBS=2` on shared development machines.
-The SDK/CLI npm namespace and public native releases remain pending.
+The SDK and CLI use the `@trawltools` npm scope. Native distributions are attached
+to the matching GitHub Release. Publishing either requires maintainer approval.
 
 ### Browser integration tests
 

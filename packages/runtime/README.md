@@ -1,4 +1,4 @@
-# Native runtime (unreleased)
+# Native runtime
 
 Private build and lifecycle package for the CLI and desktop. It packages the existing Bun server, browser launcher, native PoW solver, offline WAF helper and audio helper. It does not introduce a second scraping engine.
 
@@ -37,6 +37,6 @@ User jobs write to the same private `logs/server.log` as desktop-managed servers
 
 The native bundle carries its verified GeoIP database because the upstream download only retains recent releases. Browser and add-on downloads remain explicit first-run setup operations. Cancellation removes partial files and releases the installation lock; concurrent installers cannot replace each other's work.
 
-Native distributions remain in development. Each target must pass native CI and installation checks; public macOS and Windows artifacts additionally require distribution signing and, on macOS, notarization.
+Native distributions require the release gate, applicable native CI and installation checks before publication. The prepared direct-distribution apps use macOS ad-hoc signing and no Windows Authenticode certificate; those limits are documented in the [installation guide](../../INSTALLATION.md). Package integrity and updater signatures are verified separately from platform publisher identity. See [signing and update keys](../../apps/desktop/SIGNING.md).
 
 Browser status distinguishes a missing, incomplete or incompatible installation from a ready browser. Desktop repair and uninstall use the private management interface and reject a running managed instance. Activation is protected by the same lifecycle lock as startup. Native defaults remain loopback-only and use private metrics/certificate paths even after importing an empty config.

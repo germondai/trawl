@@ -102,6 +102,10 @@ Measured **2026-10-17** on a development build after v1.8.0. These are verified 
 
 [Full comparison, medians and CPU/RAM](benchmarks/RESULTS.md) · [Method](benchmarks/README.md) · [Performance guide](apps/docs/getting-started/performance.md) · [Low-resource setup](apps/docs/getting-started/low-resource.md)
 
+## Native apps, CLI and SDK
+
+TRAWL 2.0 adds apps for macOS, Windows, Linux and Android, alongside the existing Docker deployment. See the [installation guide](INSTALLATION.md) for exact packages, platform requirements, upgrade instructions and publisher-signing limitations. The [CLI](packages/cli/README.md) and [TypeScript SDK](packages/client/README.md) use independent `1.0.0` versions.
+
 ## Quick start
 
 Run one browser with MCP, an in-memory clearance cache and persistent dashboard history:
@@ -151,7 +155,7 @@ Returns HTML, cookies, the winning tier and timings. Set `solveEmbeddedCaptchas:
 
 The `packages/client` workspace provides a typed client for Node.js, Bun, Deno and
 browser applications, including scrape options, session handles and structured errors.
-Build it locally before the first npm publication. [Client guide](packages/client/README.md).
+Install it with `npm install @trawltools/client@1.0.0`. [Client guide](packages/client/README.md).
 
 ### Prowlarr, Jackett and FlareSolverr clients
 

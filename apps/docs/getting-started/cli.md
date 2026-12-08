@@ -7,7 +7,7 @@ description: Use the TRAWL CLI with an existing API or run a local server withou
 
 The CLI connects to a TRAWL API and manages an optional headless server. The npm command requires Node.js 22 or newer. The bundled JavaScript also runs explicitly under Bun or Deno.
 
-The packages are prepared as `@trawltools/cli` and `@trawltools/client`. Until the first npm publication, use the [local package build instructions](https://github.com/germondai/trawl/tree/main/packages/cli).
+Install `@trawltools/cli@1.0.0` globally with `npm install -g @trawltools/cli@1.0.0` or `bun add -g @trawltools/cli@1.0.0`. For source builds, see the [local package build instructions](https://github.com/germondai/trawl/tree/main/packages/cli).
 
 Run `trawl` for the command overview, `trawl server` or `trawl config` for group help, and `trawl server start --help` for command usage. Use `--format json` for machine-readable results and errors. In a terminal, install commands show progress bars when a step has a known total.
 
@@ -56,7 +56,7 @@ Interactive `serve` and `server logs` output presents severity and component lab
 
 ### Automatic setup
 
-Install the CLI globally with `bun add -g @trawltools/cli` or `npm install -g @trawltools/cli` after npm publication. The installed command requires Node.js 22 or later. This step only installs the CLI.
+The installed CLI requires Node.js 22 or later. Installing the npm package only installs the CLI.
 
 ```sh
 trawl install
@@ -65,7 +65,7 @@ trawl server start
 
 `trawl install` selects the runtime for your OS and CPU from the latest stable TRAWL release, verifies the archive, and asks before downloading the recommended browser. For unattended setup, pass `--yes`. Add `--start` to start the local server in the background immediately after setup. Use `trawl serve` for foreground execution or `trawl service install` separately to register autostart.
 
-Stop the local server before running `trawl update` or `trawl uninstall`. Both preserve configuration, browser installations, and user data. Update the CLI separately with your package manager. Automatic runtime downloads require a matching archive on the GitHub release. Until those archives ship, use the manual steps above.
+Stop the local server before running `trawl update` or `trawl uninstall`. Both preserve configuration, browser installations, and user data. Update the CLI separately with your package manager. Automatic runtime downloads require a matching archive on the GitHub release. For offline installation, use the manual steps above.
 
 ## Local diagnostics
 
