@@ -1,6 +1,6 @@
 {
-  "name": "@trawl/client",
-  "version": "0.1.0",
+  "name": "@trawltools/client",
+  "version": "1.0.0",
   "description": "Typed HTTP client for the TRAWL scraping API",
   "type": "module",
   "license": "AGPL-3.0-only",

@@ -1,3 +1,4 @@
+import { CAPTCHA_TYPES, type CaptchaType } from "@trawl/types"
 import { sleep } from "../utils/deadline"
 // Solve embedded widgets after interstitial resolution. Built-in solvers run
 // first; an explicitly configured external solver can handle remaining widgets.
@@ -28,6 +29,10 @@ export interface SolveResult {
   attempted: string[]
   solved: string[]
 }
+
+export { CAPTCHA_TYPES, type CaptchaType }
+
+const AWAITED_DETECT_MS = 15_000
 
 // Check for an in-page Turnstile widget via frame URLs and DOM polling.
 // Avoids page.waitForSelector whose timeout option is silently ignored by Camoufox -
@@ -63,13 +68,16 @@ async function detectTurnstile(page: Page, timeoutMs: number, signal?: AbortSign
         .evaluate(() => {
           if (
             document.querySelector(
-              'iframe[src*="challenges.cloudflare.com"], iframe[src*="cdn-cgi/challenge-platform"], .cf-turnstile, #cf-turnstile',
+              'iframe[src*="challenges.cloudflare.com"], iframe[src*="cdn-cgi/challenge-platform"]',
             )
           )
             return "iframe"
           const input = document.querySelector('input[name="cf-turnstile-response"]')
           if (input instanceof HTMLInputElement && input.value.length > 10) return "token"
-          return
+          const mounts = Array.from(document.querySelectorAll(".cf-turnstile, #cf-turnstile"))
+          if (mounts.some((mount) => mount.childElementCount > 0 || mount.checkVisibility?.() !== false))
+            return "iframe"
+          return mounts.length ? "dormant" : undefined
         })
         .catch(() => undefined)
 
@@ -93,44 +101,71 @@ export async function solvePageCaptchas(
   external?: ExternalCaptchaSession,
   proxy?: string,
   detectionGraceMs = 0,
+  awaitTypes?: CaptchaType[],
 ): Promise<SolveResult> {
   if (timeoutMs <= 0 || signal?.aborted) return { attempted: [], solved: [] }
   const deadline = Date.now() + Math.max(0, timeoutMs)
   const attempted: string[] = []
   const solved: string[] = []
 
-  // Quick HTML scan - skip detection entirely for pages with no widget markers
-  const html = await page.content().catch(() => "")
-  const externalProfiles = (await external?.discover(page, html).catch(() => [])) ?? []
-  let mightHaveTurnstile = /cf-turnstile|cloudflare\.com\/turnstile/i.test(html)
-  let mightHaveRecaptcha = /g-recaptcha|google\.com\/recaptcha|recaptcha\.net|grecaptcha/i.test(html)
-  let mightHaveHcaptcha = /h-captcha|hcaptcha\.com/i.test(html)
-  if (mightHaveTurnstile || mightHaveRecaptcha || mightHaveHcaptcha) {
-    const hints = embeddedWidgetHints(html)
-    mightHaveTurnstile &&= hints.turnstile
-    mightHaveRecaptcha &&= hints.recaptcha
-    mightHaveHcaptcha &&= hints.hcaptcha
-  }
-  const mightHaveGeetest = /geetest|gt_container|initGeetest/i.test(html)
-  const mightHaveAltcha = hasAltchaMarkup(html)
-  const mightHaveCap = hasCapChallenge(html)
-  const mightHaveFriendlyCaptcha = hasFriendlyCaptchaMarkup(html)
-  const mightHaveShumei = hasShumeiMarkup(html)
-  const mightHaveBaxiaNc = hasBaxiaNcMarkup(html)
+  // When awaitTypes is specified, skip HTML scan and wait for those widget types to appear.
+  // This handles dynamically loaded captchas (e.g., after clicking a button).
+  let mightHaveTurnstile: boolean
+  let mightHaveRecaptcha: boolean
+  let mightHaveHcaptcha: boolean
+  let mightHaveGeetest: boolean
+  let mightHaveAltcha: boolean
+  let mightHaveCap: boolean
+  let mightHaveFriendlyCaptcha: boolean
+  let mightHaveShumei: boolean
+  let mightHaveBaxiaNc: boolean
+  let externalProfiles: string[] = []
 
-  if (
-    !mightHaveTurnstile &&
-    !mightHaveRecaptcha &&
-    !mightHaveHcaptcha &&
-    !mightHaveGeetest &&
-    !mightHaveAltcha &&
-    !mightHaveFriendlyCaptcha &&
-    !mightHaveCap &&
-    !mightHaveShumei &&
-    !mightHaveBaxiaNc &&
-    !externalProfiles.length
-  ) {
-    return { attempted: [], solved: [] }
+  if (awaitTypes && awaitTypes.length > 0) {
+    // Bypass HTML scan - trust the caller knows which captcha will appear
+    mightHaveTurnstile = awaitTypes.includes("turnstile")
+    mightHaveRecaptcha = awaitTypes.includes("recaptcha")
+    mightHaveHcaptcha = awaitTypes.includes("hcaptcha")
+    mightHaveGeetest = awaitTypes.includes("geetest")
+    mightHaveAltcha = awaitTypes.includes("altcha")
+    mightHaveCap = awaitTypes.includes("cap")
+    mightHaveFriendlyCaptcha = awaitTypes.includes("friendly-captcha")
+    mightHaveShumei = awaitTypes.includes("shumei")
+    mightHaveBaxiaNc = awaitTypes.includes("baxia-nc")
+  } else {
+    // Quick HTML scan - skip detection entirely for pages with no widget markers
+    const html = await page.content().catch(() => "")
+    externalProfiles = (await external?.discover(page, html).catch(() => [])) ?? []
+    mightHaveTurnstile = /cf-turnstile|cloudflare\.com\/turnstile/i.test(html)
+    mightHaveRecaptcha = /g-recaptcha|google\.com\/recaptcha|recaptcha\.net|grecaptcha/i.test(html)
+    mightHaveHcaptcha = /h-captcha|hcaptcha\.com/i.test(html)
+    if (mightHaveTurnstile || mightHaveRecaptcha || mightHaveHcaptcha) {
+      const hints = embeddedWidgetHints(html)
+      mightHaveTurnstile &&= hints.turnstile
+      mightHaveRecaptcha &&= hints.recaptcha
+      mightHaveHcaptcha &&= hints.hcaptcha
+    }
+    mightHaveGeetest = /geetest|gt_container|initGeetest/i.test(html)
+    mightHaveAltcha = hasAltchaMarkup(html)
+    mightHaveCap = hasCapChallenge(html)
+    mightHaveFriendlyCaptcha = hasFriendlyCaptchaMarkup(html)
+    mightHaveShumei = hasShumeiMarkup(html)
+    mightHaveBaxiaNc = hasBaxiaNcMarkup(html)
+
+    if (
+      !mightHaveTurnstile &&
+      !mightHaveRecaptcha &&
+      !mightHaveHcaptcha &&
+      !mightHaveGeetest &&
+      !mightHaveAltcha &&
+      !mightHaveFriendlyCaptcha &&
+      !mightHaveCap &&
+      !mightHaveShumei &&
+      !mightHaveBaxiaNc &&
+      !externalProfiles.length
+    ) {
+      return { attempted: [], solved: [] }
+    }
   }
 
   // Trigger IntersectionObserver-based lazy loading by scrolling, then wait briefly
@@ -152,7 +187,11 @@ export async function solvePageCaptchas(
   // 5s: Turnstile/reCAPTCHA iframes typically appear within 2s of page load;
   // dynamic script-mounted widgets (e.g. Mojeek ALTCHA) can take 2-4s to load module scripts.
   // Retain the original discovery window when verification overlaps page settling.
-  const DETECT_MS = Math.min(5_000 + Math.max(0, detectionGraceMs), Math.max(0, deadline - Date.now()))
+  // A widget the caller is waiting for is mounted by a page action, which can take longer.
+  const DETECT_MS = Math.min(
+    (awaitTypes?.length ? AWAITED_DETECT_MS : 5_000) + Math.max(0, detectionGraceMs),
+    Math.max(0, deadline - Date.now()),
+  )
 
   const recaptchaKind =
     mightHaveRecaptcha && !signal?.aborted && (await external?.canSolve(page, "recaptcha-v2-enterprise", proxy))
@@ -180,7 +219,7 @@ export async function solvePageCaptchas(
             .catch(() => false)
         : hasRecaptchaV2(page, DETECT_MS)
       : Promise.resolve(false),
-    mightHaveGeetest ? hasGeetestSlide(page, DETECT_MS) : Promise.resolve(false),
+    mightHaveGeetest ? hasGeetestSlide(page, DETECT_MS, awaitTypes?.includes("geetest")) : Promise.resolve(false),
     mightHaveAltcha ? hasAltchaWidget(page, DETECT_MS) : Promise.resolve(false),
     mightHaveFriendlyCaptcha ? hasFriendlyCaptchaWidget(page, DETECT_MS) : Promise.resolve(false),
     mightHaveCap ? hasCapWidget(page, DETECT_MS, signal) : Promise.resolve(false),

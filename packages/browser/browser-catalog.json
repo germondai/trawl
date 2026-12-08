@@ -1,0 +1,146 @@
+{
+  "recommendedVersion": "159.0-beta.43",
+  "builds": [
+    {
+      "engine": "camoufox",
+      "name": "Camoufox Firefox",
+      "version": "152.0.4-beta.30",
+      "assets": {
+        "darwin-arm64": {
+          "url": "https://github.com/daijro/camoufox/releases/download/v152.0.4-beta.30/camoufox-152.0.4-beta.30-mac.arm64.zip",
+          "size": 312665777,
+          "sha256": "3b43e766574f286a6a63296cf58b660b7a3120952086c869b4df4c9a71604bc3"
+        },
+        "darwin-x64": {
+          "url": "https://github.com/daijro/camoufox/releases/download/v152.0.4-beta.30/camoufox-152.0.4-beta.30-mac.x86_64.zip",
+          "size": 319886717,
+          "sha256": "f12f90a3650478e670064a2f071c13b998fdd1125f79dc9f6cad5a9b9395b4bc"
+        },
+        "linux-arm64": {
+          "url": "https://github.com/daijro/camoufox/releases/download/v152.0.4-beta.30/camoufox-152.0.4-beta.30-lin.arm64.zip",
+          "size": 653870625,
+          "sha256": "60447260af8bebdb0ec3f2aa72f687b879e5598367303de2e3fdbc7a5be8c124"
+        },
+        "linux-x64": {
+          "url": "https://github.com/daijro/camoufox/releases/download/v152.0.4-beta.30/camoufox-152.0.4-beta.30-lin.x86_64.zip",
+          "size": 663467670,
+          "sha256": "5720d45b894ce1770543de024c6f10d514b38be560fa2dc3226b3d8586caf672"
+        },
+        "win32-x64": {
+          "url": "https://github.com/daijro/camoufox/releases/download/v152.0.4-beta.30/camoufox-152.0.4-beta.30-win.x86_64.zip",
+          "size": 493141328,
+          "sha256": "ea52a02fb1cfb1813ef6a326bea03fb2b650c9774143d953a94a27bfc8f10072"
+        }
+      },
+      "deprecated": true,
+      "securityManifestHashes": {
+        "darwin-arm64": "fb08eb95f25b6614a54a1e7ce9aa9b8bfdaf154ae9364b92ab265191b3358ff8",
+        "darwin-x64": "fb08eb95f25b6614a54a1e7ce9aa9b8bfdaf154ae9364b92ab265191b3358ff8",
+        "linux-arm64": "bedf20f7f83a1528410fabb230ed785aa51e13ce10b140315d210db2d493d984",
+        "linux-x64": "bedf20f7f83a1528410fabb230ed785aa51e13ce10b140315d210db2d493d984",
+        "win32-x64": "a597aebd470cebbcd6b396b0066228a12ea662a673c8501bd62f6fc381da0103"
+      }
+    },
+    {
+      "engine": "camoufox",
+      "name": "Camoufox Firefox",
+      "version": "156.0.1-beta.32",
+      "assets": {
+        "darwin-arm64": {
+          "url": "https://github.com/daijro/camoufox/releases/download/v156.0.1-beta.32/camoufox-156.0.1-beta.32-mac.arm64.zip",
+          "size": 1289761949,
+          "sha256": "531c29fb82ab37dc57e934658de04540861de9b9811473298d88ebdea075b566"
+        }
+      },
+      "securityManifestHashes": {
+        "darwin-arm64": "dd781b7a8553d219dbc8ec6eeeaeefbcf15ce206625c008ff1af8bf66b9756d8"
+      }
+    },
+    {
+      "engine": "camoufox",
+      "name": "Camoufox Firefox",
+      "version": "156.0.1-beta.33",
+      "assets": {
+        "darwin-arm64": {
+          "url": "https://github.com/daijro/camoufox/releases/download/v156.0.1-beta.33/camoufox-156.0.1-beta.33-mac.arm64.zip",
+          "size": 1289766069,
+          "sha256": "ab51bb25c3c2be86cc8943483d046638d3f7064de3563df6a75015bf589bd23d"
+        }
+      },
+      "securityManifestHashes": {
+        "darwin-arm64": "dd781b7a8553d219dbc8ec6eeeaeefbcf15ce206625c008ff1af8bf66b9756d8"
+      }
+    },
+    {
+      "engine": "camoufox",
+      "name": "Camoufox Firefox",
+      "version": "156.0.1-beta.36",
+      "assets": {
+        "darwin-arm64": {
+          "url": "https://github.com/daijro/camoufox/releases/download/v156.0.1-beta.36/camoufox-156.0.1-beta.36-mac.arm64.zip",
+          "size": 1289762241,
+          "sha256": "0ad5663e40f4a2a836e28747256b79f39a5105905f1b244139a7a391f85fda32"
+        }
+      },
+      "securityManifestHashes": {
+        "darwin-arm64": "dd781b7a8553d219dbc8ec6eeeaeefbcf15ce206625c008ff1af8bf66b9756d8"
+      }
+    },
+    {
+      "engine": "camoufox",
+      "name": "Camoufox Firefox",
+      "version": "156.0.1-beta.39",
+      "assets": {
+        "darwin-arm64": {
+          "url": "https://github.com/daijro/camoufox/releases/download/v156.0.1-beta.39/camoufox-156.0.1-beta.39-mac.arm64.zip",
+          "size": 1289869847,
+          "sha256": "9f754b10adbb0e146fe1fa17e1f61136a90e15692fb51eb213b02922a932fb6c"
+        }
+      },
+      "securityManifestHashes": {
+        "darwin-arm64": "7f7ba6ed070487a4a4f7996c6a316eec3e88a261dadf6bd068fd301622bb6054"
+      }
+    },
+    {
+      "engine": "camoufox",
+      "name": "Camoufox Firefox",
+      "version": "159.0-beta.43",
+      "bundledSecurity": true,
+      "securityManifestHashes": {
+        "darwin-arm64": "93bee48f41be24daf3a39923979e527680206dcfa08af51d0324f59dd024b4f9",
+        "linux-arm64": "c2522c8d061631ab9855b7650ed07c5871bf991bd36683fee40bccdac594d66f",
+        "linux-x64": "c2522c8d061631ab9855b7650ed07c5871bf991bd36683fee40bccdac594d66f",
+        "darwin-x64": "93bee48f41be24daf3a39923979e527680206dcfa08af51d0324f59dd024b4f9",
+        "win32-x64": "e250eb1eef92c953b59dda0ae286aa7907f9697683cfee6671c2b9d7c80a876c"
+      },
+      "assets": {
+        "darwin-arm64": {
+          "url": "https://github.com/daijro/camoufox/releases/download/v159.0-beta.43/camoufox-159.0-beta.43-mac.arm64.zip",
+          "size": 1303552990,
+          "sha256": "7a9e73d261912566ba29170fdaf9d8d98be6b15e228727b3f72ad7a69ef89bdc"
+        },
+        "darwin-x64": {
+          "url": "https://github.com/daijro/camoufox/releases/download/v159.0-beta.43/camoufox-159.0-beta.43-mac.x86_64.zip",
+          "size": 1311552357,
+          "sha256": "388ef3c7c36b53f5ec3fdf1ccc60efd1cea1d8b16656ac1e8025fe421256b695"
+        },
+        "linux-arm64": {
+          "url": "https://github.com/daijro/camoufox/releases/download/v159.0-beta.43/camoufox-159.0-beta.43-lin.arm64.zip",
+          "size": 1305557894,
+          "sha256": "4b57cba5ae88388c2440200daf2257be240cf1eac2c2b3adff1e2ecda1900c16"
+        },
+        "linux-x64": {
+          "url": "https://github.com/daijro/camoufox/releases/download/v159.0-beta.43/camoufox-159.0-beta.43-lin.x86_64.zip",
+          "size": 1313063487,
+          "sha256": "9315ff337b730b697a17298b37575945036a2607b888759e900bc31f7f910cb2"
+        },
+        "win32-x64": {
+          "url": "https://github.com/daijro/camoufox/releases/download/v159.0-beta.43/camoufox-159.0-beta.43-win.x86_64.zip",
+          "size": 1327924520,
+          "sha256": "e9bba4a1057dec1ecb84c40d860529b67ecd18a70a3ad47ad4055522f3b092b4"
+        }
+      },
+      "securityModuleHash": "d67f8eda81e48ea775d666b290070119db1aea5a0113c032f4cefee45ccf117b"
+    }
+  ]
+}

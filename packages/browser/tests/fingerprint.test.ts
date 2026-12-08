@@ -20,12 +20,17 @@ describe("runtime fingerprint availability", () => {
     }
   })
 
-  test("finds font data in a macOS app's Resources directory", () => {
+  test.each([false, true])("finds macOS font data for managed install root: %s", (managedRoot) => {
     const root = mkdtempSync(join(tmpdir(), "trawl-fonts-app-"))
     try {
-      mkdirSync(join(root, "Contents", "MacOS"), { recursive: true })
-      mkdirSync(join(root, "Contents", "Resources", "fonts", "M"), { recursive: true })
-      expect(platforms(join(root, "Contents", "MacOS"))).toEqual(["MacIntel", "Linux x86_64", "Linux armv8"])
+      const bundle = managedRoot ? join(root, "Camoufox.app") : root
+      mkdirSync(join(bundle, "Contents", "MacOS"), { recursive: true })
+      mkdirSync(join(bundle, "Contents", "Resources", "fonts", "M"), { recursive: true })
+      expect(platforms(managedRoot ? root : join(bundle, "Contents", "MacOS"))).toEqual([
+        "MacIntel",
+        "Linux x86_64",
+        "Linux armv8",
+      ])
     } finally {
       rmSync(root, { recursive: true, force: true })
     }

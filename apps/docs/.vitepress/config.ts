@@ -8,10 +8,19 @@ export default defineConfig({
 
   cleanUrls: true,
   lastUpdated: true,
+  sitemap: { hostname: "https://docs.trawltools.com" },
 
   transformPageData(pageData) {
-    if (pageData.relativePath === "index.md") {
-      pageData.frontmatter.head ??= []
+    const isHome = pageData.relativePath === "index.md"
+    const path = isHome
+      ? "getting-started/quick-start"
+      : pageData.relativePath.replace(/(^|\/)index\.md$/, "$1").replace(/\.md$/, "")
+    pageData.frontmatter.head ??= []
+    pageData.frontmatter.head.push([
+      "link",
+      { rel: "canonical", href: new URL(path, "https://docs.trawltools.com/").href },
+    ])
+    if (isHome) {
       pageData.frontmatter.head.push([
         "meta",
         { "http-equiv": "refresh", content: "0;url=/getting-started/quick-start" },
@@ -20,14 +29,14 @@ export default defineConfig({
   },
 
   head: [
-    ["link", { rel: "icon", type: "image/png", sizes: "512x512", href: "/favicon.png" }],
+    ["link", { rel: "icon", type: "image/png", sizes: "512x512", href: "/trawl-mark.png" }],
     ["meta", { name: "theme-color", content: "#00e87a" }],
     ["meta", { property: "og:type", content: "website" }],
     ["meta", { property: "og:site_name", content: "TRAWL Docs" }],
   ],
 
   themeConfig: {
-    logo: { light: "/logo-light.svg", dark: "/logo-dark.svg", alt: "TRAWL" },
+    logo: { src: "/trawl-mark.png", alt: "TRAWL" },
     siteTitle: "TRAWL",
 
     nav: [
@@ -41,6 +50,8 @@ export default defineConfig({
         text: "Getting Started",
         items: [
           { text: "Quick Start", link: "/getting-started/quick-start" },
+          { text: "Native Apps", link: "/getting-started/apps" },
+          { text: "CLI and Headless Runtime", link: "/getting-started/cli" },
           { text: "Configuration", link: "/getting-started/configuration" },
           { text: "Challenge & CAPTCHA Support", link: "/getting-started/challenge-support" },
           { text: "Performance & Benchmarks", link: "/getting-started/performance" },
@@ -77,6 +88,7 @@ export default defineConfig({
           { text: "Read and Extract", link: "/api-reference/page-content" },
           { text: "Custom Headers", link: "/api-reference/custom-headers" },
           { text: "Health & Stats", link: "/api-reference/health-stats" },
+          { text: "Instance Observability", link: "/api-reference/observability" },
         ],
       },
       {

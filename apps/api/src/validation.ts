@@ -1,5 +1,6 @@
 import {
   isValidMethod,
+  prepareTargetRequest,
   RequestValidationError,
   requireContentTypeForBody,
   SUPPORTED_METHODS,
@@ -20,6 +21,14 @@ function requireUrl(req: RequestRecord): void {
   if (typeof req.url !== "string" || req.url.trim().length === 0) {
     throw new RequestValidationError("url must be a non-empty string", 400)
   }
+  let url: URL
+  try {
+    url = new URL(req.url)
+  } catch {
+    throw new RequestValidationError("url must be an absolute HTTP(S) URL", 400)
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:")
+    throw new RequestValidationError("url must be an absolute HTTP(S) URL", 400)
 }
 
 export function requestUrl(body: unknown): string {
@@ -55,6 +64,7 @@ export function validateScrapeRequest(body: unknown): asserts body is ScrapeRequ
   requireUrl(body)
   if (body.sessionId !== undefined) validateSessionId(body.sessionId)
   const req = body as RequestRecord & Partial<ScrapeRequest>
+  prepareTargetRequest(body as unknown as ScrapeRequest)
   if (!isValidMethod(req.method)) {
     throw new RequestValidationError(
       `Unsupported method: ${String(req.method)} (allowed: ${SUPPORTED_METHODS.join(", ")})`,

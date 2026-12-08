@@ -93,7 +93,7 @@ export async function runTier1(
   url: string,
   extraHeaders?: Record<string, string>,
   method?: string,
-  body?: string,
+  body?: string | Buffer<ArrayBuffer>,
   proxy?: string,
   validateOutboundUrl?: OutboundUrlValidator,
   ignoreCertificateErrors?: boolean,
@@ -105,6 +105,7 @@ export async function runTier1(
   observeResponse?: (evidence: WafEvidence) => void,
   networkProxy?: string,
   relay?: HttpRelayMode,
+  credentialHeader?: string,
 ): Promise<Tier1Result> {
   const start = Date.now()
   const deadline = start + timeoutMs
@@ -133,6 +134,7 @@ export async function runTier1(
       networkProxy,
       maxResponseBytes,
       relayMode,
+      credentialHeader,
     )
   const first = await once(url, extraHeaders, sessionCookies, undefined, relay)
   if (
@@ -173,7 +175,14 @@ export async function runTier1(
     const headers: Record<string, string> = {}
     for (const [name, value] of Object.entries(extraHeaders ?? {})) headers[name.toLowerCase()] = value
     if (new URL(pageUrl).origin !== new URL(url).origin) {
-      for (const name of ["authorization", "cookie", "proxy-authorization", "host"]) delete headers[name]
+      for (const name of [
+        "authorization",
+        "cookie",
+        "proxy-authorization",
+        "host",
+        ...(credentialHeader ? [credentialHeader.toLowerCase()] : []),
+      ])
+        delete headers[name]
     }
     const cookies =
       sessionCookies ??
@@ -272,7 +281,7 @@ async function runTier1Once(
   url: string,
   extraHeaders?: Record<string, string>,
   method?: string,
-  body?: string,
+  body?: string | Buffer<ArrayBuffer>,
   proxy?: string,
   validateOutboundUrl?: OutboundUrlValidator,
   ignoreCertificateErrors?: boolean,
@@ -285,6 +294,7 @@ async function runTier1Once(
   networkProxy?: string,
   maxResponseBytes?: number,
   relay?: HttpRelayMode,
+  credentialHeader?: string,
 ): Promise<Tier1Result> {
   const start = Date.now()
   const headersAbort = headersTimeoutMs === undefined ? undefined : new AbortController()
@@ -374,7 +384,14 @@ async function runTier1Once(
       redirected = true
       const nextUrl = new URL(location, currentUrl)
       if (nextUrl.origin !== new URL(currentUrl).origin) {
-        for (const name of ["authorization", "cookie", "proxy-authorization", "host"]) delete headers[name]
+        for (const name of [
+          "authorization",
+          "cookie",
+          "proxy-authorization",
+          "host",
+          ...(credentialHeader ? [credentialHeader.toLowerCase()] : []),
+        ])
+          delete headers[name]
       }
       currentUrl = nextUrl.href
       if (

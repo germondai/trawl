@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { isProxyTransportFailure, proxyResponseFailure } from "../src/utils/proxyFailure"
+import { isProxyTransportFailure, normalizeProxyError, proxyResponseFailure } from "../src/utils/proxyFailure"
 
 describe("proxy failure classification", () => {
   test("only treats Proxy-Status with an error parameter as failure", () => {
@@ -12,5 +12,12 @@ describe("proxy failure classification", () => {
   test("recognizes Chromium and Firefox proxy network errors", () => {
     expect(isProxyTransportFailure(new Error("net::ERR_TUNNEL_CONNECTION_FAILED"))).toBeTrue()
     expect(isProxyTransportFailure(new Error("NS_ERROR_PROXY_CONNECTION_REFUSED"))).toBeTrue()
+  })
+
+  test("reads Firefox's proxy authentication error as an authentication failure", () => {
+    expect(normalizeProxyError(new Error("page.goto: NS_ERROR_PROXY_AUTHENTICATION_FAILED"))).toBe(
+      "proxy-authentication-failed",
+    )
+    expect(normalizeProxyError(new Error("NS_ERROR_PROXY_CONNECTION_REFUSED"))).toBe("proxy-connection-failed")
   })
 })

@@ -1,0 +1,36 @@
+{
+  "name": "@trawltools/cli",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "TRAWL API client and local instance manager",
+  "license": "AGPL-3.0-only",
+  "bin": {
+    "trawl": "./dist/index.mjs"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsdown",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test tests"
+  },
+  "dependencies": {
+    "@trawltools/client": "^1.0.0"
+  },
+  "devDependencies": {
+    "@trawl/config": "workspace:*",
+    "@trawl/runtime": "workspace:*",
+    "@types/bun": "^1.4.5",
+    "tsdown": "^0.23.8",
+    "typescript": "^7.0.2"
+  }
+}

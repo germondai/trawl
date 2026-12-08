@@ -30,6 +30,7 @@ import { askVision, MAX_VISION_IMAGE_BYTES, type VisionAnswer, visionConfigured 
 // since the title attribute may not be set yet or may vary across versions.
 const WIDGET_FRAME = 'iframe[src*="hcaptcha.com"]:not([src*="frame=challenge"])'
 const CHALLENGE_FRAME = 'iframe[src*="hcaptcha.com"][src*="frame=challenge"]'
+const INVISIBLE_WIDGET = "frame=checkbox-invisible"
 
 // Selectors within the hCaptcha challenge UI. Source: Asmodei513/hcaptcha-solver,
 // NotHarshhaa/hc_audio_challenger, dev1siN/hc-audio-solver (cross-verified).
@@ -46,6 +47,7 @@ export async function solveHcaptcha(page: Page, timeoutMs = 30_000, signal?: Abo
   signal = signal
     ? AbortSignal.any([signal, AbortSignal.timeout(Math.max(1, timeoutMs))])
     : AbortSignal.timeout(Math.max(1, timeoutMs))
+  let solved: (SolvedProbe & { dispose(): Promise<void> }) | undefined
   try {
     const hasWidget = await page
       .waitForSelector(WIDGET_FRAME, { timeout: Math.max(1, Math.min(8000, deadline - Date.now())), state: "attached" })
@@ -56,31 +58,59 @@ export async function solveHcaptcha(page: Page, timeoutMs = 30_000, signal?: Abo
     // Pick the first hCaptcha iframe (may be multiple on demo pages with difficulty tabs)
     const widget = page.frameLocator(WIDGET_FRAME).first()
 
-    // Step 1: click the checkbox
-    await clickCheckbox(page, widget, deadline, signal)
-    console.log("[hcaptcha] clicked checkbox")
+    solved = await solvedProbe(page, widget, deadline - Date.now())
 
-    // Return as soon as the checkbox passes; retain the full risk-scoring window.
-    const autoPassed = await widget
-      .locator('[aria-checked="true"]')
-      .waitFor({ state: "visible", timeout: Math.max(1, Math.min(2500, deadline - Date.now())) })
-      .then(() => true)
-      .catch(() => false)
-    if (autoPassed) {
-      console.log("[hcaptcha] auto-passed ✓")
-      return true
+    // An invisible widget has no checkbox to press: the site opens the challenge itself.
+    const widgetSrc = await attempt(() =>
+      page
+        .locator(WIDGET_FRAME)
+        .first()
+        .getAttribute("src", { timeout: Math.max(1, Math.min(2000, deadline - Date.now())) }),
+    )
+    if (typeof widgetSrc === "string" && widgetSrc.includes(INVISIBLE_WIDGET)) {
+      const opened = await page
+        .waitForSelector(CHALLENGE_FRAME, {
+          timeout: Math.max(1, Math.min(15_000, deadline - Date.now())),
+          state: "visible",
+        })
+        .then(() => true)
+        .catch(() => false)
+      if (!opened) {
+        // Without a challenge the site either got its token already or never asked for one.
+        const passed = await solved()
+        console.log(`[hcaptcha] invisible widget: ${passed ? "passed without a challenge ✓" : "no challenge opened"}`)
+        return passed
+      }
+      console.log("[hcaptcha] invisible widget: challenge opened")
+    } else {
+      await clickCheckbox(page, widget, deadline, signal)
+      console.log("[hcaptcha] clicked checkbox")
+
+      // Return as soon as the checkbox passes; retain the full risk-scoring window.
+      const autoPassed = await widget
+        .locator('[aria-checked="true"]')
+        .waitFor({ state: "visible", timeout: Math.max(1, Math.min(2500, deadline - Date.now())) })
+        .then(() => true)
+        .catch(() => false)
+      if (autoPassed) {
+        console.log("[hcaptcha] auto-passed ✓")
+        return true
+      }
     }
 
+    if (await solved()) return true
     const challenge = page.frameLocator(CHALLENGE_FRAME).first()
-    if (visionConfigured() && (await solveHcaptchaVision(page, challenge, widget, deadline - Date.now(), signal)))
+    if (visionConfigured() && (await solveHcaptchaVision(page, challenge, solved, deadline - Date.now(), signal)))
       return true
 
     // Image challenge still open - try audio fallback within remaining budget
     const remaining = Math.max(0, deadline - Date.now())
-    return await solveHcaptchaAudio(challenge, widget, remaining, signal, page)
+    return await solveHcaptchaAudio(challenge, solved, remaining, signal, page)
   } catch (err) {
     console.log("[hcaptcha] error:", err instanceof Error ? err.message : err)
     return false
+  } finally {
+    await solved?.dispose()
   }
 }
 
@@ -194,6 +224,7 @@ Coordinates are integers from 0 to 1000 relative to the WHOLE screenshot: x=0 le
 Hints for common puzzles:
 - "points where the line breaks": several coloured lines are drawn; a break is a short gap that interrupts ONE line, with pieces of that line on either side. Click the middle of each gap. A line's free end is not a break, and crossings are not breaks.
 - "piece in the missing spot" or "complete the image": drag the loose piece onto the hole of the same shape.
+- "drag the correct item into the empty space": several candidate items are offered but only ONE fits the pattern. Return exactly one move, from that item to the empty space; never move the others.
 - "shape/object that is different": click the centre of the single odd one out.
 Reply with ONLY one JSON object, no prose, in one of these shapes:
 {"type":"click","points":[{"x":0,"y":0}]} - click exactly the spots the instruction asks for, one point per required click
@@ -532,37 +563,85 @@ const RESPONSE_FIELD = 'textarea[name="h-captcha-response"]'
 
 type SolvedProbe = (waitMs?: number) => Promise<boolean>
 
-// Solved when the checkbox shows as checked or a new response token lands in the page's
-// form field, whichever is seen first. Tokens present before the solve do not count.
-async function solvedProbe(page: Page, checkbox: FrameLocator): Promise<SolvedProbe> {
+// Solved when the checkbox shows as checked or a new response token is seen, whichever
+// comes first. Tokens present before the solve do not count. A site may reset or remove
+// the widget inside its own callback, so the token is also watched as it is issued:
+// hCaptcha writes it to the widget iframe's data-hcaptcha-response attribute first.
+async function solvedProbe(page: Page, checkbox: FrameLocator, lifetimeMs: number) {
   const tokens = () =>
     attempt(() =>
       page.locator(RESPONSE_FIELD).evaluateAll((fields) => fields.map((field) => (field as HTMLTextAreaElement).value)),
     )
   const before = new Set((await tokens()) ?? [])
+  const observation = await attempt(() =>
+    page.evaluateHandle(
+      ({ known, ms, widgetSelector }) => {
+        const attribute = "data-hcaptcha-response"
+        const prior = new Set(known)
+        for (const widget of document.querySelectorAll(widgetSelector)) {
+          const token = widget.getAttribute(attribute)
+          if (token) prior.add(token)
+        }
+        let issued = false
+        const fresh = (token: string | null) => Boolean(token && token.length > 20 && !prior.has(token))
+        const disconnect = () => {
+          observer.disconnect()
+          clearTimeout(timer)
+        }
+        const observer = new MutationObserver((records) => {
+          for (const record of records) {
+            const widget = record.target as Element
+            if (widget.matches(widgetSelector) && (fresh(record.oldValue) || fresh(widget.getAttribute(attribute)))) {
+              issued = true
+              disconnect()
+              break
+            }
+          }
+        })
+        const timer = setTimeout(disconnect, ms)
+        observer.observe(document, {
+          subtree: true,
+          attributes: true,
+          attributeFilter: [attribute],
+          attributeOldValue: true,
+        })
+        return { issued: () => issued, disconnect }
+      },
+      { known: [...before], ms: Math.max(1, lifetimeMs), widgetSelector: WIDGET_FRAME },
+    ),
+  )
   const check = async () =>
-    (await isChecked(checkbox)) || Boolean((await tokens())?.some((token) => token.length > 20 && !before.has(token)))
-  return async (waitMs = 0) => {
-    const until = Date.now() + waitMs
-    for (;;) {
-      if (await check()) return true
-      if (Date.now() >= until) return false
-      await sleep(Math.min(250, Math.max(1, until - Date.now())))
-    }
-  }
+    (await attempt(async () => observation?.evaluate((state) => state.issued()))) ||
+    (await isChecked(checkbox)) ||
+    Boolean((await tokens())?.some((token) => token.length > 20 && !before.has(token)))
+  return Object.assign(
+    async (waitMs = 0) => {
+      const until = Date.now() + waitMs
+      for (;;) {
+        if (await check()) return true
+        if (Date.now() >= until) return false
+        await sleep(Math.min(250, Math.max(1, until - Date.now())))
+      }
+    },
+    {
+      dispose: async () => {
+        await attempt(async () => observation?.evaluate((state) => state.disconnect()))
+        await attempt(async () => observation?.dispose())
+      },
+    },
+  )
 }
 
 async function solveHcaptchaVision(
   page: Page,
   challenge: FrameLocator,
-  checkbox: FrameLocator,
+  solved: SolvedProbe,
   remainingMs: number,
   signal: AbortSignal,
 ): Promise<boolean> {
   const deadline = Date.now() + Math.max(0, remainingMs)
   const frame = page.locator(CHALLENGE_FRAME).first()
   const left = () => deadline - Date.now()
-  const solved = await solvedProbe(page, checkbox)
 
   for (let screen = 1; screen <= MAX_VISION_SCREENS && left() > MIN_VISION_SCREEN_MS && !signal.aborted; screen++) {
     const ready = await challenge
@@ -572,6 +651,11 @@ async function solveHcaptchaVision(
       .then(() => true)
       .catch(() => false)
     if (!ready) {
+      // A challenge that closed may have been accepted.
+      if (await solved(Math.min(2000, Math.max(1, left())))) {
+        console.log("[hcaptcha] solved via vision ✓ (challenge closed)")
+        return true
+      }
       console.log("[hcaptcha] vision: no visual challenge to solve")
       return false
     }
@@ -721,7 +805,7 @@ async function awaitOutcome(
 
 async function solveHcaptchaAudio(
   widget: FrameLocator,
-  checkbox: FrameLocator,
+  solved: SolvedProbe,
   remainingMs: number,
   signal: AbortSignal,
   page: Page,
@@ -810,13 +894,7 @@ async function solveHcaptchaAudio(
       .catch(() => {})
     await sleep(2000, signal)
 
-    // Verify pass - hCaptcha marks the widget via aria-checked when solved
-    if (
-      await checkbox
-        .locator('[aria-checked="true"]')
-        .isVisible({ timeout: Math.max(1, Math.min(2000, deadline - Date.now())) })
-        .catch(() => false)
-    ) {
+    if (await solved()) {
       console.log("[hcaptcha] solved via audio ✓")
       return true
     }

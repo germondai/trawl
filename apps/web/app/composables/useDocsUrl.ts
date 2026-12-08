@@ -1,3 +1,3 @@
 export function useDocsUrl() {
-  return "https://docs.trawl.germondai.com"
+  return useRuntimeConfig().public.docsUrl
 }

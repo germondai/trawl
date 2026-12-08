@@ -1,8 +1,8 @@
 import process from "node:process"
-import { type ReadResponse, Trawl, TrawlError } from "@trawl/client"
+import { type ReadResponse, Trawl, TrawlError } from "@trawltools/client"
 
 const client = new Trawl({
-  baseURL: process.env.TRAWL_BASE_URL || "http://localhost:8191",
+  baseURL: process.env.TRAWL_SERVER || "http://localhost:8191",
   apiKey: process.env.TRAWL_API_KEY || undefined,
   timeoutMs: 70_000,
 })

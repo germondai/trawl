@@ -12,6 +12,63 @@ currently under Unreleased. Existing releases without them return 404.
 
 ## Runnable demos
 
+### Local SDK walkthrough
+
+`showcase.ts` exercises the **built SDK** against a running TRAWL v2 API and an
+owned loopback fixture. It generates an interactive `report.html`, complete JSON
+responses and a JPEG screenshot in a fresh private directory. The report shows
+each SDK call beside its actual return value; it is a saved run, not a live API UI.
+It contacts no external target sites and installs no dependencies.
+
+Start the API from this checkout in one terminal:
+
+```sh
+SESSION_CACHE_DRIVER=memory bun run dev:api
+```
+
+Once its browser pool is ready, run in another terminal:
+
+```sh
+bun --cwd packages/client build
+bun packages/client/examples/showcase.ts
+```
+
+Open the `Report:` path printed by the command in a browser. Use `TRAWL_SERVER`
+for a different local API port and `TRAWL_DEMO_OUTPUT_DIR` for the output parent.
+The API and this demo must share the same host/network namespace: the generated
+fixture URL uses `127.0.0.1`. A remote API or an API in a separate container cannot
+reach that fixture. Only use an instance you control; sessions and temporary
+request history are created on it. The script closes its own session on exit from
+that scenario and stops its fixture server after the run.
+
+The thirteen scenarios cover instance info/health, HTML, Markdown, selector-based
+extraction, JSON POST, target HTTP 404, API validation errors, malformed URL errors, a browser screenshot,
+console/network diagnostics, captured JSON responses, a kept-page session with
+`eval`/cookies/cleanup, and a client timeout. Assertions check the returned values;
+failures produce a nonzero exit code and `FAIL` in the report, preserving the
+received SDK result beside the assertion error. Missing extracted
+fields are `null`; target HTTP 404 is a normal result, whereas API failures throw
+`TrawlError`. Long strings are shortened only in the on-screen preview; JSON files
+retain the full values. Output contains only synthetic fixture data and metadata
+from the selected TRAWL instance; review it before sharing.
+
+The malformed URL scenario asserts HTTP 400, as does the empty-selector validation
+scenario. Error views
+contain selected serializable error fields and the API response body.
+
+For HTTP-only validation, skip the four browser scenarios explicitly:
+
+```sh
+bun packages/client/examples/showcase.ts --http-only
+```
+
+These are reported as `SKIP`, not successful checks. The session scenario types
+into the fixture's input, clicks its Save button, checks the resulting value and
+calls `solveCaptchas()` on this owned page without widgets. Its empty result is
+expected; this does not verify a provider's CAPTCHA integration.
+
+### Single-job demo
+
 `demo.ts` runs one job and saves results to a fresh temporary directory. It does
 not dump cookies or page contents to the terminal. Node/Bun file APIs are used for
 output; the HTTP client itself is also compatible with Deno and browser bundles.
@@ -30,7 +87,7 @@ Available environment variables:
 
 | Variable | Purpose |
 | --- | --- |
-| `TRAWL_BASE_URL` | API URL; defaults to `http://localhost:8191` |
+| `TRAWL_SERVER` | API URL; defaults to `http://localhost:8191` |
 | `TRAWL_API_KEY` | Optional key for an authenticated API gateway |
 | `TRAWL_PROXY_URL` | Optional target proxy; session mode sets it at creation |
 | `TRAWL_DEMO_OUTPUT_DIR` | Explicit output directory instead of a private temporary one |
@@ -40,6 +97,8 @@ Available environment variables:
 The default extract demo uses `h1, h2` and `a` as field selectors. Capture may
 legitimately return an empty array when the page makes no matching request.
 Adapt selectors and response patterns to the target site.
+
+### Backend integration demo
 
 `backend.ts` serves a small browser demo on localhost. It keeps the API key on the
 server, reads one configured source URL, caches it for one minute and shares an
@@ -61,10 +120,10 @@ and CSS selectors illustrate adapters for your own targets; they do not identify
 tested live sites.
 
 ```ts
-import { Trawl, TrawlError } from "@trawl/client"
+import { Trawl, TrawlError } from "@trawltools/client"
 
 const trawl = new Trawl({
-  baseURL: process.env.TRAWL_BASE_URL || "http://localhost:8191",
+  baseURL: process.env.TRAWL_SERVER || "http://localhost:8191",
   apiKey: process.env.TRAWL_API_KEY || undefined,
   timeoutMs: 70_000,
 })

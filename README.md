@@ -1,5 +1,5 @@
 <h1 align="center">
-  <a href="https://trawl.germondai.com" target="_blank">
+  <a href="https://trawltools.com" target="_blank">
     <img align="center" src="https://icons.germondai.com/icons?i=bun,elysia,firefox,nuxt,vitepress" /><br/><br/>
     <span>TRAWL</span>
   </a>
@@ -13,7 +13,7 @@ TRAWL starts with HTTP, reuses verified clearance and opens Camoufox when a brow
 
 The HTTP tier can clear supported ALTCHA and Friendly Captcha v1 access forms with bounded local computation. Ordinary embedded widgets keep their browser lifecycle. [Coverage and limits](apps/docs/getting-started/challenge-support.md).
 
-[Website](https://trawl.germondai.com) · [Documentation](https://docs.trawl.germondai.com) · [Latest release](https://github.com/germondai/trawl/releases/latest)
+[Website](https://trawltools.com) · [Documentation](https://docs.trawltools.com) · [Latest release](https://github.com/germondai/trawl/releases/latest)
 
 ## Features
 
@@ -62,7 +62,7 @@ The HTTP tier can clear supported ALTCHA and Friendly Captcha v1 access forms wi
         • IP filtering: all proxies have fraud score <97%<br>
         • No KYC required<br>
         • Unique free tools: Proxy Bandwidth Checker, Meta Tag Checker, IP Lookup and others!<br><br>
-        <b>Special codes for <a href="https://trawl.germondai.com" target="_blank">TRAWL</a> users:</b><br>
+        <b>Special codes for <a href="https://trawltools.com" target="_blank">TRAWL</a> users:</b><br>
         • <code>TRAWL35</code> - 35% off to Mobile and Residential Proxies<br>
         • <code>TRAWL40</code> - 40% off to ISP (Static) Proxies<br>
         • <code>TRAWL2X</code> - 2X traffic for Black Friday
@@ -81,7 +81,7 @@ The HTTP tier can clear supported ALTCHA and Friendly Captcha v1 access forms wi
         • <b>Residential Proxies:</b> rotating and sticky sessions for scraping and browser automation<br>
         • <b>SERP API:</b> structured Google, Bing, and other search results for research workflows<br>
         • <b>Web Scraper API:</b> collect public web data through a simple API<br><br>
-        <b><a href="https://trawl.germondai.com" target="_blank">TRAWL</a> users:</b><br>
+        <b><a href="https://trawltools.com" target="_blank">TRAWL</a> users:</b><br>
         • Start with free trial traffic and get <b>10% off</b> with code <code>TRAWL10</code>
       </td>
     </tr>
@@ -102,6 +102,10 @@ Measured **2026-10-17** on a development build after v1.8.0. These are verified 
 
 [Full comparison, medians and CPU/RAM](benchmarks/RESULTS.md) · [Method](benchmarks/README.md) · [Performance guide](apps/docs/getting-started/performance.md) · [Low-resource setup](apps/docs/getting-started/low-resource.md)
 
+## Native apps, CLI and SDK
+
+TRAWL 2.0 adds apps for macOS, Windows, Linux and Android, alongside the existing Docker deployment. See the [installation guide](INSTALLATION.md) for exact packages, platform requirements, upgrade instructions and publisher-signing limitations. The [CLI](packages/cli/README.md) and [TypeScript SDK](packages/client/README.md) use independent `1.0.0` versions.
+
 ## Quick start
 
 Run one browser with MCP, an in-memory clearance cache and persistent dashboard history:
@@ -115,14 +119,14 @@ docker run -d --name trawl \
   -e MCP_ENABLED=true \
   -e METRICS_DASHBOARD_ENABLED=true \
   -v trawl_metrics:/data/metrics \
-  ghcr.io/germondai/trawl:1.13.0
+  ghcr.io/germondai/trawl:2.0.0
 
 curl http://localhost:8191/health
 ```
 
 Open [the local dashboard](http://localhost:8191/dashboard). Keep the API and MCP endpoint on a trusted network; dashboard history survives container recreation through the mounted volume.
 
-For Redis and Compose deployments, see the [quick-start guide](apps/docs/getting-started/quick-start.md) and [Compose examples](apps/docs/deployment/docker-compose.md). Use `:1.13.0-baseline` on older CPUs or NAS hardware.
+For Redis and Compose deployments, see the [quick-start guide](apps/docs/getting-started/quick-start.md) and [Compose examples](apps/docs/deployment/docker-compose.md). Use `:2.0.0-baseline` on older CPUs or NAS hardware.
 
 <details>
 <summary>Dashboard preview</summary>
@@ -151,7 +155,7 @@ Returns HTML, cookies, the winning tier and timings. Set `solveEmbeddedCaptchas:
 
 The `packages/client` workspace provides a typed client for Node.js, Bun, Deno and
 browser applications, including scrape options, session handles and structured errors.
-Build it locally before the first npm publication. [Client guide](packages/client/README.md).
+Install it with `npm install @trawltools/client@1.0.0`. [Client guide](packages/client/README.md).
 
 ### Prowlarr, Jackett and FlareSolverr clients
 
@@ -213,8 +217,8 @@ Enable `MITM_ENABLED=true` and point your HTTP-compatible client at port `8192`.
 
 | Tags                             | Use case                             |
 | -------------------------------- | ------------------------------------ |
-| `:latest`, `:1.13.0`             | Standard release for modern hardware |
-| `:baseline`, `:1.13.0-baseline`   | Older x86 CPUs and NAS kernels       |
+| `:latest`, `:2.0.0`             | Standard release for modern hardware |
+| `:baseline`, `:2.0.0-baseline`   | Older x86 CPUs and NAS kernels       |
 | `:nightly`, `:nightly-<dev-sha>`  | Development builds from `dev`        |
 
 All tags use `ghcr.io/germondai/trawl`. Both release variants are published for Linux AMD64 and ARM64. [Standalone containers and source builds](apps/docs/deployment/standalone.md).

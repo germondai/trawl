@@ -22,6 +22,7 @@ Requirements depend on the workspace:
 - **API and shared packages:** Bun 1.4.5 is the runtime and package manager.
 - **Web and docs:** Node.js 26.14.0 runs the Nuxt and VitePress build tools; Bun installs dependencies.
 - **Integration tests:** Docker provides Redis and the Linux browser environment.
+- **Native preview:** Rust and Go build the standalone runtime; Tauri additionally needs the platform's WebView development libraries. See [native development](packages/runtime/README.md) and [desktop setup](apps/desktop/README.md).
 
 The scraper service runs on Bun. Its Docker runtime does not require Node.js.
 
@@ -35,16 +36,45 @@ Docker also bundles the launcher's GeoIP data, fingerprint model and fontconfig,
 then seeds its writable cache at startup. The browser bundle can stay read-only;
 `/tmp` (or the configured user cache) must remain writable. A small Bun patch
 adds `CAMOUFOX_GEOIP_AUTO_UPDATE=0`, set by both images so browser restarts keep
-using the bundled data without requiring a network refresh. Local managed installs
-retain automatic GeoIP updates.
-The web workspace uses TypeScript 6.0.3 because vue-tsc
+using the bundled data without requiring a network refresh. Managed installations
+also use their verified bundled GeoIP snapshot; repairs and application/runtime
+updates supply the pinned data instead of fetching it during browser startup.
+Docker and managed native installations use only the official `camoufox` launcher.
+`packages/browser/browser-catalog.json` owns the recommended version, platform
+assets, sizes, digests and verified security resources. Both Docker image variants
+and the native browser manager read it. Keep historical builds selectable for
+rollback; adding a build requires a verified artifact and target smoke checks.
+Web and desktop workspaces use TypeScript 6.0.3 because vue-tsc
 needs its JavaScript compiler API; the API and shared packages use TypeScript 7.
+
+Scoped root overrides keep VitePress 1.6.4 on patched Vite 6, Archiver 8 on
+Readdir Glob 4, and Node Pre Gyp 2.0.3 on Tar 8. The Node Pre Gyp patch migrates
+its archive calls to Tar 8's async API and preserves local file URL handling.
+These are build tools and require the documented Node 26/Bun 1.4.5 toolchain;
+the published SDK/CLI runtime requirements are unchanged. Remove the scoped
+rules and patch when upstream declares compatible fixed dependencies.
 
 Docker builds the native PoW solver with Rust 1.100.1 and checks its protocol vectors
 and runtime ABI. It builds the offline WAF worker with Go 1.27.4. Rod requires `got/lib/lcs`,
 removed in `got` 0.43.0, and the constructor API removed in `fetchup` 0.4.0; keep
 `got` at 0.42.4 and `fetchup` at 0.3.0. The module retains Go 1.26 as its minimum
 language version.
+
+Native dependency maintenance also covers the four Cargo lockfiles and Android's
+Gradle dependencies. Tauri API/CLI and Rust runtime use the 2.13 line; its
+Linux integration uses GTK 0.19. Keep these bindings aligned when upgrading. The current native toolchain is Rust 1.100.0. Reqwest 0.13
+keeps the bundled Mozilla root certificates through an explicit client builder;
+it does not switch API, update or DNS requests to platform certificate trust.
+JNI 0.22 callbacks borrow their environment explicitly and retain global Java
+references behind `Arc` while background calls are pending.
+
+Android uses Kotlin 2.4.21, Gradle 9.7.0 and AGP 9.3.1. Keep the Tauri 2 legacy
+DSL opt-outs until its Android template supports the replacement DSL. Newer
+AGP 9.5.2 and Gradle 9.9.2 are outside Kotlin 2.4.21's fully supported range;
+see the [Kotlin compatibility matrix](https://kotlinlang.org/docs/gradle-configure-project.html).
+The Android Jackson BOM aligns the mapper and Tauri's JSON-org module on the
+latest 2.x line. Tauri's `Invoke` constructor exposes the `com.fasterxml.jackson`
+mapper type; Jackson 3 uses a different package and is not a drop-in replacement.
 
 ```bash
 git clone https://github.com/germondai/trawl.git
@@ -75,11 +105,45 @@ We use [Biome](https://biomejs.dev/) for both:
 bun run check       # read-only format, lint, and import-order check
 bun run fix         # apply safe Biome fixes and formatting
 bun run typecheck   # typecheck TypeScript workspaces, including browser/tier tests
-bun run build       # production-build the web and docs apps
+bun run build       # build SDK, CLI, desktop frontend, web and docs
 bun run verify      # full release gate: check, types, tests, and builds
 ```
 
-CI runs `bun run verify` on every PR.
+PR checks are selected by `scripts/ci-scope.py` from the complete merge-base diff,
+including deleted files and both sides of moves. Formatting always runs. Engine
+changes run shared-package typechecks/tests, packed SDK/CLI checks and one Linux
+headless runtime smoke check; they do not build Nuxt applications or Tauri.
+Website and documentation changes build only their respective applications.
+Desktop frontend changes run its typecheck, tests and frontend build without
+compiling Tauri. Shared client/configuration/type contracts also check the desktop
+frontend because it consumes them.
+
+Runtime/launcher/platform changes and the browser catalog/security resources use
+all five headless targets. Tauri builds,
+app sealing and native lifecycle tests run only for native desktop inputs, such
+as `src-tauri`, desktop scripts/assets and its package manifest, plus the shared
+locale/shortcut JSON files embedded by Rust. Global dependency or build
+configuration changes, unknown inputs, workflow changes and manual or
+release verification retain the full gate. The shared lockfile is deliberately
+conservative: it can change application dependencies even when the edited source
+is elsewhere. Workspace typechecks remain sequential to bound memory use.
+
+Use the corresponding scoped checks locally; run `bun run verify` before a
+release. `Native distributions` can be dispatched manually for the complete
+platform matrix, including installers. Enable its `checks_only` input to verify
+a branch without packaging release archives or installers. Release PRs from this
+repository's `dev` to `main` also retain their verified runtime archives and
+installers for publication; ordinary PRs do not package distributions. Local commands are
+`bun run build:native` and `bun run dev:desktop`; they do not publish anything. Check disk and memory
+before native builds and keep `CARGO_BUILD_JOBS=2` on shared development machines.
+The SDK and CLI use the `@trawltools` npm scope. Native distributions are attached
+to the matching GitHub Release. Publishing either requires maintainer approval.
+
+If an upstream GeoIP snapshot is removed, retain the exact verified bytes in a
+prepared build-resource release before changing the pinned URL. The manual
+`bootstrap_geoip_resource` input completes that prepared resource on a GitHub
+runner, checks its size and SHA-256, and leaves the latest application release
+unchanged. This mode does not build applications or receive signing keys.
 
 ### Browser integration tests
 
@@ -194,8 +258,9 @@ TRAWL_POOL_RESOURCE_TESTS=1 BROWSER_BLOCK_ADS=false BROWSER_HARDWARE_CONCURRENCY
 The fixtures simulate a challenge page; they do not establish live CAPTCHA
 success rates. Heavy browser workloads may require a larger memory limit.
 
-PRs run formatting, typechecks, tests, builds and packed-client checks. Branch
-pushes do not repeat CI. Full browser checks run once in the release pipeline,
+PRs run formatting and the affected typechecks, tests, builds and package checks.
+Branch pushes do not repeat CI. Reusable release and nightly verification still
+run `bun run verify`. Full browser checks run once in the release pipeline,
 including resource tests, on the built standard AMD64 image with Bun and wreq.
 Both standard and baseline images are built once for AMD64 and ARM64, then checked
 with non-root/read-only startup and `/v1` fixtures. Only their tested digests are
@@ -289,7 +354,7 @@ The `type` is one of `feat`, `fix`, `chore`, `docs`, `ci`, `refactor`, `test`, `
 
 1. **Open an issue first** for non-trivial changes. A two-paragraph problem statement is enough.
 2. **Branch from `main`.** Use a descriptive name (`feat/captcha-hcaptcha`, `fix/redis-reconnect`).
-3. **Run `bun run verify` before pushing.** Lint, types, tests, and production builds must be clean.
+3. **Run the affected checks before pushing.** Formatting, relevant types/tests and affected builds must pass. Run `bun run verify` for release preparation and global build/dependency changes.
 4. **Update `CHANGELOG.md`** under `## [Unreleased]` for any user-visible change.
 5. **Fill out the PR template** - the checklist catches the easy-to-miss items.
 6. **Keep PRs focused.** One feature or fix per PR; large refactors should be split.

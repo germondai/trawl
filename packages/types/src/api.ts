@@ -27,6 +27,10 @@ export interface InputCookie {
 // Single source of truth for the request-method union - @trawl/tiers derives its
 // runtime SUPPORTED_METHODS array from this same literal set (see sanitize.ts).
 export type SupportedMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" | "OPTIONS" | "TRACE" | "QUERY"
+export type TargetAuth =
+  | { type: "basic"; username: string; password: string }
+  | { type: "bearer"; token: string }
+  | { type: "api-key"; name: string; value: string; in: "header" | "query" }
 
 export interface ScrapeRequest {
   url: string
@@ -42,6 +46,9 @@ export interface ScrapeRequest {
   headers?: Record<string, string>
   method?: SupportedMethod
   body?: string
+  bodyEncoding?: "base64"
+  /** Explicit target credentials; requires HTTP-only maxTier: 1. Instance authentication is separate. */
+  targetAuth?: TargetAuth
   httpReplay?: boolean
   // Strict per-request route: target traffic must use this proxy and never fall back direct.
   proxy?: string
@@ -215,6 +222,7 @@ export interface WafDetection {
 }
 
 export interface ScrapeResponse {
+  requestId?: string
   waf?: WafDetection
   url: string
   html: string
@@ -228,8 +236,8 @@ export interface ScrapeResponse {
   captchasSolved?: string[] // captcha types solved during this request (e.g. ['turnstile', 'recaptcha-v2'])
   captchaDiagnostics?: { kind: string; status: string }[]
   proxyUsed?: boolean // true if the winning tier routed through a proxy
-  // JSON representation of the navigation bytes returned by the native API.
-  body?: Record<string, number>
+  // Bun Uint8Array JSON uses numeric keys; browser Buffer JSON uses type/data.
+  body?: Record<string, number> | { type: "Buffer"; data: number[] }
   // Upstream response headers (lowercased keys), preserved verbatim so the proxy
   // can forward Set-Cookie, Content-Disposition, Content-Range, cache validators, etc.
   responseHeaders?: Record<string, string>
@@ -269,6 +277,7 @@ export interface ScrapeResponse {
 }
 
 export interface PageMetadata {
+  requestId?: string
   waf?: WafDetection
   url: string
   statusCode: number
@@ -369,6 +378,41 @@ export interface SessionEvalRequest {
   maxTimeout?: number
 }
 
+export type SessionClickRequest = (
+  | { selector: string; text?: never; x?: never; y?: never }
+  | { text: string; selector?: never; x?: never; y?: never }
+  | { x: number; y: number; selector?: never; text?: never }
+) & { maxTimeout?: number }
+
+export interface SessionTypeRequest {
+  selector: string
+  text: string
+  maxTimeout?: number
+}
+
+export const CAPTCHA_TYPES = [
+  "turnstile",
+  "recaptcha",
+  "hcaptcha",
+  "geetest",
+  "altcha",
+  "friendly-captcha",
+  "cap",
+  "shumei",
+  "baxia-nc",
+] as const
+export type CaptchaType = (typeof CAPTCHA_TYPES)[number]
+
+export interface SessionSolveCaptchasRequest {
+  awaitTypes?: CaptchaType[]
+  maxTimeout?: number
+}
+
+export interface SessionSolveCaptchasResponse {
+  attempted: string[]
+  solved: string[]
+}
+
 export interface ServerInfoResponse {
   msg: string
   version: string
@@ -434,4 +478,40 @@ export interface SessionEvalResponse<T = unknown> {
 
 export interface SessionCloseResponse {
   status: "ok"
+}
+export interface DashboardEvent {
+  id?: string
+  at: string
+  domain: string
+  source: string
+  durationMs: number
+  success: boolean
+  tier: number | null
+  statusCode: number | null
+  category: string | null
+  severity: string | null
+  captchas?: CaptchaOutcome[]
+}
+
+export interface DashboardSnapshot {
+  startedAt: string | null
+  rangeMinutes: number
+  retainedEvents: number
+  requests: number
+  successes: number
+  failures: number
+  averageMs: number
+  maximumMs?: number
+  bySource: Record<string, number>
+  byTier: Record<string, { attempts: number; successes: number }>
+  bucketMs: number
+  timeline: { minute: string; requests: number; failures: number; averageMs: number }[]
+  domains: { domain: string; requests: number; failures: number }[]
+  recentEvents: DashboardEvent[]
+  captchas?: {
+    attempts: number
+    solved: number
+    failed: number
+    kinds: { kind: string; attempts: number; solved: number; failed: number }[]
+  }
 }

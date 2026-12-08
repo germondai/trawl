@@ -9,11 +9,14 @@ import {
   ScrapeError,
   scrape,
 } from "@trawl/tiers"
-import { safeUrl } from "../logger"
+import { captures } from "../captures"
+import { captureRequestInput } from "../historyCapture"
+import { requestId, safeUrl } from "../logger"
 import { metrics } from "../metrics"
 import { runLoggedScrape } from "../requestLogging"
 import { MitmCa } from "./ca"
 import { ChallengeCache, type ChallengeMode } from "./challengeCache"
+import { decodedBody } from "./decodedBody"
 import {
   directForwardHttp,
   directForwardHttps,
@@ -29,6 +32,68 @@ import { responseFromBlockedEvidence, responseFromScrapeResult } from "./respons
 // MITM-terminated, so expose it only to clients that trust this instance's CA.
 
 const MAX_HEADER_BYTES = 64 * 1024
+
+function proxyRequestContext(input: { url: string; method: string; headers: Record<string, string>; body?: Buffer }) {
+  if ((input.body?.byteLength ?? 0) > (captures?.policy.artifactBytes ?? 0))
+    return { operation: "scrape" as const, parameters: {}, requestReason: "artifact-byte-limit" }
+  let body: string | undefined, bodyEncoding: "base64" | undefined
+  if (input.body) {
+    try {
+      body = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(input.body)
+    } catch {
+      body = input.body.toString("base64")
+      bodyEncoding = "base64"
+    }
+  }
+  return {
+    operation: "scrape" as const,
+    bodyEncoding,
+    parameters: { url: input.url, method: input.method, headers: proxySanitizeHeaders(input.headers), body },
+  }
+}
+
+function captureDirect(
+  id: string,
+  response?: ForwardResultBuffered,
+  input?: { url: string; method: string; headers: Record<string, string>; body?: Buffer },
+) {
+  if (!captures?.enabled) return
+  try {
+    const entry = metrics.request(id)
+    if (!entry) return
+    const text =
+      response && /^(?:text\/|application\/(?:json|[^;]*xml))/i.test(response.contentType)
+        ? decodedBody(response.body, response.headers["content-encoding"], captures.policy.artifactBytes)?.toString(
+            "utf8",
+          )
+        : undefined
+    let savedInput: { request?: string; requestReason?: string } = {}
+    if (captures.policy.request && input) {
+      if ((input.body?.byteLength ?? 0) > captures.policy.artifactBytes)
+        savedInput = { requestReason: "artifact-byte-limit" }
+      else {
+        const context = {
+          source: "proxy",
+          ...proxyRequestContext(input),
+        }
+        savedInput = captureRequestInput(captures, context)
+        if (response && savedInput.request) {
+          const enriched = captureRequestInput(captures, { ...context, response: { headers: response.headers } })
+          if (enriched.request) savedInput = enriched
+        }
+      }
+    }
+    captures.capture({
+      requestId: id,
+      requestAt: entry.at,
+      html: text,
+      contentType: response?.contentType,
+      ...savedInput,
+    })
+  } catch {
+    // Optional history never changes proxy delivery or buffering policy.
+  }
+}
 
 export const shouldBypassTier0 = (alwaysScrape: boolean | undefined, cachedMode: ChallengeMode | undefined): boolean =>
   alwaysScrape === true || cachedMode === "cf"
@@ -371,101 +436,142 @@ async function proxyRequest(
   const useHttps = url.startsWith("https://")
   let tier0: ForwardResult
   const tier0Started = Date.now()
-  metrics.recordTierZeroAttempt()
-  const controller = new AbortController()
-  const disconnect = () => controller.abort()
-  stream.once("close", disconnect)
+  const traceId = requestId()
+  const finish = metrics.startRequest(traceId, "proxy", url, method)
+  const trace = { id: traceId, finish }
   try {
-    if (useHttps) {
-      const parsed = new URL(url)
-      tier0 = await directForwardHttps({
-        host: parsed.hostname,
-        port: parsed.port ? Number(parsed.port) : 443,
-        method,
-        path: `${parsed.pathname}${parsed.search}`,
-        headers: sanitized,
-        body,
-        skipChallengeDetection: !canEscalate,
-        signal: controller.signal,
-      })
-    } else {
-      tier0 = await directForwardHttp({
-        url,
-        method,
-        headers: sanitized,
-        body,
-        skipChallengeDetection: !canEscalate,
-        signal: controller.signal,
-      })
+    metrics.recordTierZeroAttempt()
+    const controller = new AbortController()
+    const disconnect = () => controller.abort()
+    stream.once("close", disconnect)
+    try {
+      if (useHttps) {
+        const parsed = new URL(url)
+        tier0 = await directForwardHttps({
+          host: parsed.hostname,
+          port: parsed.port ? Number(parsed.port) : 443,
+          method,
+          path: `${parsed.pathname}${parsed.search}`,
+          headers: sanitized,
+          body,
+          skipChallengeDetection: !canEscalate,
+          signal: controller.signal,
+        })
+      } else {
+        tier0 = await directForwardHttp({
+          url,
+          method,
+          headers: sanitized,
+          body,
+          skipChallengeDetection: !canEscalate,
+          signal: controller.signal,
+        })
+      }
+    } catch (err) {
+      tier0 = { mode: "error", error: err instanceof Error ? err : new Error(String(err)) }
+    } finally {
+      stream.off("close", disconnect)
     }
-  } catch (err) {
-    tier0 = { mode: "error", error: err instanceof Error ? err : new Error(String(err)) }
-  } finally {
-    stream.off("close", disconnect)
-  }
-  if (stream.destroyed) {
-    if (tier0.mode === "stream") tier0.socket.destroy()
-    return
-  }
-
-  if (tier0.mode === "error") {
-    if (opts.debug) console.log(`[proxy] Tier 0 error for ${safeUrl(url)}: ${tier0.error.message}`)
-    if (!canEscalate && tier0.requestSent !== false) {
-      writeResponseFromBuffer(
-        stream,
-        502,
-        { "content-type": "text/plain; charset=utf-8", "proxy-status": "trawl; error=http_protocol_error" },
-        Buffer.from("Upstream request failed; request was not replayed"),
-        "text/plain; charset=utf-8",
+    if (stream.destroyed) {
+      if (tier0.mode === "stream") tier0.socket.destroy()
+      metrics.record({
+        requestId: traceId,
         method,
-      )
+        source: "proxy",
+        url,
+        durationMs: Date.now() - tier0Started,
+        statusCode: 499,
+      })
       return
     }
-    return await serveViaScrape(stream, url, method, clientHeaders, body, opts)
-  }
 
-  if (
-    canEscalate &&
-    opts.escalate429 &&
-    tier0.status === 429 &&
-    (tier0.mode === "stream" || !tier0.challengeDetected)
-  ) {
-    if (opts.debug) console.log(`[proxy] Tier 0 HTTP 429 for ${safeUrl(url)} -> optional scrape fallback`)
-    // Keep the original response for a failed solve. Rate limiting alone does not
-    // establish a persistent challenge on this host, so do not update its cache.
-    if (tier0.mode === "stream") {
-      tier0.socket.setTimeout(0)
-      stream.once("close", () => tier0.mode === "stream" && tier0.socket.destroy())
+    if (tier0.mode === "error") {
+      if (opts.debug) console.log(`[proxy] Tier 0 error for ${safeUrl(url)}: ${tier0.error.message}`)
+      if (!canEscalate && tier0.requestSent !== false) {
+        metrics.record({
+          requestId: traceId,
+          method,
+          source: "proxy",
+          url,
+          durationMs: Date.now() - tier0Started,
+          statusCode: 502,
+        })
+        writeResponseFromBuffer(
+          stream,
+          502,
+          { "content-type": "text/plain; charset=utf-8", "proxy-status": "trawl; error=http_protocol_error" },
+          Buffer.from("Upstream request failed; request was not replayed"),
+          "text/plain; charset=utf-8",
+          method,
+        )
+        return
+      }
+      return await serveViaScrape(stream, url, method, clientHeaders, body, opts, undefined, trace)
     }
-    return await serveViaScrape(stream, url, method, clientHeaders, body, opts, tier0)
-  }
 
-  if (tier0.mode === "stream") {
-    if (opts.debug) console.log(`[proxy] Tier 0 stream for ${safeUrl(url)} -> ${tier0.status}`)
+    if (
+      canEscalate &&
+      opts.escalate429 &&
+      tier0.status === 429 &&
+      (tier0.mode === "stream" || !tier0.challengeDetected)
+    ) {
+      if (opts.debug) console.log(`[proxy] Tier 0 HTTP 429 for ${safeUrl(url)} -> optional scrape fallback`)
+      // Keep the original response for a failed solve. Rate limiting alone does not
+      // establish a persistent challenge on this host, so do not update its cache.
+      if (tier0.mode === "stream") {
+        tier0.socket.setTimeout(0)
+        stream.once("close", () => tier0.mode === "stream" && tier0.socket.destroy())
+      }
+      return await serveViaScrape(stream, url, method, clientHeaders, body, opts, tier0, trace)
+    }
+
+    if (tier0.mode === "stream") {
+      if (opts.debug) console.log(`[proxy] Tier 0 stream for ${safeUrl(url)} -> ${tier0.status}`)
+      challengeCache?.set(domain, "direct")
+      metrics.record({
+        requestId: traceId,
+        method,
+        source: "proxy",
+        url,
+        durationMs: Date.now() - tier0Started,
+        tier: 0,
+        statusCode: tier0.status,
+      })
+      writeResponseFromStream(
+        stream,
+        tier0.status,
+        tier0.headers,
+        tier0.socket,
+        tier0.contentType,
+        body?.length ?? 0,
+        tier0.prefix,
+        method,
+      )
+      captureDirect(traceId, undefined, { url, method, headers: clientHeaders, body })
+      return
+    }
+
+    if (canEscalate && tier0.challengeDetected) {
+      if (opts.debug) console.log(`[proxy] Tier 0 challenge for ${safeUrl(url)} -> escalating to scrape()`)
+      challengeCache?.set(domain, "cf")
+      return await serveViaScrape(stream, url, method, clientHeaders, body, opts, undefined, trace)
+    }
+
     challengeCache?.set(domain, "direct")
-    metrics.record({ source: "proxy", url, durationMs: Date.now() - tier0Started, tier: 0, statusCode: tier0.status })
-    writeResponseFromStream(
-      stream,
-      tier0.status,
-      tier0.headers,
-      tier0.socket,
-      tier0.contentType,
-      body?.length ?? 0,
-      tier0.prefix,
+    metrics.record({
+      requestId: traceId,
       method,
-    )
-    return
+      source: "proxy",
+      url,
+      durationMs: Date.now() - tier0Started,
+      tier: 0,
+      statusCode: tier0.status,
+    })
+    writeResponseFromBuffer(stream, tier0.status, tier0.headers, tier0.body, tier0.contentType, method)
+    captureDirect(traceId, tier0, { url, method, headers: clientHeaders, body })
+  } finally {
+    finish?.()
   }
-
-  if (canEscalate && tier0.challengeDetected) {
-    if (opts.debug) console.log(`[proxy] Tier 0 challenge for ${safeUrl(url)} -> escalating to scrape()`)
-    challengeCache?.set(domain, "cf")
-    return await serveViaScrape(stream, url, method, clientHeaders, body, opts)
-  }
-
-  challengeCache?.set(domain, "direct")
-  metrics.record({ source: "proxy", url, durationMs: Date.now() - tier0Started, tier: 0, statusCode: tier0.status })
-  writeResponseFromBuffer(stream, tier0.status, tier0.headers, tier0.body, tier0.contentType, method)
 }
 
 // Tier 1+ fallback: reissue through the existing browser-backed scrape pipeline.
@@ -517,6 +623,7 @@ export async function serveViaScrape(
   body: Buffer | undefined,
   opts: MitmProxyOptions,
   rateLimitResponse?: ForwardResultBuffered | ForwardResultStream,
+  trace?: { id: string; finish?: () => void },
 ): Promise<void> {
   if (stream.destroyed) {
     if (rateLimitResponse?.mode === "stream") rateLimitResponse.socket.destroy()
@@ -531,6 +638,7 @@ export async function serveViaScrape(
   stream.once("close", disconnect)
   try {
     if (!isValidMethod(method)) {
+      if (trace) metrics.record({ requestId: trace.id, method, source: "proxy", url, durationMs: 0, statusCode: 400 })
       writeResponse(stream, 400, Buffer.from(`unsupported method: ${method}`), "text/plain; charset=utf-8")
       return
     }
@@ -547,6 +655,13 @@ export async function serveViaScrape(
       },
       { ...opts.deps, signal, trustedProxyHeaders: true },
       scrape,
+      trace?.id,
+      metrics,
+      undefined,
+      trace?.finish,
+      captures,
+      rateLimitResponse ? (result) => Boolean(result && result.statusCode < 400) : undefined,
+      captures?.policy.request ? proxyRequestContext({ url, method, headers: clientHeaders, body }) : undefined,
     )
     if (signal.aborted || stream.destroyed) {
       if (rateLimitResponse?.mode === "stream") rateLimitResponse.socket.destroy()
@@ -555,6 +670,13 @@ export async function serveViaScrape(
     }
     if (rateLimitResponse && scrapeResult.statusCode >= 400) {
       writeOriginalResponse(stream, rateLimitResponse, body?.length ?? 0, method)
+      if (trace)
+        captureDirect(trace.id, rateLimitResponse.mode === "buffer" ? rateLimitResponse : undefined, {
+          url,
+          method,
+          headers: clientHeaders,
+          body,
+        })
       return
     }
     if (rateLimitResponse?.mode === "stream") rateLimitResponse.socket.destroy()
@@ -596,6 +718,13 @@ export async function serveViaScrape(
       if (opts.debug)
         console.log(`[proxy] HTTP 429 fallback failed for ${safeUrl(url)} -> preserving original response`)
       writeOriginalResponse(stream, rateLimitResponse, body?.length ?? 0, method)
+      if (trace)
+        captureDirect(trace.id, rateLimitResponse.mode === "buffer" ? rateLimitResponse : undefined, {
+          url,
+          method,
+          headers: clientHeaders,
+          body,
+        })
       return
     }
     const evidence = err instanceof ScrapeError ? terminalBlockedEvidence(err) : undefined

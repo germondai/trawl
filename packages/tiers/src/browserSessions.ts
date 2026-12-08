@@ -2,8 +2,9 @@ import { type BrowserHandle, closeTemporaryContext, newFreshContext } from "@tra
 import type { BrowserSession, Cookie, CreateBrowserSession } from "@trawl/types"
 import type { Page } from "patchright"
 import type { AcquireOptions } from "./orchestrator"
+import { type CaptchaType, type SolveResult, solvePageCaptchas } from "./solvers"
 import { toCookies } from "./utils/cookies"
-import { RequestBudget } from "./utils/deadline"
+import { RequestBudget, sleep } from "./utils/deadline"
 import { RequestValidationError } from "./utils/sanitize"
 
 type Context = Awaited<ReturnType<typeof newFreshContext>>
@@ -15,13 +16,21 @@ interface Entry {
   browser?: BrowserHandle["browser"]
   browserId?: number
   busy: boolean
+  requestId?: string
   releaseRetention?: () => void
+  stopObservation?: () => void
   requestReplacement?: (reason: string) => void
   closing?: Promise<void>
   opening?: Promise<Context>
   sessionStorage: Map<string, [string, string][]>
 }
 interface Options {
+  observeSessionPage?: (
+    page: Page,
+    sessionId: string,
+    browser: Pick<BrowserHandle, "id" | "headful">,
+    busy: () => boolean,
+  ) => () => void
   acquireBrowser(domain: string, budgetMs: number, options: AcquireOptions): Promise<BrowserHandle>
   releaseBrowser(handle: BrowserHandle): void
   maxSessions?: number
@@ -31,6 +40,7 @@ interface Options {
   requireProxy?: boolean
   trustedProxyCa?: (proxy: string) => Promise<string | undefined>
   networkProxy?: (upstream?: string) => Promise<string>
+  directNetworkProxy?: (upstream?: string) => Promise<string>
 }
 
 export function validateSessionId(id: unknown): asserts id is string {
@@ -41,6 +51,14 @@ export function validateSessionId(id: unknown): asserts id is string {
       400,
     )
   }
+}
+
+function stopObservation(entry: Entry) {
+  const stop = entry.stopObservation
+  entry.stopObservation = undefined
+  try {
+    stop?.()
+  } catch {}
 }
 
 // Contexts are owned by this process. Redis clearance cookies cannot preserve
@@ -177,11 +195,17 @@ export class BrowserSessions {
     return this.require(id).options.publicOnly ? this.deps.networkProxy : undefined
   }
 
-  async evaluate(id: string, expression: string, budget: RequestBudget): Promise<unknown> {
+  async evaluate(
+    id: string,
+    expression: string,
+    budget: RequestBudget,
+    onPage?: (requestId?: string) => void,
+  ): Promise<unknown> {
     if (!this.require(id).options.keepPage)
       throw new RequestValidationError("Session does not retain a page; create it with keepPage", 400)
     const result = await this.use(id, "", budget, async (_handle, _context, _storage, page) => {
       if (!page) throw new RequestValidationError("Session page is unavailable", 410)
+      onPage?.(this.require(id).requestId)
       // Camoufox isolates ordinary evaluations from the site's globals and functions.
       return page.evaluate(expression.startsWith("mw:") ? expression : `mw:${expression}`)
     })
@@ -191,6 +215,52 @@ export class BrowserSessions {
 
   async cookies(id: string, budget: RequestBudget): Promise<Cookie[]> {
     return this.use(id, "", budget, async (_handle, context) => toCookies(await context.cookies()))
+  }
+
+  async solveCaptchas(id: string, budget: RequestBudget, awaitTypes?: CaptchaType[]): Promise<SolveResult> {
+    if (!this.require(id).options.keepPage)
+      throw new RequestValidationError("Session does not retain a page; create it with keepPage", 400)
+    return this.use(id, "", budget, async (_handle, _context, _storage, page) => {
+      if (!page) throw new RequestValidationError("Session page is unavailable", 410)
+      return solvePageCaptchas(page, budget.remaining(), budget.signal, undefined, undefined, 0, awaitTypes)
+    })
+  }
+
+  async click(
+    id: string,
+    budget: RequestBudget,
+    options: { selector?: string; text?: string; x?: number; y?: number },
+  ): Promise<void> {
+    if (!this.require(id).options.keepPage)
+      throw new RequestValidationError("Session does not retain a page; create it with keepPage", 400)
+    return this.use(id, "", budget, async (_handle, _context, _storage, page) => {
+      if (!page) throw new RequestValidationError("Session page is unavailable", 410)
+      if (options.selector) {
+        await page.click(options.selector, { timeout: budget.remaining() })
+      } else if (options.text) {
+        await page.getByText(options.text, { exact: true }).click({ timeout: budget.remaining() })
+      } else if (options.x !== undefined && options.y !== undefined) {
+        await page.mouse.click(options.x, options.y)
+      }
+    })
+  }
+
+  async type(id: string, budget: RequestBudget, selector: string, text: string): Promise<void> {
+    if (!this.require(id).options.keepPage)
+      throw new RequestValidationError("Session does not retain a page; create it with keepPage", 400)
+    return this.use(id, "", budget, async (_handle, _context, _storage, page) => {
+      if (!page) throw new RequestValidationError("Session page is unavailable", 410)
+      const field = page.locator(selector)
+      await field.click({ timeout: budget.remaining() })
+      await field.fill("", { timeout: budget.remaining() })
+      // Real key events, one character at a time; a field filled in one step fires none.
+      const characters = [...text]
+      for (const [index, character] of characters.entries()) {
+        await page.keyboard.type(character)
+        const share = budget.remaining() / (2 * (characters.length - index))
+        await sleep(Math.max(0, Math.min(40 + Math.random() * 110, share)), budget.signal)
+      }
+    })
   }
 
   async use<T>(
@@ -204,6 +274,7 @@ export class BrowserSessions {
       page?: Page,
     ) => Promise<T>,
     requirePublicOnly = false,
+    requestId?: string,
   ): Promise<T> {
     const entry = this.require(id)
     if (requirePublicOnly && !entry.options.publicOnly)
@@ -241,7 +312,11 @@ export class BrowserSessions {
         const proxy = entry.options.proxy
         const trustedCa = proxy ? await budget.run(async () => this.deps.trustedProxyCa?.(proxy)) : undefined
         const pendingContext = newFreshContext(handle.browser, {
-          proxy: entry.options.publicOnly ? await budget.run(async () => this.deps.networkProxy?.(proxy)) : proxy,
+          proxy: entry.options.publicOnly
+            ? await budget.run(async () => this.deps.networkProxy?.(proxy))
+            : this.deps.directNetworkProxy
+              ? await budget.run(() => this.deps.directNetworkProxy!(proxy))
+              : proxy,
           ignoreHttpsErrors: entry.options.ignoreCertificateErrors || Boolean(trustedCa),
           requestReplacement: handle.requestBrowserReplacement,
         })
@@ -251,6 +326,7 @@ export class BrowserSessions {
         entry.browser = handle.browser
         entry.browserId = handle.id
         entry.context.once?.("close", () => {
+          stopObservation(entry)
           if (this.entries.get(id) === entry) this.entries.delete(id)
           entry.releaseRetention?.()
         })
@@ -259,9 +335,24 @@ export class BrowserSessions {
         throw new RequestValidationError("Session is no longer available", 410)
       const context = entry.context
       if (entry.options.keepPage && (!entry.page || entry.page.isClosed())) {
-        entry.page = await budget.run(() => context.newPage())
+        stopObservation(entry)
+        const page: Page = await budget.run(() => context.newPage())
+        entry.page = page
+        entry.requestId = undefined
+        try {
+          entry.stopObservation = this.deps.observeSessionPage?.(
+            page,
+            id,
+            { id: handle.id, headful: handle.headful },
+            () => entry.busy,
+          )
+        } catch {}
       }
-      return await budget.run(() => operation(acquired, context, entry.sessionStorage, entry.page))
+      // A failed navigation/setup leaves uncertain page provenance unassigned.
+      if (domain) entry.requestId = undefined
+      const result = await budget.run(() => operation(acquired, context, entry.sessionStorage, entry.page))
+      if (domain) entry.requestId = requestId
+      return result
     } catch (error) {
       // A timed out operation can still be mutating storage. Retire its context
       // before releasing the lease; never reuse an uncertain session.
@@ -361,6 +452,7 @@ export class BrowserSessions {
   }
 
   private async remove(entry: Entry, handle?: BrowserHandle, opening?: Promise<Context>): Promise<void> {
+    stopObservation(entry)
     if (this.entries.get(entry.info.id) === entry) this.entries.delete(entry.info.id)
     if (entry.closing) return entry.closing
     entry.sessionStorage.clear()

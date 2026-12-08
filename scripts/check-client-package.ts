@@ -39,7 +39,7 @@ try {
   const source = readFileSync(join(root, "packages/client/tests/runtime-smoke.mjs"), "utf8")
   writeFileSync(smoke, source)
   const consumer =
-    'import { Trawl, type Fetch, type ScrapeRequest, type ReadRequest, type ExtractRequest } from "@trawl/client"; interface Search { query: string }; const body: Search = { query: "owned" }; const options: ScrapeRequest = { url: "https://target.example", method: "POST", body }; const read: ReadRequest = { ...options, format: "text" }; const extract: ExtractRequest = { ...options, fields: { title: { selector: "h1" } } }; const fetch: Fetch = globalThis.fetch; new Trawl({ fetch, headers: { "x-owned": "yes" } });'
+    'import { Trawl, type Fetch, type ScrapeRequest, type ReadRequest, type ExtractRequest } from "@trawltools/client"; interface Search { query: string }; const body: Search = { query: "owned" }; const options: ScrapeRequest = { url: "https://target.example", method: "POST", body }; const read: ReadRequest = { ...options, format: "text" }; const extract: ExtractRequest = { ...options, fields: { title: { selector: "h1" } } }; const fetch: Fetch = globalThis.fetch; new Trawl({ fetch, headers: { "x-owned": "yes" } });'
   for (const extension of ["mts", "cts"]) writeFileSync(join(directory, `consumer.${extension}`), consumer)
   const config = join(directory, "tsconfig.json")
   writeFileSync(
@@ -69,8 +69,8 @@ try {
   writeFileSync(
     commonJS,
     source.replace(
-      'import { Trawl, TrawlError } from "@trawl/client"',
-      'const { Trawl, TrawlError } = require("@trawl/client")',
+      'import { Trawl, TrawlError } from "@trawltools/client"',
+      'const { Trawl, TrawlError } = require("@trawltools/client")',
     ),
   )
   console.log(`CommonJS: ${await run(["node", commonJS], directory)}`)

@@ -41,6 +41,9 @@ Content-Type: application/json
 | `POST`   | `/sessions/:id/scrape`   | Scrape within an existing session  |
 | `POST`   | `/sessions/:id/eval`     | Evaluate JavaScript on a kept page |
 | `GET`    | `/sessions/:id/cookies`  | Read the session cookie jar        |
+| `POST`   | `/sessions/:id/click`    | Click on a kept page               |
+| `POST`   | `/sessions/:id/type`     | Type into a field on a kept page   |
+| `POST`   | `/sessions/:id/solveCaptchas` | Solve CAPTCHAs on a kept page |
 | `DELETE` | `/sessions/:id`          | Close a browser session            |
 
 ## Forward proxy

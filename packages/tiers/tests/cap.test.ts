@@ -44,3 +44,22 @@ test("CAP honors cancellation without executing page code", async () => {
   expect(await solveCap(page, 1000, AbortSignal.abort())).toBe(false)
   expect(await solveCap(page, 0)).toBe(false)
 })
+
+test("awaited captcha types are attempted even when the page markup has no marker yet", async () => {
+  let scanned = false
+  const page = {
+    content: async () => {
+      scanned = true
+      return "<html><body>Send code</body></html>"
+    },
+    frames: () => [],
+    evaluate: async () => true,
+  } as unknown as Page
+  expect(await solvePageCaptchas(page, 1000)).toEqual({ attempted: [], solved: [] })
+  scanned = false
+  expect(await solvePageCaptchas(page, 1000, undefined, undefined, undefined, 0, ["cap"])).toEqual({
+    attempted: ["cap"],
+    solved: ["cap"],
+  })
+  expect(scanned).toBe(false)
+})

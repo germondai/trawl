@@ -4,6 +4,8 @@ import { sleep } from "../utils/deadline"
 
 import { randomUUID } from "node:crypto"
 import { unlink } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import type { Page } from "patchright"
 import { matchGeetestPiece } from "./geetestImage"
 import { runFfmpeg } from "./subprocess"
@@ -211,8 +213,8 @@ async function findSliderGapByScreenshot(
   signal?: AbortSignal,
 ): Promise<number> {
   const id = randomUUID().slice(0, 8)
-  const pngPath = `/tmp/gt-${id}.png`
-  const rawPath = `/tmp/gt-${id}.raw`
+  const pngPath = join(tmpdir(), `gt-${id}.png`)
+  const rawPath = join(tmpdir(), `gt-${id}.raw`)
 
   try {
     // Screenshot the SVG challenge image - this is where the notch is
@@ -334,7 +336,7 @@ export async function isGeetestSuccess(page: Page): Promise<boolean> {
     .catch(() => false)
 }
 
-export async function hasGeetestSlide(page: Page, timeout = 2000): Promise<boolean> {
+export async function hasGeetestSlide(page: Page, timeout = 2000, awaitWidget = false): Promise<boolean> {
   const widget = await page
     .evaluate((selector) => {
       const visible = Array.from(document.querySelectorAll(selector)).some((el) => {
@@ -348,8 +350,8 @@ export async function hasGeetestSlide(page: Page, timeout = 2000): Promise<boole
     }, WIDGET_ENTRY)
     .catch(() => undefined)
   if (widget?.visible) return true
-  // SDK initialization may mount a widget later; links and prose must not trigger a solve.
-  if (!widget?.initializing || timeout <= 0) return false
+  // Explicit awaiting can precede SDK injection; ordinary links and prose still do not trigger a wait.
+  if ((!widget?.initializing && !awaitWidget) || timeout <= 0) return false
   return page
     .waitForSelector(WIDGET_ENTRY, { timeout, state: "visible" })
     .then(() => true)

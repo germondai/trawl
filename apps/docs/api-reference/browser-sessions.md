@@ -77,6 +77,35 @@ The retained page closes with its context on session expiry, deletion, a timed-o
 
 An outbound URL policy installed by a restricted client such as MCP remains active on the retained page, including background requests and eval. Later native requests do not remove that protection. Request-specific headers and capture listeners are removed after each scrape. The optional Cloudflare solver capture is installed once per page and reused across navigations.
 
+## Kept pages: click, type and CAPTCHAs
+
+Some pages only show a CAPTCHA after an action, such as pressing a "Send code" button. These
+operations drive the retained page with real mouse and keyboard input and then run the solvers on
+whatever the action produced. All three require a `keepPage` session, accept an optional
+`maxTimeout` in milliseconds and share the busy handling described above.
+
+```sh
+curl -X POST http://localhost:8191/sessions/web/type   -H 'Content-Type: application/json'   -d '{"selector":"input[type=email]","text":"user@example.com"}'
+
+curl -X POST http://localhost:8191/sessions/web/click   -H 'Content-Type: application/json'   -d '{"text":"Send code"}'
+
+curl -X POST http://localhost:8191/sessions/web/solveCaptchas   -H 'Content-Type: application/json'   -d '{"awaitTypes":["hcaptcha"]}'
+```
+
+`POST /sessions/:id/click` clicks one target: `selector` (a CSS or Playwright selector), `text`
+(an element whose text matches exactly) or the viewport coordinates `x` and `y`. It returns
+`{ "status": "ok" }`.
+
+`POST /sessions/:id/type` clears the field matched by `selector` and types `text` one key at a
+time with short pauses, so the page receives ordinary `keydown`, `input` and `keyup` events. The
+selector must match a single element. It returns `{ "status": "ok" }`.
+
+`POST /sessions/:id/solveCaptchas` detects and solves the CAPTCHAs on the retained page and
+returns `{ "attempted": [...], "solved": [...] }`. Detection normally starts from markers in the
+page HTML. A widget injected after a click may not be there yet, so `awaitTypes` names the types to
+wait for (up to 15 seconds each) regardless of the HTML: `turnstile`, `recaptcha`, `hcaptcha`,
+`geetest`, `altcha`, `friendly-captcha`, `cap`, `shumei`, `baxia-nc`.
+
 ## FlareSolverr compatibility
 
 These `/v1` commands use the same sessions as the native API:

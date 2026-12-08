@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
-import { Trawl, TrawlError } from "@trawl/client"
+import { Trawl, TrawlError } from "@trawltools/client"
 
 const commands = ["scrape", "read", "extract", "screenshot", "inspect", "capture", "session"]
 const [command, url] = process.argv.slice(2)
@@ -12,7 +12,7 @@ if (!commands.includes(command) || !url) {
 }
 
 const client = new Trawl({
-  baseURL: process.env.TRAWL_BASE_URL || "http://localhost:8191",
+  baseURL: process.env.TRAWL_SERVER || "http://localhost:8191",
   apiKey: process.env.TRAWL_API_KEY || undefined,
   timeoutMs: 70_000,
 })

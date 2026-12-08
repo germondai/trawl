@@ -1,7 +1,8 @@
 import { cp } from "node:fs/promises"
 import type { BrowserHandle, PoolBrowser, PoolStats } from "@trawl/types"
-import { Camoufox, INSTALL_DIR } from "camoufox"
+import { INSTALL_DIR } from "camoufox"
 import { FINGERPRINT_POOL } from "./fingerprint"
+import { launchCamoufox as Camoufox } from "./launcher"
 import { toPlaywrightProxy } from "./proxy"
 
 // Camoufox wraps Playwright but doesn't re-export Browser/BrowserContext types.
@@ -113,6 +114,8 @@ export class BrowserPool {
   private contentProcesses!: number
   private hardwareConcurrency?: number
   private geoipIp?: string
+  private locale?: string
+  private fingerprints: ReadonlyArray<(typeof FINGERPRINT_POOL)[number]>
   private blockAds: boolean
   private virtualDisplay: boolean
   private label: string
@@ -146,6 +149,8 @@ export class BrowserPool {
     contentProcesses = 2,
     hardwareConcurrency,
     geoipIp,
+    locale,
+    os,
     blockAds = true,
     virtualDisplay = false,
     label = "pool",
@@ -168,6 +173,10 @@ export class BrowserPool {
     contentProcesses?: number
     hardwareConcurrency?: number
     geoipIp?: string
+    // A BCP 47 tag, or "auto" to take the language of the egress IP's country.
+    locale?: string
+    // Pin every browser to one advertised operating system instead of rotating profiles.
+    os?: "windows" | "macos" | "linux"
     blockAds?: boolean
     virtualDisplay?: boolean
     label?: string
@@ -196,6 +205,13 @@ export class BrowserPool {
     this.contentProcesses = contentProcesses
     this.hardwareConcurrency = hardwareConcurrency
     this.geoipIp = geoipIp
+    this.locale = locale
+    const platform = os === "windows" ? "Win32" : os === "macos" ? "MacIntel" : "Linux"
+    this.fingerprints = os
+      ? FINGERPRINT_POOL.filter((profile) => profile.platform.startsWith(platform))
+      : FINGERPRINT_POOL
+    if (this.fingerprints.length === 0)
+      throw new Error(`No ${os} browser profile is available; build the image with CAMOUFOX_KEEP_SPOOFED_OS_FONTS=1`)
     this.blockAds = blockAds
     this.virtualDisplay = virtualDisplay
     this.label = label
@@ -233,7 +249,7 @@ export class BrowserPool {
       // Pick a fingerprint for this instance; the picked OS drives the browser's
       // navigator.platform, locale, timezone, and the HTTP UA the orchestrator sends.
       // Shuffled pool (not sequential) so 4 browsers don't all get the same fingerprint.
-      const fingerprint = FINGERPRINT_POOL[i % FINGERPRINT_POOL.length]
+      const fingerprint = this.fingerprints[i % this.fingerprints.length]
       if (this.coldBoot) {
         // Register sleeping capacity without launching. The first acquire launches
         // this entry alone so Camoufox's shared addon setup cannot race siblings.
@@ -254,6 +270,7 @@ export class BrowserPool {
       // Bounded like every other launch: an unbounded hang here leaves init() pending
       // forever with the HTTP listener already up, so the pod never becomes ready and
       // never fails either. Throwing lets the startup probe restart the container.
+      const launchStartedAt = performance.now()
       const { browser, context } = await this.launchWithin(fingerprint, this.launchTimeoutMs)
       const entry: PoolEntry = {
         id: i,
@@ -269,7 +286,9 @@ export class BrowserPool {
       }
       this.entries.push(entry)
       this.watchEntry(entry)
-      console.log(`[${this.label}] browser ${i + 1}/${this.poolSize} ready (UA=${fingerprint.platform})`)
+      console.log(
+        `[${this.label}] browser ${i + 1}/${this.poolSize} ready (UA=${fingerprint.platform}) launchMs=${Math.round(performance.now() - launchStartedAt)}`,
+      )
       this.wakeAcquires()
     }
 
@@ -322,7 +341,7 @@ export class BrowserPool {
     const browser = await Camoufox({
       // `"virtual"` launches headful Camoufox behind Xvfb; Camoufox tears the display
       // down with the browser. This mode is used by the optional DataDome pool.
-      headless: this.virtualDisplay ? "virtual" : true,
+      headless: this.virtualDisplay ? (process.platform === "linux" ? "virtual" : false) : true,
       // Let the API finish its drain before Playwright closes the browser on a signal.
       handleSIGTERM: this.drainTimeoutMs === 0,
       handleSIGINT: this.drainTimeoutMs === 0,
@@ -352,8 +371,9 @@ export class BrowserPool {
           : { "navigator.hardwareConcurrency": this.hardwareConcurrency }),
       },
       // Locale matches the picked fingerprint so navigator.language + HTTP Accept-Language
-      // + browser-side Intl locale all align.
-      locale: fingerprint.locale,
+      // + browser-side Intl locale all align. GeoIP always sets the timezone from the egress
+      // IP; "auto" lets it set the language too, so the two describe the same place.
+      ...(this.locale === "auto" ? {} : { locale: this.locale ?? fingerprint.locale }),
       timezone: fingerprint.timezone,
       // Camoufox 150.x managed-mode relies on `firefox_user_prefs` (Playwright
       // maps this to firefoxUserPrefs). The earlier `prefs` key was silently
