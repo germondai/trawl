@@ -18,6 +18,7 @@ export type ChallengeType =
   | "friendly-captcha"
   | "shumei"
   | "baxia"
+  | "tcaptcha"
   | "none"
 
 export function isCloudflareErrorUrl(url: string): boolean {
@@ -290,6 +291,35 @@ export function hasShumei(html: string): boolean {
         isActiveScript(script) &&
         (/\/smcp(?:\.min)?\.js(?:[?#]|$)/i.test(htmlAttribute(script, "src") ?? "") ||
           /\binitSMCaptcha\s*\(/.test(script.textContent ?? "")),
+    )
+  )
+}
+
+// Tencent TCaptcha (TJCaptcha) - slider/image/audio CAPTCHA used by QQ, WeChat and
+// many Chinese sites. Detect either the popup iframe or the embedded dynamic widget.
+export function hasTcaptcha(html: string): boolean {
+  if (
+    !/TJNCaptcha|TJCaptcha|t-captcha|tcaptcha|tencent-captcha|captcha\.qq\.com|captcha\.gtimg\.com|turing\.captcha/i.test(
+      html,
+    )
+  )
+    return false
+  const { document } = parseHTML(html)
+  return (
+    [...document.querySelectorAll("[class*='tencent-captcha'], [class*='tcaptcha'], [id*='tcaptcha']")].some(
+      isActiveElement,
+    ) ||
+    [...document.querySelectorAll("script")].some(
+      (script) =>
+        isActiveScript(script) &&
+        (/captcha\.(?:qq|gtimg|qcloud)\.com\/[^"']*(?:TJNCaptcha|TJCaptcha|TCaptcha)/i.test(
+          htmlAttribute(script, "src") ?? "",
+        ) ||
+          /\bnew\s+TencentCaptcha\s*\(/i.test(script.textContent ?? "")),
+    ) ||
+    [...document.querySelectorAll("iframe")].some(
+      (iframe) =>
+        isActiveElement(iframe) && /captcha\.(?:qq|gtimg|qcloud)\.com/i.test(htmlAttribute(iframe, "src") ?? ""),
     )
   )
 }
