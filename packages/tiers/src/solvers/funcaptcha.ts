@@ -78,8 +78,9 @@ export async function hasFunCaptchaWidget(page: Page, timeoutMs = 5000): Promise
 const CHALLENGE_FRAME = 'iframe[src*="arkoselabs.com"][src*="fc/"], iframe[src*="funcaptcha.com"][src*="fc/"]'
 
 // Selectors within the FunCaptcha challenge UI
-const START_BUTTON = 'button[data-theme="home"], #home button, .sc-game__button, button.button'
-const VERIFY_BUTTON = 'button[data-theme="submit"], #verify button, .fc-button--submit'
+const START_BUTTON = 'button[data-theme="home"], #home button, .sc-game__button, button.button, .sc-d5trka-0'
+const VERIFY_BUTTON = 'button[data-theme="submit"], #verify button, .fc-button--submit, button.button, .sc-d5trka-0'
+const SUBMIT_BUTTON = 'button:has-text("Submit"), button:has-text("Lähetä"), button:has-text("Vahvista")'
 const AUDIO_BUTTON = 'button[aria-label="Audio Challenge"], .audio-challenge-button'
 const AUDIO_INPUT = 'input[aria-label="Audio response"], input.audio-response'
 const AUDIO_PLAY = 'button[aria-label="Play audio"], .audio-play-button'
@@ -93,7 +94,6 @@ const ROTATION_DIAL = ".rotation-dial, .fc-game__dial, .dial-container"
 // Arrow navigation selectors (for orbit-type challenges)
 const ARROW_LEFT = '[aria-label*="edelliseen"], [aria-label*="previous"], .left-arrow, .le'
 const ARROW_RIGHT = '[aria-label*="seuraavaan"], [aria-label*="next"], .right-arrow, .ri'
-const SUBMIT_BUTTON = 'button:has-text("Lähetä"), button:has-text("Submit"), .fc-button--submit'
 
 const MAX_ATTEMPTS = 5
 const MAX_AUDIO_ATTEMPTS = 3
@@ -134,6 +134,7 @@ export async function solveFunCaptcha(page: Page, timeoutMs = 45_000, signal?: A
       console.log("[funcaptcha] no challenge frame found")
       return false
     }
+    console.log(`[funcaptcha] found frame: ${frame.url().slice(0, 80)}...`)
 
     // Click start/verify button inside the challenge frame if present
     await clickStart(frame, deadline, signal)
@@ -230,30 +231,45 @@ export async function solveFunCaptcha(page: Page, timeoutMs = 45_000, signal?: A
 }
 
 async function getChallengeFrame(page: Page, deadline: number): Promise<Frame | null> {
-  // First try to get the challenge-specific frame
-  const challengeFrame = await page
+  // Wait for any arkoselabs frame to appear
+  await page
     .waitForSelector(CHALLENGE_FRAME, {
       timeout: Math.max(1, Math.min(5000, deadline - Date.now())),
       state: "attached",
     })
-    .then(() => page.frameLocator(CHALLENGE_FRAME).first())
     .catch(() => null)
 
-  if (challengeFrame) {
+  // FunCaptcha uses nested iframes. The actual game is in the deepest frame.
+  // Frame chain: main -> iframe.arkoselabs.com -> client-api.../enforcement -> client-api.../game-core
+  // We need the game-core frame which has the actual challenge content.
+
+  // Wait up to 10 seconds for the game-core frame to appear
+  const maxWait = Math.min(10000, deadline - Date.now())
+  const checkInterval = 500
+  let waited = 0
+
+  while (waited < maxWait) {
     const frames = page.frames()
+
+    // First, look for the game-core frame (deepest, has actual game)
     for (const f of frames) {
       const url = f.url()
-      if (url.includes("arkoselabs.com") || url.includes("funcaptcha.com")) {
+      if (url.includes("game-core") || url.includes("fc/assets/ec-game")) {
+        console.log("[funcaptcha] found game-core frame")
         return f
       }
     }
+
+    await new Promise((r) => setTimeout(r, checkInterval))
+    waited += checkInterval
   }
 
-  // Fallback to any arkoselabs frame
+  // Fallback: return any arkoselabs frame if game-core not found
   const frames = page.frames()
   for (const f of frames) {
     const url = f.url()
     if (url.includes("arkoselabs.com") || url.includes("funcaptcha.com")) {
+      console.log("[funcaptcha] game-core not found, using fallback frame")
       return f
     }
   }
@@ -343,15 +359,37 @@ async function clickWidgetToStart(page: Page, deadline: number, signal: AbortSig
 }
 
 async function clickStart(frame: Frame, deadline: number, signal: AbortSignal): Promise<void> {
-  const startBtn = frame.locator(START_BUTTON)
-  for (let i = 0; i < 3 && Date.now() < deadline && !signal.aborted; i++) {
+  // Try multiple selectors and methods to click the start/verify button
+  for (let i = 0; i < 5 && Date.now() < deadline && !signal.aborted; i++) {
+    // Try clicking via locator
+    const startBtn = frame.locator(START_BUTTON)
     const visible = await startBtn.isVisible().catch(() => false)
     if (visible) {
       await startBtn.click({ timeout: 2000 }).catch(() => {})
-      console.log("[funcaptcha] clicked start button")
+      console.log("[funcaptcha] clicked start button via locator")
       return
     }
-    await sleep(300, signal)
+
+    // Try clicking via JS evaluation
+    const clicked = await frame
+      .evaluate(() => {
+        const buttons = document.querySelectorAll("button")
+        for (const btn of buttons) {
+          if (btn.offsetParent !== null && !btn.disabled) {
+            btn.click()
+            return true
+          }
+        }
+        return false
+      })
+      .catch(() => false)
+
+    if (clicked) {
+      console.log("[funcaptcha] clicked button via JS")
+      return
+    }
+
+    await sleep(500, signal)
   }
 }
 
@@ -561,25 +599,29 @@ async function solveOrbit(page: Page, frame: Frame, deadline: number, signal: Ab
 
   const maxNavigations = 10
   for (let nav = 0; nav < maxNavigations && Date.now() < deadline && !signal.aborted; nav++) {
+    console.log(`[funcaptcha] orbit: navigation ${nav + 1}/${maxNavigations}`)
     // Take screenshot of current state
     const screenshot = await page.screenshot({ type: "png" }).catch(() => null)
-    if (!screenshot) return false
+    if (!screenshot) {
+      console.log("[funcaptcha] orbit: failed to take screenshot")
+      return false
+    }
 
     // Ask vision model if current image matches the target
-    const instruction = `This is a FunCaptcha orbit/matching challenge. There is a target image shown (usually at the top or in a key frame), and a current option displayed. You need to determine if the current option matches or corresponds to the target.
+    // We use click format: empty points = match found (click submit), one point = click arrow
+    const instruction = `FunCaptcha orbit challenge. Find the target number/symbol on the left, then check if it's prominently shown in the center of the rotating display on the right.
 
-Look at the reference/target image and the current option. Answer:
-- If they MATCH (same object, same style, correct answer): {"match": true}
-- If they DON'T match (need to try another option): {"match": false, "direction": "right"}
+RESPOND WITH ONLY JSON, no explanation:
+- If the TARGET number/symbol is CENTER/PROMINENT in the display: {"type":"click","points":[]}
+- If TARGET is NOT centered or visible: {"type":"click","points":[{"x":0.9,"y":0.5}]}`
 
-The "direction" indicates which arrow to click to see the next option (usually "right" to go forward).`
-
+    console.log(`[funcaptcha] orbit: calling vision, timeout: ${deadline - Date.now()}ms`)
     const answer = await askVision(screenshot, "image/png", VISION_SYSTEM, instruction, signal, deadline - Date.now())
-    if (!answer) continue
+    console.log(`[funcaptcha] orbit: vision response: ${answer ? JSON.stringify(answer).slice(0, 80) : "null"}`)
+    if (!answer || answer.type !== "click") continue
 
-    // Check if vision model found a match
-    const response = answer as unknown as { match?: boolean; direction?: string }
-    if (response.match === true) {
+    // Check if vision model found a match (empty points array)
+    if (answer.points.length === 0) {
       console.log(`[funcaptcha] orbit: match found at navigation ${nav + 1}`)
       // Click submit button
       const submitBtn = frame.locator(SUBMIT_BUTTON).first()
@@ -591,16 +633,40 @@ The "direction" indicates which arrow to click to see the next option (usually "
     }
 
     // Click arrow to see next option
-    const direction = response.direction || "right"
+    const direction = answer.points[0].x > 0.5 ? "right" : "left"
     const arrowSelector = direction === "left" ? ARROW_LEFT : ARROW_RIGHT
     const arrow = frame.locator(arrowSelector).first()
     const hasArrow = await arrow.isVisible().catch(() => false)
     if (hasArrow) {
       await arrow.click({ timeout: 2000 }).catch(() => {})
-      await sleep(500, signal)
+      console.log(`[funcaptcha] orbit: clicked ${direction} arrow`)
+      await sleep(800, signal)
     } else {
-      console.log(`[funcaptcha] orbit: no ${direction} arrow found`)
-      break
+      // Try clicking via JS evaluation as fallback
+      const clicked = await frame
+        .evaluate((dir: string) => {
+          const btns = document.querySelectorAll("button")
+          for (const btn of btns) {
+            const label = btn.getAttribute("aria-label") || btn.textContent || ""
+            if (
+              (dir === "right" && (label.includes("next") || label.includes("seuraava"))) ||
+              (dir === "left" && (label.includes("prev") || label.includes("edellinen")))
+            ) {
+              btn.click()
+              return true
+            }
+          }
+          return false
+        }, direction)
+        .catch(() => false)
+
+      if (clicked) {
+        console.log(`[funcaptcha] orbit: clicked ${direction} arrow via JS`)
+        await sleep(800, signal)
+      } else {
+        console.log(`[funcaptcha] orbit: no ${direction} arrow found`)
+        break
+      }
     }
   }
 
@@ -616,9 +682,13 @@ async function solveAudio(_frame: Frame, _deadline: number, _signal: AbortSignal
 }
 
 async function solveWithVision(page: Page, frame: Frame, deadline: number, signal: AbortSignal): Promise<boolean> {
+  console.log("[funcaptcha] using vision fallback for unknown challenge")
   // Generic vision-based solving for unknown challenge types
   const screenshot = await page.screenshot({ type: "png" }).catch(() => null)
-  if (!screenshot) return false
+  if (!screenshot) {
+    console.log("[funcaptcha] failed to take screenshot")
+    return false
+  }
 
   const instruction = `This is a FunCaptcha/Arkose Labs challenge. Analyze the image and determine what action is needed to solve it.
 
@@ -636,7 +706,9 @@ Return the solution in one of these formats:
 
 Coordinates are normalized 0-1 from top-left.`
 
+  console.log(`[funcaptcha] calling vision, screenshot size: ${screenshot.length} bytes, timeout: ${deadline - Date.now()}ms`)
   const answer = await askVision(screenshot, "image/png", VISION_SYSTEM, instruction, signal, deadline - Date.now())
+  console.log(`[funcaptcha] vision response: ${answer ? JSON.stringify(answer).slice(0, 100) : "null"}`)
   if (!answer) return false
 
   return await executeVisionAnswer(page, frame, answer, signal)
@@ -648,19 +720,25 @@ async function executeVisionAnswer(
   answer: VisionAnswer,
   signal: AbortSignal,
 ): Promise<boolean> {
+  console.log(`[funcaptcha] executing vision answer: ${answer.type}`)
   const frameBox = await frame
     .locator("body")
     .boundingBox()
     .catch(() => null)
-  if (!frameBox) return false
+  if (!frameBox) {
+    console.log("[funcaptcha] could not get frame bounding box")
+    return false
+  }
+  console.log(`[funcaptcha] frame box: ${JSON.stringify(frameBox)}`)
 
   switch (answer.type) {
     case "click":
       for (const point of answer.points) {
         const x = frameBox.x + frameBox.width * point.x
         const y = frameBox.y + frameBox.height * point.y
+        console.log(`[funcaptcha] clicking at page coords (${x.toFixed(0)}, ${y.toFixed(0)})`)
         await page.mouse.click(x, y)
-        await sleep(200, signal)
+        await sleep(500, signal)
       }
       return answer.points.length > 0
 
