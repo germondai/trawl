@@ -9,6 +9,7 @@ import {
   hasCapChallenge,
   hasFriendlyCaptcha as hasFriendlyCaptchaMarkup,
   hasShumei as hasShumeiMarkup,
+  hasTcaptcha as hasTcaptchaMarkup,
 } from "../utils/detect"
 import { notePointer } from "../utils/pointer"
 import { hasAltchaWidget, solveAltcha } from "./altcha"
@@ -20,6 +21,7 @@ import { hasGeetestSlide, solveGeetestSlide } from "./geetest"
 import { hasHcaptchaWidget, solveHcaptcha } from "./hcaptcha"
 import { hasRecaptchaV2, solveRecaptchaV2 } from "./recaptcha"
 import { hasShumeiWidget, solveShumei } from "./shumei"
+import { hasTcaptchaWidget, solveTcaptcha } from "./tcaptcha"
 import { solveTurnstile } from "./turnstile"
 import { embeddedWidgetHints } from "./widgetMarkup"
 
@@ -120,6 +122,7 @@ export async function solvePageCaptchas(
   let mightHaveFriendlyCaptcha: boolean
   let mightHaveShumei: boolean
   let mightHaveBaxiaNc: boolean
+  let mightHaveTcaptcha: boolean
   let externalProfiles: string[] = []
 
   if (awaitTypes && awaitTypes.length > 0) {
@@ -133,6 +136,7 @@ export async function solvePageCaptchas(
     mightHaveFriendlyCaptcha = awaitTypes.includes("friendly-captcha")
     mightHaveShumei = awaitTypes.includes("shumei")
     mightHaveBaxiaNc = awaitTypes.includes("baxia-nc")
+    mightHaveTcaptcha = awaitTypes.includes("tcaptcha")
   } else {
     // Quick HTML scan - skip detection entirely for pages with no widget markers
     const html = await page.content().catch(() => "")
@@ -152,6 +156,7 @@ export async function solvePageCaptchas(
     mightHaveFriendlyCaptcha = hasFriendlyCaptchaMarkup(html)
     mightHaveShumei = hasShumeiMarkup(html)
     mightHaveBaxiaNc = hasBaxiaNcMarkup(html)
+    mightHaveTcaptcha = hasTcaptchaMarkup(html)
 
     if (
       !mightHaveTurnstile &&
@@ -163,6 +168,7 @@ export async function solvePageCaptchas(
       !mightHaveCap &&
       !mightHaveShumei &&
       !mightHaveBaxiaNc &&
+      !mightHaveTcaptcha &&
       !externalProfiles.length
     ) {
       return { attempted: [], solved: [] }
@@ -210,6 +216,7 @@ export async function solvePageCaptchas(
     hasCap,
     hasShumei,
     hasBaxiaNc,
+    hasTcaptcha,
   ] = await Promise.all([
     mightHaveTurnstile ? detectTurnstile(page, DETECT_MS, signal) : Promise.resolve(false),
     mightHaveHcaptcha ? hasHcaptchaWidget(page, DETECT_MS) : Promise.resolve(false),
@@ -226,6 +233,7 @@ export async function solvePageCaptchas(
     mightHaveCap ? hasCapWidget(page, DETECT_MS, signal) : Promise.resolve(false),
     mightHaveShumei ? hasShumeiWidget(page, DETECT_MS, signal) : Promise.resolve(false),
     mightHaveBaxiaNc ? hasBaxiaNcWidget(page, DETECT_MS, signal) : Promise.resolve(false),
+    mightHaveTcaptcha ? hasTcaptchaWidget(page, DETECT_MS) : Promise.resolve(false),
   ])
 
   const hasRecaptcha = hasRecaptchaFrame || Boolean(externalRecaptcha)
@@ -239,6 +247,7 @@ export async function solvePageCaptchas(
     hasCap,
     hasShumei,
     hasBaxiaNc,
+    hasTcaptcha,
   ].filter(Boolean).length
   if (count === 0 && !externalProfiles.length) {
     console.log(
@@ -252,6 +261,7 @@ export async function solvePageCaptchas(
         mightHaveCap && "cap",
         mightHaveShumei && "shumei",
         mightHaveBaxiaNc && "baxia-nc",
+        mightHaveTcaptcha && "tcaptcha",
       ]
         .filter(Boolean)
         .join(",")})`,
@@ -333,6 +343,11 @@ export async function solvePageCaptchas(
     attempted.push("baxia-nc")
     forgetPointer()
     if (await solveBaxiaNc(page, remaining(), signal).catch(() => false)) solved.push("baxia-nc")
+  }
+
+  if (hasTcaptcha && !signal?.aborted && remaining() > 0) {
+    attempted.push("tcaptcha")
+    if (await solveTcaptcha(page, remaining(), signal).catch(() => false)) solved.push("tcaptcha")
   }
 
   for (const kind of externalProfiles) {
