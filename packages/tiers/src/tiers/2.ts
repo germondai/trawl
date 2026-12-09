@@ -279,6 +279,8 @@ async function runTier2Task(
         budget.signal,
         capture.externalCaptcha,
         proxyUrl,
+        0,
+        capture.awaitCaptchaTypes,
       ).catch(() => ({
         attempted: [],
         solved: [],

@@ -53,6 +53,8 @@ export interface CaptureOptions extends ResponseCaptureOptions {
   cloudflareDeadline?: number
   externalCaptcha?: ExternalCaptchaSession
   solveEmbeddedCaptchas?: boolean
+  /** Captcha types to await and solve, bypassing HTML marker detection */
+  awaitCaptchaTypes?: import("@trawl/types").CaptchaType[]
   followMetaRefresh?: boolean
   allowShortContent?: boolean
   screenshotFullPage?: boolean
