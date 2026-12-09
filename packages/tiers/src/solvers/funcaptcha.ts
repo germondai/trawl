@@ -458,14 +458,6 @@ async function detectChallengeType(frame: Frame): Promise<ChallengeType> {
     .catch(() => 0)
   if (tileCount >= 4) return "tiles"
 
-  // Check for orbit/arrow navigation challenge
-  const hasArrows = await frame
-    .locator(`${ARROW_LEFT}, ${ARROW_RIGHT}`)
-    .first()
-    .isVisible()
-    .catch(() => false)
-  if (hasArrows) return "orbit"
-
   // Check for audio challenge active
   const hasAudioInput = await frame
     .locator(AUDIO_INPUT)
@@ -473,12 +465,28 @@ async function detectChallengeType(frame: Frame): Promise<ChallengeType> {
     .catch(() => false)
   if (hasAudioInput) return "audio"
 
+  // Check for match-game class (match challenge with navigation)
+  const isMatchGame = await frame
+    .locator(".match-game, .key-frame")
+    .first()
+    .isVisible()
+    .catch(() => false)
+  if (isMatchGame) return "match"
+
   // Check for match challenge (reference image + options)
   const images = await frame
     .locator(CHALLENGE_IMAGE)
     .count()
     .catch(() => 0)
   if (images >= 2) return "match"
+
+  // Check for orbit/arrow navigation challenge (pure navigation without match images)
+  const hasArrows = await frame
+    .locator(`${ARROW_LEFT}, ${ARROW_RIGHT}`)
+    .first()
+    .isVisible()
+    .catch(() => false)
+  if (hasArrows) return "orbit"
 
   return "unknown"
 }
@@ -558,16 +566,26 @@ Where tiles is an array of tile indices (0-based) to click.`
 
 async function solveMatch(page: Page, frame: Frame, deadline: number, signal: AbortSignal): Promise<boolean> {
   if (!visionConfigured()) {
-    console.log("[funcaptcha] match: vision not configured, trying audio fallback")
+    console.log("[funcaptcha] match: vision not configured")
     return false
   }
 
-  // Take screenshot of the challenge
+  // Check if this is a navigation-based match game (has arrows)
+  const hasArrows = await frame
+    .locator(`${ARROW_LEFT}, ${ARROW_RIGHT}`)
+    .first()
+    .isVisible()
+    .catch(() => false)
+
+  if (hasArrows) {
+    return solveMatchWithNavigation(page, frame, deadline, signal)
+  }
+
+  // Standard click-based match
   const screenshot = await page.screenshot({ type: "png" }).catch(() => null)
   if (!screenshot) return false
 
-  // Ask vision model which image matches
-  const instruction = `This is a FunCaptcha image matching challenge. There is a reference image and several options. Select the option that best matches or corresponds to the reference image.
+  const instruction = `FunCaptcha image matching challenge. There is a reference image and several options. Select the option that best matches or corresponds to the reference image.
 
 The options are numbered 0, 1, 2, etc. from left to right.
 
@@ -579,12 +597,77 @@ Where tiles contains the index of the correct option.`
   const answer = await askVision(screenshot, "image/png", VISION_SYSTEM, instruction, signal, deadline - Date.now())
   if (!answer || answer.type !== "grid" || !answer.tiles.length) return false
 
-  // Click the matching image
   const images = await frame.locator(CHALLENGE_IMAGE).all()
   const targetIndex = answer.tiles[0]
   if (targetIndex >= 0 && targetIndex < images.length) {
     await images[targetIndex].click({ timeout: 2000 }).catch(() => {})
     return true
+  }
+
+  return false
+}
+
+async function solveMatchWithNavigation(page: Page, frame: Frame, deadline: number, signal: AbortSignal): Promise<boolean> {
+  console.log("[funcaptcha] match: using navigation mode")
+
+  const maxNavigations = 8 // Most challenges have 5-6 options
+  for (let nav = 0; nav < maxNavigations && Date.now() < deadline && !signal.aborted; nav++) {
+    console.log(`[funcaptcha] match: checking option ${nav + 1}/${maxNavigations}`)
+
+    const screenshot = await page.screenshot({ type: "png" }).catch(() => null)
+    if (!screenshot) return false
+
+    const instruction = `Image matching puzzle. Two panels:
+
+LEFT (small): Shows a TARGET number or symbol
+RIGHT (large): Shows a rotating carousel with ONE HIGHLIGHTED item
+
+Question: Is the HIGHLIGHTED item in the right panel THE SAME as the target in the left panel?
+
+Look for the number/symbol that is:
+- In the CENTER of the right panel
+- Or LARGEST in the right panel
+- Or has a RING/CIRCLE around it
+
+If that item matches the left panel target: {"type":"click","points":[]}
+If NOT a match, need to rotate: {"type":"click","points":[{"x":0.9,"y":0.5}]}
+
+Reply with JSON only.`
+
+    const answer = await askVision(screenshot, "image/png", VISION_SYSTEM, instruction, signal, deadline - Date.now())
+    console.log(`[funcaptcha] match: vision response: ${answer ? JSON.stringify(answer).slice(0, 80) : "null"}`)
+
+    if (!answer || answer.type !== "click") {
+      // Navigate to next if no valid response
+      const arrow = frame.locator(ARROW_RIGHT).first()
+      if (await arrow.isVisible().catch(() => false)) {
+        await arrow.click({ timeout: 2000 }).catch(() => {})
+        await sleep(600, signal)
+      }
+      continue
+    }
+
+    // Empty points means match found
+    if (answer.points.length === 0) {
+      console.log(`[funcaptcha] match: found at option ${nav + 1}`)
+      // Click submit button
+      const submitBtn = frame.locator(SUBMIT_BUTTON).first()
+      if (await submitBtn.isVisible().catch(() => false)) {
+        await submitBtn.click({ timeout: 2000 }).catch(() => {})
+      }
+      await sleep(500, signal)
+      return true
+    }
+
+    // Navigate to next option
+    const arrow = frame.locator(ARROW_RIGHT).first()
+    if (await arrow.isVisible().catch(() => false)) {
+      await arrow.click({ timeout: 2000 }).catch(() => {})
+      await sleep(600, signal)
+    } else {
+      console.log("[funcaptcha] match: no arrow found")
+      break
+    }
   }
 
   return false
@@ -609,11 +692,19 @@ async function solveOrbit(page: Page, frame: Frame, deadline: number, signal: Ab
 
     // Ask vision model if current image matches the target
     // We use click format: empty points = match found (click submit), one point = click arrow
-    const instruction = `FunCaptcha orbit challenge. Find the target number/symbol on the left, then check if it's prominently shown in the center of the rotating display on the right.
+    const instruction = `FunCaptcha match challenge. Two panels side by side:
 
-RESPOND WITH ONLY JSON, no explanation:
-- If the TARGET number/symbol is CENTER/PROMINENT in the display: {"type":"click","points":[]}
-- If TARGET is NOT centered or visible: {"type":"click","points":[{"x":0.9,"y":0.5}]}`
+LEFT PANEL (small): Shows the TARGET - a number, letter, or symbol you need to find
+RIGHT PANEL (large): Shows a rotating carousel of options
+
+Look at the LEFT panel to identify the TARGET (e.g., number "4" or letter "A").
+Then look at the RIGHT panel - is the SAME number/letter/symbol the CENTERED or MAIN element?
+
+The right panel may show multiple items, but only ONE is the "current selection" (usually largest/centered).
+
+RESPOND ONLY with JSON:
+- If the target IS the current centered option: {"type":"click","points":[]}
+- If the target is NOT the current option: {"type":"click","points":[{"x":0.9,"y":0.5}]}`
 
     console.log(`[funcaptcha] orbit: calling vision, timeout: ${deadline - Date.now()}ms`)
     const answer = await askVision(screenshot, "image/png", VISION_SYSTEM, instruction, signal, deadline - Date.now())
