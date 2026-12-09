@@ -18,6 +18,7 @@ export type ChallengeType =
   | "friendly-captcha"
   | "shumei"
   | "baxia"
+  | "captchafox"
   | "none"
 
 export function isCloudflareErrorUrl(url: string): boolean {
@@ -290,6 +291,27 @@ export function hasShumei(html: string): boolean {
         isActiveScript(script) &&
         (/\/smcp(?:\.min)?\.js(?:[?#]|$)/i.test(htmlAttribute(script, "src") ?? "") ||
           /\binitSMCaptcha\s*\(/.test(script.textContent ?? "")),
+    )
+  )
+}
+
+// CaptchaFox - PoW + fingerprint + visual challenge CAPTCHA.
+// Detect widget container, script, or iframe.
+export function hasCaptchaFox(html: string): boolean {
+  if (!/captchafox|cfox-|data-sitekey.*captchafox/i.test(html)) return false
+  const { document } = parseHTML(html)
+  return (
+    [...document.querySelectorAll(".captchafox, [data-sitekey]")].some(
+      (el) => isActiveElement(el) && /captchafox/i.test(htmlAttribute(el, "data-sitekey") ?? el.className),
+    ) ||
+    [...document.querySelectorAll("script")].some(
+      (script) =>
+        isActiveScript(script) &&
+        (/captchafox\.com\/[^"']*widget/i.test(htmlAttribute(script, "src") ?? "") ||
+          /\bcaptchafox\s*\.\s*render\s*\(/i.test(script.textContent ?? "")),
+    ) ||
+    [...document.querySelectorAll("iframe")].some(
+      (iframe) => isActiveElement(iframe) && /captchafox\.com/i.test(htmlAttribute(iframe, "src") ?? ""),
     )
   )
 }
