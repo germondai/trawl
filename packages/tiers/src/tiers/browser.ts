@@ -299,6 +299,7 @@ async function runBrowserTierTask<T extends 3 | 4>(
         capture.externalCaptcha,
         proxyUrl,
         overlapWidgetSettling ? PAGE_SETTLE_MS : 0,
+        capture.awaitCaptchaTypes,
       ).catch(() => ({
         attempted: [],
         solved: [],

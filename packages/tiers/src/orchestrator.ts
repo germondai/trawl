@@ -321,6 +321,7 @@ async function scrapeWithinBudget(
     budget,
     externalCaptcha: deps.externalCaptcha ? new ExternalCaptchaSession(deps.externalCaptcha) : undefined,
     solveEmbeddedCaptchas: req.solveEmbeddedCaptchas,
+    awaitCaptchaTypes: req.awaitTypes,
     followMetaRefresh: req.followMetaRefresh,
     allowShortContent: req.allowShortContent,
     screenshotFullPage: req.screenshotFullPage,

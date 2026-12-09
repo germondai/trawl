@@ -40,6 +40,8 @@ export interface ScrapeRequest {
   skipHttp?: boolean
   // Solve embedded form widgets after clearing access challenges. Defaults to true.
   solveEmbeddedCaptchas?: boolean
+  // Captcha types to await and solve, bypassing HTML marker detection
+  awaitTypes?: CaptchaType[]
   maxTier?: 1 | 2 | 3 | 4
   sessionId?: string
   cookies?: InputCookie[]
@@ -401,6 +403,7 @@ export const CAPTCHA_TYPES = [
   "shumei",
   "baxia-nc",
   "tcaptcha",
+  "funcaptcha",
 ] as const
 export type CaptchaType = (typeof CAPTCHA_TYPES)[number]
 

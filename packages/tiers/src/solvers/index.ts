@@ -8,6 +8,7 @@ import {
   hasAltcha as hasAltchaMarkup,
   hasCapChallenge,
   hasFriendlyCaptcha as hasFriendlyCaptchaMarkup,
+  hasFunCaptcha as hasFunCaptchaMarkup,
   hasShumei as hasShumeiMarkup,
   hasTcaptcha as hasTcaptchaMarkup,
 } from "../utils/detect"
@@ -16,6 +17,7 @@ import { hasBaxiaNcMarkup, hasBaxiaNcWidget, solveBaxiaNc } from "./baxiaNc"
 import { hasCapWidget, solveCap } from "./cap"
 import type { ExternalCaptchaSession } from "./externalCaptcha"
 import { hasFriendlyCaptchaWidget, solveFriendlyCaptcha } from "./friendlyCaptcha"
+import { hasFunCaptchaWidget, solveFunCaptcha } from "./funcaptcha"
 import { hasGeetestSlide, solveGeetestSlide } from "./geetest"
 import { hasHcaptchaWidget, solveHcaptcha } from "./hcaptcha"
 import { hasRecaptchaV2, solveRecaptchaV2 } from "./recaptcha"
@@ -26,6 +28,7 @@ import { embeddedWidgetHints } from "./widgetMarkup"
 
 export { hasAltchaWidget, solveAltcha } from "./altcha"
 export { hasFriendlyCaptchaWidget, solveFriendlyCaptcha } from "./friendlyCaptcha"
+export { hasFunCaptchaWidget, solveFunCaptcha } from "./funcaptcha"
 
 export interface SolveResult {
   attempted: string[]
@@ -122,6 +125,7 @@ export async function solvePageCaptchas(
   let mightHaveShumei: boolean
   let mightHaveBaxiaNc: boolean
   let mightHaveTcaptcha: boolean
+  let mightHaveFunCaptcha: boolean
   let externalProfiles: string[] = []
 
   if (awaitTypes && awaitTypes.length > 0) {
@@ -136,6 +140,7 @@ export async function solvePageCaptchas(
     mightHaveShumei = awaitTypes.includes("shumei")
     mightHaveBaxiaNc = awaitTypes.includes("baxia-nc")
     mightHaveTcaptcha = awaitTypes.includes("tcaptcha")
+    mightHaveFunCaptcha = awaitTypes.includes("funcaptcha")
   } else {
     // Quick HTML scan - skip detection entirely for pages with no widget markers
     const html = await page.content().catch(() => "")
@@ -156,6 +161,7 @@ export async function solvePageCaptchas(
     mightHaveShumei = hasShumeiMarkup(html)
     mightHaveBaxiaNc = hasBaxiaNcMarkup(html)
     mightHaveTcaptcha = hasTcaptchaMarkup(html)
+    mightHaveFunCaptcha = hasFunCaptchaMarkup(html)
 
     if (
       !mightHaveTurnstile &&
@@ -168,6 +174,7 @@ export async function solvePageCaptchas(
       !mightHaveShumei &&
       !mightHaveBaxiaNc &&
       !mightHaveTcaptcha &&
+      !mightHaveFunCaptcha &&
       !externalProfiles.length
     ) {
       return { attempted: [], solved: [] }
@@ -216,6 +223,7 @@ export async function solvePageCaptchas(
     hasShumei,
     hasBaxiaNc,
     hasTcaptcha,
+    hasFunCaptcha,
   ] = await Promise.all([
     mightHaveTurnstile ? detectTurnstile(page, DETECT_MS, signal) : Promise.resolve(false),
     mightHaveHcaptcha ? hasHcaptchaWidget(page, DETECT_MS) : Promise.resolve(false),
@@ -233,6 +241,7 @@ export async function solvePageCaptchas(
     mightHaveShumei ? hasShumeiWidget(page, DETECT_MS, signal) : Promise.resolve(false),
     mightHaveBaxiaNc ? hasBaxiaNcWidget(page, DETECT_MS, signal) : Promise.resolve(false),
     mightHaveTcaptcha ? hasTcaptchaWidget(page, DETECT_MS) : Promise.resolve(false),
+    mightHaveFunCaptcha ? hasFunCaptchaWidget(page, DETECT_MS) : Promise.resolve(false),
   ])
 
   const hasRecaptcha = hasRecaptchaFrame || Boolean(externalRecaptcha)
@@ -247,6 +256,7 @@ export async function solvePageCaptchas(
     hasShumei,
     hasBaxiaNc,
     hasTcaptcha,
+    hasFunCaptcha,
   ].filter(Boolean).length
   if (count === 0 && !externalProfiles.length) {
     console.log(
@@ -261,6 +271,7 @@ export async function solvePageCaptchas(
         mightHaveShumei && "shumei",
         mightHaveBaxiaNc && "baxia-nc",
         mightHaveTcaptcha && "tcaptcha",
+        mightHaveFunCaptcha && "funcaptcha",
       ]
         .filter(Boolean)
         .join(",")})`,
@@ -337,6 +348,11 @@ export async function solvePageCaptchas(
   if (hasTcaptcha && !signal?.aborted && remaining() > 0) {
     attempted.push("tcaptcha")
     if (await solveTcaptcha(page, remaining(), signal).catch(() => false)) solved.push("tcaptcha")
+  }
+
+  if (hasFunCaptcha && !signal?.aborted && remaining() > 0) {
+    attempted.push("funcaptcha")
+    if (await solveFunCaptcha(page, remaining(), signal).catch(() => false)) solved.push("funcaptcha")
   }
 
   for (const kind of externalProfiles) {
