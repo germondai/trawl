@@ -14,6 +14,7 @@ import {
   MITM_HOST,
   MITM_MAX_TIER,
   MITM_PORT,
+  MITM_PRESERVE_CHARSET,
   POOL_SIZE,
   PORT,
   SCRAPE_MIN_TIER,
@@ -57,6 +58,7 @@ if (MITM_ENABLED) {
     maxTier: MITM_MAX_TIER,
     alwaysScrape: MITM_ALWAYS_SCRAPE,
     escalate429: MITM_ESCALATE_429,
+    preserveCharset: MITM_PRESERVE_CHARSET,
     debug: MITM_DEBUG,
   })
 }

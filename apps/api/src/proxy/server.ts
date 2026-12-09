@@ -107,6 +107,9 @@ export interface MitmProxyOptions {
   maxTimeout?: number
   alwaysScrape?: boolean
   escalate429?: boolean
+  // Re-encode browser-rendered HTML into the upstream declared charset instead
+  // of UTF-8, for clients that decode with the indexer's request encoding.
+  preserveCharset?: boolean
   debug?: boolean
 }
 
@@ -693,8 +696,9 @@ export async function serveViaScrape(
 
     // Browser tiers expose decoded navigation bodies. responseFromScrapeResult
     // removes upstream representation headers that no longer describe those
-    // bytes; Tier 1 remains byte-faithful.
-    const response = responseFromScrapeResult(scrapeResult)
+    // bytes; Tier 1 remains byte-faithful. With preserveCharset, rendered HTML
+    // is re-encoded into the declared legacy charset instead of UTF-8.
+    const response = responseFromScrapeResult(scrapeResult, { preserveCharset: opts.preserveCharset })
     if (opts.debug) {
       console.log(
         `[proxy] writeResponseFromBuffer status=${scrapeResult.statusCode || 200} payload=${response.body.length}b contentType=${response.contentType}`,

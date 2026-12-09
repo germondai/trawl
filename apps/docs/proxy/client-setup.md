@@ -59,6 +59,21 @@ portable.
 The Prowlarr host or container must trust the TRAWL CA. Prowlarr is a .NET application; install the
 CA into its operating-system or container trust store.
 
+## Legacy charsets (windows-1251 and friends)
+
+Prowlarr decodes indexer responses with the indexer's own `Encoding` setting before the response
+`Content-Type` charset. Indexers like RuTracker declare `windows-1251`; when a challenge wall is
+solved by a browser tier, TRAWL serializes the rendered DOM as UTF-8 and Prowlarr corrupts every
+Cyrillic title and fails to parse dates.
+
+Set `MITM_PRESERVE_CHARSET=true` to make the proxy re-encode browser-rendered HTML into the charset
+the upstream response declares (single-byte encodings such as windows-1251, windows-1252, koi8-r,
+ibm866) instead of UTF-8. Characters outside the charset are escaped as numeric character
+references, and responses that declare no charset, an unsupported charset, or a multi-byte charset
+keep the UTF-8 policy. Labels like `iso-8859-1`/`latin1` re-encode with their WHATWG superset
+windows-1252, matching how browsers decode them. Tier 1 HTTP responses, native API responses and
+binary data are unchanged. The option is off by default; see [proxy configuration](/proxy/configuration).
+
 ## Jackett
 
 Jackett normally uses TRAWL through its FlareSolverr-compatible API. If a tracker plugin permits a

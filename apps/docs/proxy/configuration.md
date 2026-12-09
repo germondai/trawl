@@ -16,6 +16,7 @@ description: Enable and configure TRAWL's challenge-bypassing HTTP/HTTPS proxy.
 | `MITM_MAX_TIER`      | `4`              | Highest solver tier available to proxy escalation        |
 | `MITM_ALWAYS_SCRAPE` | `false`          | Skip direct Tier 0 and enter the scraper immediately     |
 | `MITM_ESCALATE_429` | `false` | Try scraping after an unrecognized proxy HTTP 429 response |
+| `MITM_PRESERVE_CHARSET` | `false` | Re-encode browser-rendered HTML into the upstream declared charset instead of UTF-8 |
 | `MITM_DEBUG`         | `false`          | Logs proxied requests and tier attempts                  |
 | `SCRAPE_MIN_TIER`    | `1`              | Lowest tier once a request enters the scraper ladder     |
 | `SCRAPE_MAX_TIMEOUT_MS` | `60000` | Default total deadline in milliseconds for scraper fallbacks |
