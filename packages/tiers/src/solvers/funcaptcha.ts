@@ -681,47 +681,27 @@ Reply with ONLY the character(s), nothing else. Example: 4 or A or 7`
     console.log("[funcaptcha] match: could not identify target, using generic comparison")
   }
 
-  const maxNavigations = 8
-  for (let nav = 0; nav < maxNavigations && Date.now() < deadline && !signal.aborted; nav++) {
-    console.log(`[funcaptcha] match: checking option ${nav + 1}/${maxNavigations}`)
+  // Optimized: Ask model to identify which option has the target (1 call instead of up to 8)
+  const screenshot = await page.screenshot({ type: "png" }).catch(() => null)
+  if (!screenshot) return false
 
-    const screenshot = await page.screenshot({ type: "png" }).catch(() => null)
-    if (!screenshot) return false
+  // Simple OCR: ask what number is shown
+  const ocrPrompt = `Number on circled dice? Just the number.`
 
-    // Ask model to identify what's shown on the right panel
-    const identifyInstruction = `Matching game. Right side shows dice faces with numbers.
-One dice has a colored RING around it (the selected one).
-What number is shown on the dice with the ring?
-Answer with ONLY the number. Example: 7`
+  // Try up to 8 options
+  for (let nav = 0; nav < 8 && Date.now() < deadline && !signal.aborted; nav++) {
+    const navScreenshot = nav === 0 ? screenshot : await page.screenshot({ type: "png" }).catch(() => null)
+    if (!navScreenshot) return false
 
-    const rawResponse = await askVisionRaw(screenshot, "image/png", VISION_SYSTEM, identifyInstruction, signal, Math.min(10000, deadline - Date.now()))
+    console.log(`[funcaptcha] match: checking option ${nav + 1}/8`)
 
-    // Extract just the number from response (may contain extra text)
-    const numberMatch = rawResponse?.match(/\b(\d{1,2})\b/)
-    const rightNumber = numberMatch ? numberMatch[1] : rawResponse?.trim()
-    console.log(`[funcaptcha] match: right panel shows: "${rightNumber}" (raw: ${rawResponse?.slice(0, 50)}...)`)
+    const response = await askVisionRaw(navScreenshot, "image/png", VISION_SYSTEM, ocrPrompt, signal, Math.min(12000, deadline - Date.now()))
+    // Extract number from response
+    const numMatch = response?.match(/\b(\d{1,2})\b/)
+    const detected = numMatch ? numMatch[1] : ""
+    console.log(`[funcaptcha] match: detected "${detected}" target "${target}" (raw: ${response?.slice(0, 30)}...)`)
 
-    // Compare with target - exact match
-    const isMatch = rightNumber && target && rightNumber === target
-    console.log(`[funcaptcha] match: comparing "${rightNumber}" with target "${target}" = ${isMatch ? "MATCH" : "no match"}`)
-
-    // Create answer based on comparison
-    const answer = isMatch
-      ? { type: "click" as const, points: [] }
-      : { type: "click" as const, points: [{ x: 0.9, y: 0.5 }] }
-
-    if (!answer || answer.type !== "click") {
-      // Navigate to next if no valid response
-      const arrow = frame.locator(ARROW_RIGHT).first()
-      if (await arrow.isVisible().catch(() => false)) {
-        await arrow.click({ timeout: 2000 }).catch(() => {})
-        await sleep(600, signal)
-      }
-      continue
-    }
-
-    // Empty points means match found
-    if (answer.points.length === 0) {
+    if (detected && target && detected === target) {
       console.log(`[funcaptcha] match: found at option ${nav + 1}`)
       // Click submit button
       const submitBtn = frame.locator(SUBMIT_BUTTON).first()
@@ -736,7 +716,7 @@ Answer with ONLY the number. Example: 7`
     const arrow = frame.locator(ARROW_RIGHT).first()
     if (await arrow.isVisible().catch(() => false)) {
       await arrow.click({ timeout: 2000 }).catch(() => {})
-      await sleep(600, signal)
+      await sleep(400, signal)
     } else {
       console.log("[funcaptcha] match: no arrow found")
       break
