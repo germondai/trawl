@@ -662,14 +662,20 @@ Reply with ONLY the character(s), nothing else. Example: 4 or A or 7`
   // Extract target from raw text response
   let target = ""
   if (targetResponse) {
-    // Clean the response and extract alphanumeric characters
-    const cleaned = targetResponse.trim().replace(/[^0-9A-Za-z]/g, "")
-    if (cleaned.length >= 1 && cleaned.length <= 3) {
-      target = cleaned
+    // Try to extract a 1-2 digit number first
+    const numberMatch = targetResponse.match(/\b(\d{1,2})\b/)
+    if (numberMatch) {
+      target = numberMatch[1]
+    } else {
+      // Fall back to cleaning alphanumeric
+      const cleaned = targetResponse.trim().replace(/[^0-9A-Za-z]/g, "")
+      if (cleaned.length >= 1 && cleaned.length <= 3) {
+        target = cleaned
+      }
     }
   }
 
-  console.log(`[funcaptcha] match: identified target = "${target}"`)
+  console.log(`[funcaptcha] match: identified target = "${target}" (raw: ${targetResponse?.slice(0, 50)}...)`)
 
   if (!target) {
     console.log("[funcaptcha] match: could not identify target, using generic comparison")
@@ -683,18 +689,20 @@ Reply with ONLY the character(s), nothing else. Example: 4 or A or 7`
     if (!screenshot) return false
 
     // Ask model to identify what's shown on the right panel
-    const identifyInstruction = `This is a matching game. Look at the RIGHT SIDE of the image.
-There are dice faces with numbers. One dice is in the CENTER or has a CIRCLE around it.
+    const identifyInstruction = `Matching game. Right side shows dice faces with numbers.
+One dice has a colored RING around it (the selected one).
+What number is shown on the dice with the ring?
+Answer with ONLY the number. Example: 7`
 
-What number is on that CENTER/CIRCLED dice?
+    const rawResponse = await askVisionRaw(screenshot, "image/png", VISION_SYSTEM, identifyInstruction, signal, Math.min(10000, deadline - Date.now()))
 
-Reply with ONLY the number (like "7" or "25"). No other text.`
+    // Extract just the number from response (may contain extra text)
+    const numberMatch = rawResponse?.match(/\b(\d{1,2})\b/)
+    const rightNumber = numberMatch ? numberMatch[1] : rawResponse?.trim()
+    console.log(`[funcaptcha] match: right panel shows: "${rightNumber}" (raw: ${rawResponse?.slice(0, 50)}...)`)
 
-    const rightNumber = await askVisionRaw(screenshot, "image/png", VISION_SYSTEM, identifyInstruction, signal, Math.min(10000, deadline - Date.now()))
-    console.log(`[funcaptcha] match: right panel shows: "${rightNumber}"`)
-
-    // Compare with target
-    const isMatch = rightNumber && target && rightNumber.includes(target)
+    // Compare with target - exact match
+    const isMatch = rightNumber && target && rightNumber === target
     console.log(`[funcaptcha] match: comparing "${rightNumber}" with target "${target}" = ${isMatch ? "MATCH" : "no match"}`)
 
     // Create answer based on comparison
