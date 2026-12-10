@@ -15,10 +15,12 @@ const MAX_UNANSWERED = 2
 const GAME_LOAD_MS = 15_000
 const VISION_CALL_MAX_MS = 45_000
 
-const VISION_SYSTEM = `You solve Arkose FunCaptcha carousel puzzles from one image.
-The leftmost image is the reference. The images to its right are the candidates, numbered from 1 in yellow boxes.
-Exactly one candidate satisfies the instruction when compared with the reference. The instruction may be in any language.
-Reply with JSON only: {"type":"grid","tiles":[N]} where N is that candidate's number.`
+const VISION_SYSTEM = `You solve Arkose FunCaptcha carousel puzzles.
+The image shows a reference on the left (narrower) and 5 candidates numbered 1-5 in yellow boxes.
+Find the ONE candidate that matches the reference according to the instruction.
+Common tasks: match rotation, match position, match the character/object.
+Reply ONLY with JSON: {"type":"grid","tiles":[N]} where N is the matching candidate (1-5).
+If unsure, pick the most visually similar candidate.`
 
 type Screen =
   | { kind: "home" | "retry" | "other" }
@@ -162,6 +164,7 @@ async function answerRound(
     console.log("[funcaptcha] could not read the carousel images")
     return false
   }
+  console.log(`[funcaptcha] composite size: ${strip.length} chars`)
   const answer = await askVision(
     Buffer.from(strip.slice(strip.indexOf(",") + 1), "base64"),
     "image/jpeg",
@@ -190,6 +193,7 @@ async function press(control: Locator): Promise<void> {
 }
 
 // Runs in the game frame: every candidate and the reference come from one sprite sheet.
+// Scales down to ~50% and uses low JPEG quality to stay under vision model size limits.
 async function drawCandidates(total: number): Promise<string | undefined> {
   const option = document.querySelector<HTMLElement>(".answer-frame img")
   const reference = document.querySelector<HTMLElement>(".key-frame-image")
@@ -205,35 +209,30 @@ async function drawCandidates(total: number): Promise<string | undefined> {
   const [referenceX, referenceY] = offset(reference)
   const optionY = offset(option)[1]
   const { offsetWidth: width, offsetHeight: height } = option
-  const gap = 12
+  const scale = 0.75
+  const gap = Math.round(10 * scale)
+  const refW = Math.round(reference.offsetWidth * scale)
+  const refH = Math.round(reference.offsetHeight * scale)
+  const optW = Math.round(width * scale)
+  const optH = Math.round(height * scale)
   const canvas = document.createElement("canvas")
-  canvas.width = reference.offsetWidth + total * (width + gap)
-  canvas.height = Math.max(reference.offsetHeight, height)
+  canvas.width = refW + total * (optW + gap)
+  canvas.height = Math.max(refH, optH)
   const context = canvas.getContext("2d")
   if (!context) return
   context.fillStyle = "#fff"
   context.fillRect(0, 0, canvas.width, canvas.height)
-  context.drawImage(
-    sprite,
-    referenceX,
-    referenceY,
-    reference.offsetWidth,
-    reference.offsetHeight,
-    0,
-    0,
-    reference.offsetWidth,
-    reference.offsetHeight,
-  )
-  context.font = "bold 22px sans-serif"
+  context.drawImage(sprite, referenceX, referenceY, reference.offsetWidth, reference.offsetHeight, 0, 0, refW, refH)
+  context.font = "bold 18px sans-serif"
   for (let index = 0; index < total; index++) {
-    const x = reference.offsetWidth + gap + index * (width + gap)
-    context.drawImage(sprite, index * width, optionY, width, height, x, 0, width, height)
+    const x = refW + gap + index * (optW + gap)
+    context.drawImage(sprite, index * width, optionY, width, height, x, 0, optW, optH)
     context.fillStyle = "#ff0"
-    context.fillRect(x, 0, 28, 28)
+    context.fillRect(x, 0, 24, 24)
     context.fillStyle = "#000"
-    context.fillText(String(index + 1), x + 7, 22)
+    context.fillText(String(index + 1), x + 6, 18)
   }
-  return canvas.toDataURL("image/jpeg", 0.8)
+  return canvas.toDataURL("image/jpeg", 0.7)
 }
 
 export function roundInstruction(heading: string): string {
