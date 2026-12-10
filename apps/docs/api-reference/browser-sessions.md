@@ -104,7 +104,7 @@ selector must match a single element. It returns `{ "status": "ok" }`.
 returns `{ "attempted": [...], "solved": [...] }`. Detection normally starts from markers in the
 page HTML. A widget injected after a click may not be there yet, so `awaitTypes` names the types to
 wait for (up to 15 seconds each) regardless of the HTML: `turnstile`, `recaptcha`, `hcaptcha`,
-`geetest`, `altcha`, `friendly-captcha`, `cap`, `shumei`, `baxia-nc`.
+`geetest`, `altcha`, `friendly-captcha`, `cap`, `shumei`, `baxia-nc`, `funcaptcha`.
 
 ## FlareSolverr compatibility
 

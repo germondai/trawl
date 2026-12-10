@@ -400,6 +400,7 @@ export const CAPTCHA_TYPES = [
   "cap",
   "shumei",
   "baxia-nc",
+  "funcaptcha",
 ] as const
 export type CaptchaType = (typeof CAPTCHA_TYPES)[number]
 
