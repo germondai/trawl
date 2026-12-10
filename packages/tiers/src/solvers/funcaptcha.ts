@@ -648,8 +648,19 @@ Where tiles contains the index of the correct option.`
 async function solveMatchWithNavigation(page: Page, frame: Frame, deadline: number, signal: AbortSignal): Promise<boolean> {
   console.log("[funcaptcha] match: using navigation mode")
 
+  // Helper to take smaller screenshots (some vision models have size limits)
+  // Try frame body first (smaller), fall back to page with clip
+  const takeScreenshot = async (): Promise<Uint8Array | null> => {
+    // Try to screenshot just the frame content
+    const frameBody = frame.locator("body").first()
+    const frameShot = await frameBody.screenshot({ type: "jpeg", quality: 60 }).catch(() => null)
+    if (frameShot && frameShot.byteLength < 30000) return frameShot
+    // Fall back to page screenshot with center clip (captcha is usually centered)
+    return page.screenshot({ type: "jpeg", quality: 50, clip: { x: 200, y: 100, width: 800, height: 600 } }).catch(() => null)
+  }
+
   // Step 1: First identify the target using raw text response
-  const initialScreenshot = await page.screenshot({ type: "png" }).catch(() => null)
+  const initialScreenshot = await takeScreenshot()
   if (!initialScreenshot) return false
 
   const targetInstruction = `Look at the SMALL BOX on the LEFT side of this puzzle.
@@ -657,7 +668,7 @@ What single number, letter, or symbol is shown inside it?
 
 Reply with ONLY the character(s), nothing else. Example: 4 or A or 7`
 
-  const targetResponse = await askVisionRaw(initialScreenshot, "image/png", VISION_SYSTEM, targetInstruction, signal, Math.min(15000, deadline - Date.now()))
+  const targetResponse = await askVisionRaw(initialScreenshot, "image/jpeg", VISION_SYSTEM, targetInstruction, signal, Math.min(15000, deadline - Date.now()))
 
   // Extract target from raw text response
   let target = ""
@@ -682,7 +693,7 @@ Reply with ONLY the character(s), nothing else. Example: 4 or A or 7`
   }
 
   // Optimized: Ask model to identify which option has the target (1 call instead of up to 8)
-  const screenshot = await page.screenshot({ type: "png" }).catch(() => null)
+  const screenshot = await takeScreenshot()
   if (!screenshot) return false
 
   // Simple OCR: ask what number is shown
@@ -690,12 +701,12 @@ Reply with ONLY the character(s), nothing else. Example: 4 or A or 7`
 
   // Try up to 8 options
   for (let nav = 0; nav < 8 && Date.now() < deadline && !signal.aborted; nav++) {
-    const navScreenshot = nav === 0 ? screenshot : await page.screenshot({ type: "png" }).catch(() => null)
+    const navScreenshot = nav === 0 ? screenshot : await takeScreenshot()
     if (!navScreenshot) return false
 
     console.log(`[funcaptcha] match: checking option ${nav + 1}/8`)
 
-    const response = await askVisionRaw(navScreenshot, "image/png", VISION_SYSTEM, ocrPrompt, signal, Math.min(12000, deadline - Date.now()))
+    const response = await askVisionRaw(navScreenshot, "image/jpeg", VISION_SYSTEM, ocrPrompt, signal, Math.min(12000, deadline - Date.now()))
     // Extract number from response
     const numMatch = response?.match(/\b(\d{1,2})\b/)
     const detected = numMatch ? numMatch[1] : ""
