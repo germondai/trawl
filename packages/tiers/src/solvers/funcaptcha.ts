@@ -243,13 +243,22 @@ async function getChallengeFrame(page: Page, deadline: number): Promise<Frame | 
   // Frame chain: main -> iframe.arkoselabs.com -> client-api.../enforcement -> client-api.../game-core
   // We need the game-core frame which has the actual challenge content.
 
-  // Wait up to 10 seconds for the game-core frame to appear
-  const maxWait = Math.min(10000, deadline - Date.now())
+  // Wait up to 15 seconds for the game-core frame to appear (POW may load first)
+  const maxWait = Math.min(15000, deadline - Date.now())
   const checkInterval = 500
   let waited = 0
 
   while (waited < maxWait) {
     const frames = page.frames()
+
+    // Log frame URLs on first check for debugging
+    if (waited === 0) {
+      console.log(`[funcaptcha] frames found: ${frames.length}`)
+      for (const f of frames) {
+        const url = f.url()
+        console.log(`[funcaptcha] frame: ${url.slice(0, 80)}`)
+      }
+    }
 
     // First, look for the game-core frame (deepest, has actual game)
     for (const f of frames) {
@@ -260,13 +269,42 @@ async function getChallengeFrame(page: Page, deadline: number): Promise<Frame | 
       }
     }
 
+    // If we have POW/enforcement frames but no game-core, try clicking start buttons
+    if (waited > 0 && waited % 2000 === 0) {
+      for (const f of frames) {
+        const url = f.url()
+        if (url.includes("enforcement") || url.includes("pow")) {
+          await f.evaluate(() => {
+            const btns = document.querySelectorAll('button')
+            for (const btn of btns) {
+              if ((btn as HTMLElement).offsetParent !== null) {
+                btn.click()
+              }
+            }
+          }).catch(() => {})
+        }
+      }
+    }
+
     await new Promise((r) => setTimeout(r, checkInterval))
     waited += checkInterval
   }
 
+  // Final check - game-core might have loaded during the last iteration
+  const finalFrames = page.frames()
+  console.log(`[funcaptcha] final frames: ${finalFrames.length}`)
+  for (const f of finalFrames) {
+    const url = f.url()
+    console.log(`[funcaptcha] final frame: ${url.slice(0, 80)}`)
+    // Check for game-core one more time
+    if (url.includes("game-core") || url.includes("fc/assets/ec-game")) {
+      console.log("[funcaptcha] found game-core frame (final check)")
+      return f
+    }
+  }
+
   // Fallback: return any arkoselabs frame if game-core not found
-  const frames = page.frames()
-  for (const f of frames) {
+  for (const f of finalFrames) {
     const url = f.url()
     if (url.includes("arkoselabs.com") || url.includes("funcaptcha.com")) {
       console.log("[funcaptcha] game-core not found, using fallback frame")
