@@ -286,3 +286,56 @@ export async function askVision(
     await res?.body?.cancel().catch(() => {})
   }
 }
+
+/**
+ * Sends one screenshot with instructions and returns the raw text response.
+ * Used for simple questions like "what number is shown?"
+ */
+export async function askVisionRaw(
+  image: Uint8Array,
+  mimeType: string,
+  system: string,
+  instruction: string,
+  signal?: AbortSignal,
+  timeoutMs = 15_000,
+): Promise<string | undefined> {
+  const { url, key, model } = visionConfig()
+  if (!url || !model || signal?.aborted || timeoutMs <= 0 || image.byteLength > MAX_VISION_IMAGE_BYTES) return
+  const headers: Record<string, string> = { "Content-Type": "application/json" }
+  if (key) headers.Authorization = `Bearer ${key}`
+  const timeout = AbortSignal.timeout(Math.max(1, timeoutMs))
+  const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout
+  const payload = JSON.stringify({
+    model,
+    temperature: 0,
+    messages: [
+      { role: "system", content: system },
+      {
+        role: "user",
+        content: [
+          { type: "image_url", image_url: { url: `data:${mimeType};base64,${Buffer.from(image).toString("base64")}` } },
+          { type: "text", text: instruction },
+        ],
+      },
+    ],
+  })
+  let res: Response | undefined
+  try {
+    res = await fetch(url, {
+      method: "POST",
+      headers,
+      signal: requestSignal,
+      body: payload,
+    })
+    if (!res.ok) return
+    const body = (await responseJson(res, requestSignal)) as { choices?: { message?: { content?: unknown } }[] }
+    const content = body.choices?.[0]?.message?.content
+    return Array.isArray(content)
+      ? content.map((part) => (part as { text?: string })?.text ?? "").join("")
+      : String(content ?? "")
+  } catch {
+    return
+  } finally {
+    await res?.body?.cancel().catch(() => {})
+  }
+}

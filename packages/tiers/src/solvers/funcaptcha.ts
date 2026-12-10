@@ -15,7 +15,7 @@ import { sleep } from "../utils/deadline"
 //   - Audio: Semantic "odd one out" challenges (e.g., which animal doesn't belong)
 
 import type { Frame, Page } from "patchright"
-import { askVision, type VisionAnswer, visionConfigured } from "./vision"
+import { askVision, askVisionRaw, type VisionAnswer, visionConfigured } from "./vision"
 
 const VISION_SYSTEM = `You are solving an Arkose FunCaptcha visual puzzle. Analyze the screenshot and return a JSON object with your answer. Be precise with coordinates.`
 
@@ -610,29 +610,53 @@ Where tiles contains the index of the correct option.`
 async function solveMatchWithNavigation(page: Page, frame: Frame, deadline: number, signal: AbortSignal): Promise<boolean> {
   console.log("[funcaptcha] match: using navigation mode")
 
-  const maxNavigations = 8 // Most challenges have 5-6 options
+  // Step 1: First identify the target using raw text response
+  const initialScreenshot = await page.screenshot({ type: "png" }).catch(() => null)
+  if (!initialScreenshot) return false
+
+  const targetInstruction = `Look at the SMALL BOX on the LEFT side of this puzzle.
+What single number, letter, or symbol is shown inside it?
+
+Reply with ONLY the character(s), nothing else. Example: 4 or A or 7`
+
+  const targetResponse = await askVisionRaw(initialScreenshot, "image/png", VISION_SYSTEM, targetInstruction, signal, Math.min(15000, deadline - Date.now()))
+
+  // Extract target from raw text response
+  let target = ""
+  if (targetResponse) {
+    // Clean the response and extract alphanumeric characters
+    const cleaned = targetResponse.trim().replace(/[^0-9A-Za-z]/g, "")
+    if (cleaned.length >= 1 && cleaned.length <= 3) {
+      target = cleaned
+    }
+  }
+
+  console.log(`[funcaptcha] match: identified target = "${target}"`)
+
+  if (!target) {
+    console.log("[funcaptcha] match: could not identify target, using generic comparison")
+  }
+
+  const maxNavigations = 8
   for (let nav = 0; nav < maxNavigations && Date.now() < deadline && !signal.aborted; nav++) {
     console.log(`[funcaptcha] match: checking option ${nav + 1}/${maxNavigations}`)
 
     const screenshot = await page.screenshot({ type: "png" }).catch(() => null)
     if (!screenshot) return false
 
-    const instruction = `Image matching puzzle. Two panels:
+    // Use specific target if we identified it, otherwise generic comparison
+    const instruction = target
+      ? `Look at the LARGE panel on the RIGHT. Is "${target}" the MAIN/CENTERED/BIGGEST element?
 
-LEFT (small): Shows a TARGET number or symbol
-RIGHT (large): Shows a rotating carousel with ONE HIGHLIGHTED item
+The right panel may show multiple items. Focus on what's in the CENTER or what's LARGEST.
 
-Question: Is the HIGHLIGHTED item in the right panel THE SAME as the target in the left panel?
+If "${target}" IS the main centered element: {"type":"click","points":[]}
+If "${target}" is NOT centered or not visible: {"type":"click","points":[{"x":0.9,"y":0.5}]}
 
-Look for the number/symbol that is:
-- In the CENTER of the right panel
-- Or LARGEST in the right panel
-- Or has a RING/CIRCLE around it
-
-If that item matches the left panel target: {"type":"click","points":[]}
-If NOT a match, need to rotate: {"type":"click","points":[{"x":0.9,"y":0.5}]}
-
-Reply with JSON only.`
+JSON only.`
+      : `Compare the small left panel to the large right panel. Same item centered?
+Match: {"type":"click","points":[]}
+No match: {"type":"click","points":[{"x":0.9,"y":0.5}]}`
 
     const answer = await askVision(screenshot, "image/png", VISION_SYSTEM, instruction, signal, deadline - Date.now())
     console.log(`[funcaptcha] match: vision response: ${answer ? JSON.stringify(answer).slice(0, 80) : "null"}`)
