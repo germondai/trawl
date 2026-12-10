@@ -83,7 +83,7 @@ const VERIFY_BUTTON = 'button[data-theme="submit"], #verify button, .fc-button--
 const SUBMIT_BUTTON = 'button:has-text("Submit"), button:has-text("Lähetä"), button:has-text("Vahvista")'
 const AUDIO_BUTTON = 'button[aria-label="Audio Challenge"], .audio-challenge-button'
 const AUDIO_INPUT = 'input[aria-label="Audio response"], input.audio-response'
-const AUDIO_PLAY = 'button[aria-label="Play audio"], .audio-play-button'
+const _AUDIO_PLAY = 'button[aria-label="Play audio"], .audio-play-button'
 const REFRESH_BUTTON = 'button[aria-label="Refresh"], .refresh-button'
 
 // Image challenge selectors
@@ -96,7 +96,7 @@ const ARROW_LEFT = '[aria-label*="edelliseen"], [aria-label*="previous"], .left-
 const ARROW_RIGHT = '[aria-label*="seuraavaan"], [aria-label*="next"], .right-arrow, .ri'
 
 const MAX_ATTEMPTS = 5
-const MAX_AUDIO_ATTEMPTS = 3
+const _MAX_AUDIO_ATTEMPTS = 3
 
 export async function solveFunCaptcha(page: Page, timeoutMs = 45_000, signal?: AbortSignal): Promise<boolean> {
   if (timeoutMs <= 0 || signal?.aborted) return false
@@ -274,14 +274,16 @@ async function getChallengeFrame(page: Page, deadline: number): Promise<Frame | 
       for (const f of frames) {
         const url = f.url()
         if (url.includes("enforcement") || url.includes("pow")) {
-          await f.evaluate(() => {
-            const btns = document.querySelectorAll('button')
-            for (const btn of btns) {
-              if ((btn as HTMLElement).offsetParent !== null) {
-                btn.click()
+          await f
+            .evaluate(() => {
+              const btns = document.querySelectorAll("button")
+              for (const btn of btns) {
+                if ((btn as HTMLElement).offsetParent !== null) {
+                  btn.click()
+                }
               }
-            }
-          }).catch(() => {})
+            })
+            .catch(() => {})
         }
       }
     }
@@ -362,7 +364,7 @@ async function clickWidgetToStart(page: Page, deadline: number, signal: AbortSig
             'button[type="button"]',
             ".sc-game__button",
             ".fc-button",
-            'button:not([disabled])',
+            "button:not([disabled])",
             '[role="button"]',
           ]
           for (const sel of selectors) {
@@ -447,7 +449,7 @@ async function waitForChallengeContent(frame: Frame, deadline: number, signal: A
           document.querySelector('[class*="game"]') !== null ||
           document.querySelector('[class*="challenge"]') !== null ||
           document.querySelector('[class*="tile"]') !== null
-        const hasInstructions = document.body.innerText.length > 50
+        const hasInstructions = document.body.textContent.length > 50
 
         // Check if still loading
         const hasSpinner =
@@ -548,7 +550,7 @@ Return the rotation needed as a click position on the dial/arrows. Use format:
 Where x,y are normalized coordinates (0-1) of where to click to rotate. If multiple rotations needed, include multiple points.`
 
   const answer = await askVision(screenshot, "image/png", VISION_SYSTEM, instruction, signal, deadline - Date.now())
-  if (!answer || answer.type !== "click" || !answer.points.length) return false
+  if (answer?.type !== "click" || !answer.points.length) return false
 
   // Click the rotation points
   const box = await frame
@@ -588,7 +590,7 @@ Return the tile number(s) to click. Use format:
 Where tiles is an array of tile indices (0-based) to click.`
 
   const answer = await askVision(screenshot, "image/png", VISION_SYSTEM, instruction, signal, deadline - Date.now())
-  if (!answer || answer.type !== "grid" || !answer.tiles.length) return false
+  if (answer?.type !== "grid" || !answer.tiles.length) return false
 
   // Click the selected tiles
   const tiles = await frame.locator(TILE_BUTTONS).all()
@@ -633,7 +635,7 @@ Return the index of the matching image. Use format:
 Where tiles contains the index of the correct option.`
 
   const answer = await askVision(screenshot, "image/png", VISION_SYSTEM, instruction, signal, deadline - Date.now())
-  if (!answer || answer.type !== "grid" || !answer.tiles.length) return false
+  if (answer?.type !== "grid" || !answer.tiles.length) return false
 
   const images = await frame.locator(CHALLENGE_IMAGE).all()
   const targetIndex = answer.tiles[0]
@@ -645,7 +647,12 @@ Where tiles contains the index of the correct option.`
   return false
 }
 
-async function solveMatchWithNavigation(page: Page, frame: Frame, deadline: number, signal: AbortSignal): Promise<boolean> {
+async function solveMatchWithNavigation(
+  page: Page,
+  frame: Frame,
+  deadline: number,
+  signal: AbortSignal,
+): Promise<boolean> {
   console.log("[funcaptcha] match: using navigation mode")
 
   // Helper to take smaller screenshots (some vision models have size limits)
@@ -656,7 +663,9 @@ async function solveMatchWithNavigation(page: Page, frame: Frame, deadline: numb
     const frameShot = await frameBody.screenshot({ type: "jpeg", quality: 60 }).catch(() => null)
     if (frameShot && frameShot.byteLength < 30000) return frameShot
     // Fall back to page screenshot with center clip (captcha is usually centered)
-    return page.screenshot({ type: "jpeg", quality: 50, clip: { x: 200, y: 100, width: 800, height: 600 } }).catch(() => null)
+    return page
+      .screenshot({ type: "jpeg", quality: 50, clip: { x: 200, y: 100, width: 800, height: 600 } })
+      .catch(() => null)
   }
 
   // Step 1: First identify the target using raw text response
@@ -668,7 +677,14 @@ What single number, letter, or symbol is shown inside it?
 
 Reply with ONLY the character(s), nothing else. Example: 4 or A or 7`
 
-  const targetResponse = await askVisionRaw(initialScreenshot, "image/jpeg", VISION_SYSTEM, targetInstruction, signal, Math.min(15000, deadline - Date.now()))
+  const targetResponse = await askVisionRaw(
+    initialScreenshot,
+    "image/jpeg",
+    VISION_SYSTEM,
+    targetInstruction,
+    signal,
+    Math.min(15000, deadline - Date.now()),
+  )
 
   // Extract target from raw text response
   let target = ""
@@ -706,7 +722,14 @@ Reply with ONLY the character(s), nothing else. Example: 4 or A or 7`
 
     console.log(`[funcaptcha] match: checking option ${nav + 1}/8`)
 
-    const response = await askVisionRaw(navScreenshot, "image/jpeg", VISION_SYSTEM, ocrPrompt, signal, Math.min(12000, deadline - Date.now()))
+    const response = await askVisionRaw(
+      navScreenshot,
+      "image/jpeg",
+      VISION_SYSTEM,
+      ocrPrompt,
+      signal,
+      Math.min(12000, deadline - Date.now()),
+    )
     // Extract number from response
     const numMatch = response?.match(/\b(\d{1,2})\b/)
     const detected = numMatch ? numMatch[1] : ""
@@ -773,7 +796,7 @@ RESPOND ONLY with JSON:
     console.log(`[funcaptcha] orbit: calling vision, timeout: ${deadline - Date.now()}ms`)
     const answer = await askVision(screenshot, "image/png", VISION_SYSTEM, instruction, signal, deadline - Date.now())
     console.log(`[funcaptcha] orbit: vision response: ${answer ? JSON.stringify(answer).slice(0, 80) : "null"}`)
-    if (!answer || answer.type !== "click") continue
+    if (answer?.type !== "click") continue
 
     // Check if vision model found a match (empty points array)
     if (answer.points.length === 0) {
@@ -861,7 +884,9 @@ Return the solution in one of these formats:
 
 Coordinates are normalized 0-1 from top-left.`
 
-  console.log(`[funcaptcha] calling vision, screenshot size: ${screenshot.length} bytes, timeout: ${deadline - Date.now()}ms`)
+  console.log(
+    `[funcaptcha] calling vision, screenshot size: ${screenshot.length} bytes, timeout: ${deadline - Date.now()}ms`,
+  )
   const answer = await askVision(screenshot, "image/png", VISION_SYSTEM, instruction, signal, deadline - Date.now())
   console.log(`[funcaptcha] vision response: ${answer ? JSON.stringify(answer).slice(0, 100) : "null"}`)
   if (!answer) return false
