@@ -682,22 +682,25 @@ Reply with ONLY the character(s), nothing else. Example: 4 or A or 7`
     const screenshot = await page.screenshot({ type: "png" }).catch(() => null)
     if (!screenshot) return false
 
-    // Use specific target if we identified it, otherwise generic comparison
-    const instruction = target
-      ? `Look at the LARGE panel on the RIGHT. Is "${target}" the MAIN/CENTERED/BIGGEST element?
+    // Ask model to identify what's shown on the right panel
+    const identifyInstruction = `This is a matching game. Look at the RIGHT SIDE of the image.
+There are dice faces with numbers. One dice is in the CENTER or has a CIRCLE around it.
 
-The right panel may show multiple items. Focus on what's in the CENTER or what's LARGEST.
+What number is on that CENTER/CIRCLED dice?
 
-If "${target}" IS the main centered element: {"type":"click","points":[]}
-If "${target}" is NOT centered or not visible: {"type":"click","points":[{"x":0.9,"y":0.5}]}
+Reply with ONLY the number (like "7" or "25"). No other text.`
 
-JSON only.`
-      : `Compare the small left panel to the large right panel. Same item centered?
-Match: {"type":"click","points":[]}
-No match: {"type":"click","points":[{"x":0.9,"y":0.5}]}`
+    const rightNumber = await askVisionRaw(screenshot, "image/png", VISION_SYSTEM, identifyInstruction, signal, Math.min(10000, deadline - Date.now()))
+    console.log(`[funcaptcha] match: right panel shows: "${rightNumber}"`)
 
-    const answer = await askVision(screenshot, "image/png", VISION_SYSTEM, instruction, signal, deadline - Date.now())
-    console.log(`[funcaptcha] match: vision response: ${answer ? JSON.stringify(answer).slice(0, 80) : "null"}`)
+    // Compare with target
+    const isMatch = rightNumber && target && rightNumber.includes(target)
+    console.log(`[funcaptcha] match: comparing "${rightNumber}" with target "${target}" = ${isMatch ? "MATCH" : "no match"}`)
+
+    // Create answer based on comparison
+    const answer = isMatch
+      ? { type: "click" as const, points: [] }
+      : { type: "click" as const, points: [{ x: 0.9, y: 0.5 }] }
 
     if (!answer || answer.type !== "click") {
       // Navigate to next if no valid response
