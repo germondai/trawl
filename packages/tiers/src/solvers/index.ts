@@ -23,6 +23,7 @@ import { hasHcaptchaWidget, solveHcaptcha } from "./hcaptcha"
 import { hasRecaptchaV2, solveRecaptchaV2 } from "./recaptcha"
 import { hasShumeiWidget, solveShumei } from "./shumei"
 import { solveTurnstile } from "./turnstile"
+import { visionConfigured } from "./vision"
 import { embeddedWidgetHints } from "./widgetMarkup"
 
 export { hasAltchaWidget, solveAltcha } from "./altcha"
@@ -137,7 +138,8 @@ export async function solvePageCaptchas(
     mightHaveFriendlyCaptcha = awaitTypes.includes("friendly-captcha")
     mightHaveShumei = awaitTypes.includes("shumei")
     mightHaveBaxiaNc = awaitTypes.includes("baxia-nc")
-    mightHaveFunCaptcha = awaitTypes.includes("funcaptcha")
+    // Only the vision model answers FunCaptcha; without one it must not take a share of the budget.
+    mightHaveFunCaptcha = awaitTypes.includes("funcaptcha") && visionConfigured()
   } else {
     // Quick HTML scan - skip detection entirely for pages with no widget markers
     const html = await page.content().catch(() => "")
@@ -157,7 +159,7 @@ export async function solvePageCaptchas(
     mightHaveFriendlyCaptcha = hasFriendlyCaptchaMarkup(html)
     mightHaveShumei = hasShumeiMarkup(html)
     mightHaveBaxiaNc = hasBaxiaNcMarkup(html)
-    mightHaveFunCaptcha = hasFunCaptchaMarkup(html)
+    mightHaveFunCaptcha = visionConfigured() && hasFunCaptchaMarkup(html)
 
     if (
       !mightHaveTurnstile &&
