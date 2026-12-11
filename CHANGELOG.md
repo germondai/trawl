@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Solve Tencent TCaptcha in the browser tiers, in its popup and embedded formats: the slider by matching the piece against its gap, image selection through the configured vision model and audio through speech-to-text. Pages that load the TCaptcha SDK leave the HTTP tier for the browser. A solve only counts on Tencent's own pass (a verify ticket, the popup's success text or the checked robot box), never because the popup closed. A configured Tencent external profile backs up a failed local solve and is skipped after a local pass.
+
 ## [2.0.0] - 2026-12-08
 
 - Retain the verified native GeoIP snapshot as a pinned build resource instead of relying on expiring upstream release assets; preserve release PR runtime archives and installers for publication.
