@@ -1,6 +1,14 @@
 import { sleep } from "../utils/deadline"
+import { isTcaptchaUrl } from "../utils/detect"
 import { transcribeAudioBytes } from "./stt"
-import { cropSpriteAtlas, matchTcaptchaPiece, type RgbaImage } from "./tcaptchaImage"
+import {
+  cropSpriteAtlas,
+  MAX_TCAPTCHA_PIXELS,
+  matchTcaptchaPiece,
+  type RgbaImage,
+  resolveBackgroundPosition,
+  resolveBackgroundSize,
+} from "./tcaptchaImage"
 import { askVision, MAX_VISION_IMAGE_BYTES, visionConfigured } from "./vision"
 
 // Tencent TCaptcha solver - supports Slider, Graphic, and Audio challenges.
@@ -9,32 +17,41 @@ import { askVision, MAX_VISION_IMAGE_BYTES, visionConfigured } from "./vision"
 //   1. Slider: Drag puzzle piece to complete image (most common)
 //   2. Graphic: Click on images matching a prompt (like hCaptcha)
 //   3. Audio: Listen and transcribe audio (accessibility fallback)
-//   4. One-Click: Robot checkbox that may auto-pass
+//   4. One-Click: Robot checkbox that may pass on its own or open one of the above
 //
 // Formats:
-//   1. Popup format: #tcaptcha_wrapper_transform_dy or #t_mask with iframe
+//   1. Popup format: #tcaptcha_wrapper_transform_dy or #t_mask with the challenge in an iframe
 //   2. Embedded format: .tencent-captcha-dy__content with inline widget
 //
 // Flow:
 //   1. Detect TCaptcha widget (popup or embedded)
-//   2. Detect challenge type (slider, graphic, audio)
+//   2. Detect challenge type (slider, graphic, audio) in the document that renders it
 //   3. Solve using appropriate method
-//   4. Verify success by checking for success state
+//   4. Report success only on a positive answer: Tencent's ticket, the popup's success text or
+//      the embedded checkbox turning checked. A popup that closes is not a pass.
 
-import type { Frame, Page } from "patchright"
+import type { Frame, Page, Response } from "patchright"
 
 type Box = { x: number; y: number; width: number; height: number }
+// The document a challenge renders in: the page for the embedded widget, the iframe for the popup.
+type Scope = Page | Frame
 
 const MAX_ATTEMPTS = 5
 const DRAG_STEPS = 22
 const OVERSHOOT_RANGE: [number, number] = [2.5, 5.5]
+// The piece sprite holds the piece and the slider artwork; anything larger is not a TCaptcha atlas.
+const MAX_ATLAS_PIXELS = 1_048_576
+// A few seconds of speech; a larger download is not a challenge clip.
+const MAX_AUDIO_BYTES = 2_000_000
+const MAX_VERIFY_BYTES = 65_536
 
 // Selectors for popup format (iframe-based)
 const POPUP_WRAPPER = "#tcaptcha_wrapper_transform_dy, #t_mask"
 const POPUP_SLIDE_BG = "#slideBg"
 const POPUP_PIECE = ".tc-fg-item:not(.tc-slider-normal)"
 const POPUP_HANDLE = ".tc-fg-item.tc-slider-normal"
-const POPUP_CLOSE = ".tc-close-icon"
+// Ask for a new image. The close icon (.tc-close-icon) would dismiss the popup instead.
+const POPUP_REFRESH = "#reload, .tc-action--refresh"
 
 // Selectors for embedded format (inline widget)
 const EMBEDDED_CONTENT = ".tencent-captcha-dy__content"
@@ -44,12 +61,14 @@ const EMBEDDED_PIECE = ".tencent-captcha-dy__fg-item"
 const EMBEDDED_HANDLE = ".tencent-captcha-dy__slider-block"
 const EMBEDDED_CHECKBOX = "#tencent-captcha-dy__robot_checkBox_id"
 const EMBEDDED_ROBOT_BOX = ".tencent-captcha-dy__robot-box"
+const EMBEDDED_REFRESH = ".tencent-captcha-dy__footer-icon--refresh"
 
 // Selectors for graphic challenge (image selection)
 const GRAPHIC_WRAP = ".tencent-captcha-dy__click-type-wrap, .tc-click-wrap"
 const GRAPHIC_PROMPT = ".tencent-captcha-dy__header-text, .tc-prompt-text"
 const GRAPHIC_IMAGE_GRID = ".tencent-captcha-dy__image-area, .tc-image-wrap"
 const GRAPHIC_IMAGE_ITEM = ".tencent-captcha-dy__image-item, .tc-image-item"
+const GRAPHIC_SUBMIT = ".tencent-captcha-dy__verify-confirm-btn, .tc-verify-submit"
 
 // Selectors for audio challenge
 const AUDIO_WRAP = ".tencent-captcha-dy__voice-type-wrap, .tc-voice-wrap"
@@ -67,30 +86,98 @@ The challenge shows multiple images in a grid and asks you to click on specific 
 Return the grid indices (1-based, left-to-right, top-to-bottom) of images matching the instruction.
 Format: {"type":"grid","tiles":[1,3,5]} where numbers are the positions to click.`
 
-// Detect which TCaptcha format is present
-async function detectFormat(page: Page): Promise<TcaptchaFormat> {
-  return page.evaluate(
-    ([popupSel, embeddedSel, robotBoxSel]) => {
-      const isVisible = (el: Element | null): boolean => {
-        if (!el) return false
-        const rect = el.getBoundingClientRect()
-        if (rect.width < 20 || rect.height < 20) return false
-        const style = getComputedStyle(el)
-        return (
-          style.display !== "none" && style.visibility !== "hidden" && Number.parseFloat(style.opacity || "1") > 0.05
-        )
-      }
-      if (isVisible(document.querySelector(popupSel))) return "popup"
-      if (isVisible(document.querySelector(embeddedSel))) return "embedded"
-      // Also detect embedded format via robot checkbox (triggers slider on click)
-      if (isVisible(document.querySelector(robotBoxSel))) return "embedded"
-      return "none"
-    },
-    [POPUP_WRAPPER, EMBEDDED_CONTENT, EMBEDDED_ROBOT_BOX] as const,
-  )
+// Tencent answers every submitted attempt from cap_union_new_verify. A pass is errorCode 0 with
+// a ticket, which is what the page's own callback receives. A JSONP wrapper is tolerated.
+export function isPassingVerifyBody(body: string): boolean {
+  const start = body.indexOf("{")
+  const end = body.lastIndexOf("}")
+  if (start < 0 || end <= start) return false
+  try {
+    const json = JSON.parse(body.slice(start, end + 1)) as { errorCode?: unknown; ticket?: unknown }
+    return String(json.errorCode) === "0" && typeof json.ticket === "string" && json.ticket.length > 0
+  } catch {
+    return false
+  }
 }
 
-// Detect challenge type (slider, graphic, audio, one-click)
+interface Verdict {
+  passed(): boolean
+  stop(): void
+}
+
+// Watch Tencent's verify answers for the whole solve, from any frame of the page.
+function watchVerdict(page: Page): Verdict {
+  // The listener sets this while the solver awaits, so it lives on an object.
+  const state = { passed: false }
+  const onResponse = async (response: Response) => {
+    try {
+      const url = response.url()
+      if (!/\/cap_union_new_verify\b/.test(url) || !isTcaptchaUrl(url)) return
+      if (Number(response.headers()["content-length"]) > MAX_VERIFY_BYTES) return
+      const body = await response.text()
+      if (body.length <= MAX_VERIFY_BYTES && isPassingVerifyBody(body)) state.passed = true
+    } catch {}
+  }
+  page.on?.("response", onResponse)
+  return { passed: () => state.passed, stop: () => page.off?.("response", onResponse) }
+}
+
+// The popup's challenge frame: on Tencent's host, or carrying the slider background. A frame
+// that is not displayed (the SDK can load one ahead of time) is not a challenge yet.
+async function findChallengeFrame(page: Page): Promise<Frame | undefined> {
+  for (const frame of page.frames()) {
+    if (frame === page.mainFrame() || frame.isDetached()) continue
+    const ours =
+      isTcaptchaUrl(frame.url()) ||
+      (await frame.evaluate((sel) => Boolean(document.querySelector(sel)), POPUP_SLIDE_BG).catch(() => false))
+    if (!ours) continue
+    const box = await frame
+      .frameElement()
+      .then(async (element) => {
+        try {
+          return await element.boundingBox()
+        } finally {
+          await element.dispose().catch(() => {})
+        }
+      })
+      .catch(() => null)
+    if (box && box.width >= 20 && box.height >= 20) return frame
+  }
+  return undefined
+}
+
+// One detector for hasTcaptchaWidget and solveTcaptcha. A visible popup wrapper or a visible
+// challenge frame is the popup; the inline widget or its robot checkbox is the embedded format.
+// A navigation that destroys the context reads as no widget.
+async function locateWidget(page: Page): Promise<{ format: TcaptchaFormat; frame?: Frame }> {
+  const marked = await page
+    .evaluate(
+      ([popupSel, embeddedSel, robotBoxSel]) => {
+        const isVisible = (el: Element | null): boolean => {
+          if (!el) return false
+          const rect = el.getBoundingClientRect()
+          if (rect.width < 20 || rect.height < 20) return false
+          const style = getComputedStyle(el)
+          return (
+            style.display !== "none" && style.visibility !== "hidden" && Number.parseFloat(style.opacity || "1") > 0.05
+          )
+        }
+        if (isVisible(document.querySelector(popupSel))) return "popup"
+        if (isVisible(document.querySelector(embeddedSel))) return "embedded"
+        // Also detect embedded format via robot checkbox (triggers slider on click)
+        if (isVisible(document.querySelector(robotBoxSel))) return "embedded"
+        return "none"
+      },
+      [POPUP_WRAPPER, EMBEDDED_CONTENT, EMBEDDED_ROBOT_BOX] as const,
+    )
+    .catch(() => "none" as const)
+  if (marked === "embedded") return { format: marked }
+  const frame = await findChallengeFrame(page)
+  if (frame) return { format: "popup", frame }
+  return { format: marked }
+}
+
+// Detect challenge type (slider, graphic, audio, one-click) in the page or the challenge frame
 async function detectChallengeType(page: Page, frame?: Frame): Promise<TcaptchaChallengeType> {
   const context = frame ?? page
   return context
@@ -119,26 +206,6 @@ async function detectChallengeType(page: Page, frame?: Frame): Promise<TcaptchaC
     .catch(() => "unknown" as const)
 }
 
-// Find the TCaptcha challenge iframe (popup format only)
-async function findTcaptchaFrame(page: Page): Promise<Frame | undefined> {
-  for (const frame of page.frames()) {
-    if (frame === page.mainFrame()) continue
-    try {
-      const hasSlideBg = await frame.evaluate(() => Boolean(document.querySelector("#slideBg"))).catch(() => false)
-      if (hasSlideBg) return frame
-    } catch {
-      // Frame may be detached
-    }
-  }
-  return undefined
-}
-
-// Check if the TCaptcha widget is visible
-export async function isTcaptchaVisible(page: Page): Promise<boolean> {
-  const format = await detectFormat(page).catch(() => "none" as const)
-  return format !== "none"
-}
-
 // Check if embedded slider challenge is active (not just the checkbox)
 async function hasEmbeddedSlider(page: Page): Promise<boolean> {
   return page
@@ -151,194 +218,160 @@ async function hasEmbeddedSlider(page: Page): Promise<boolean> {
     .catch(() => false)
 }
 
-// Read image from URL and return pixel data
+// Read an image's pixels in the document that shows it: the popup's frame shares the images'
+// origin, so its canvas is not tainted. The size is checked before anything is drawn; an image
+// over `maxPixels` comes back without pixels.
 async function fetchImagePixels(
-  page: Page,
+  scope: Scope,
   imageUrl: string,
-): Promise<{ width: number; height: number; pixels: number[] } | undefined> {
-  return page
-    .evaluate(async (url) => {
-      return new Promise<{ width: number; height: number; pixels: number[] } | undefined>((resolve) => {
-        const img = new Image()
-        const timer = setTimeout(() => resolve(undefined), 10000)
-        img.crossOrigin = "anonymous"
-        img.onerror = () => {
-          clearTimeout(timer)
-          resolve(undefined)
-        }
-        img.onload = () => {
-          clearTimeout(timer)
-          try {
-            const canvas = document.createElement("canvas")
-            canvas.width = img.naturalWidth
-            canvas.height = img.naturalHeight
-            const ctx = canvas.getContext("2d")
-            if (!ctx) {
-              resolve(undefined)
+  maxPixels: number,
+): Promise<{ width: number; height: number; pixels?: number[] } | undefined> {
+  return scope
+    .evaluate(
+      async ({ url, maxPixels }) => {
+        return new Promise<{ width: number; height: number; pixels?: number[] } | undefined>((resolve) => {
+          const img = new Image()
+          const finish = (value?: { width: number; height: number; pixels?: number[] }) => {
+            clearTimeout(timer)
+            img.onload = null
+            img.onerror = null
+            resolve(value)
+          }
+          const timer = setTimeout(() => finish(), 10000)
+          img.crossOrigin = "anonymous"
+          img.onerror = () => finish()
+          img.onload = () => {
+            const width = img.naturalWidth
+            const height = img.naturalHeight
+            if (!width || !height || width * height > maxPixels) {
+              finish({ width, height })
               return
             }
-            ctx.drawImage(img, 0, 0)
-            const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height)
-            resolve({
-              width: canvas.width,
-              height: canvas.height,
-              pixels: Array.from(imageData.data),
-            })
-          } catch {
-            resolve(undefined)
+            try {
+              const canvas = document.createElement("canvas")
+              canvas.width = width
+              canvas.height = height
+              const ctx = canvas.getContext("2d")
+              if (!ctx) {
+                finish()
+                return
+              }
+              ctx.drawImage(img, 0, 0)
+              finish({ width, height, pixels: Array.from(ctx.getImageData(0, 0, width, height).data) })
+            } catch {
+              finish()
+            }
           }
-        }
-        img.src = url
-      })
-    }, imageUrl)
-    .catch(() => undefined)
-}
-
-// Get challenge info for embedded format
-async function getEmbeddedChallengeInfo(page: Page): Promise<
-  | {
-      bgUrl: string
-      bgRect: Box
-      pieceUrl: string
-      pieceRect: Box
-      pieceBgPos: { x: number; y: number }
-      pieceBgSize: { w: number; h: number }
-      handleRect: Box
-      sliderAreaRect: Box
-    }
-  | undefined
-> {
-  return page
-    .evaluate(
-      ([bgSel, pieceSel, handleSel, _areaSel]) => {
-        const bg = document.querySelector(bgSel)
-        const piece = document.querySelector(pieceSel)
-        const handle = document.querySelector(handleSel)
-        const area = document.querySelector(".tencent-captcha-dy__verify-slider-area")
-
-        if (!bg || !piece || !handle) return undefined
-
-        const bgStyle = getComputedStyle(bg)
-        const pieceStyle = getComputedStyle(piece)
-
-        // Extract URL from background-image
-        const extractUrl = (bgImage: string) => {
-          const match = /url\(["']?(.*?)["']?\)/.exec(bgImage)
-          return match?.[1] || ""
-        }
-
-        const bgRect = bg.getBoundingClientRect()
-        const pieceRect = piece.getBoundingClientRect()
-        const handleRect = handle.getBoundingClientRect()
-        const areaRect = area?.getBoundingClientRect() || handleRect
-
-        // Parse background-position
-        const posParts = (pieceStyle.backgroundPosition || "0px 0px").split(/\s+/)
-        const posX = Number.parseFloat(posParts[0]) || 0
-        const posY = Number.parseFloat(posParts[1]) || 0
-
-        // Parse background-size
-        const sizeParts = (pieceStyle.backgroundSize || "auto").split(/\s+/)
-        const sizeW = Number.parseFloat(sizeParts[0]) || pieceRect.width
-        const sizeH = Number.parseFloat(sizeParts[1] || sizeParts[0]) || pieceRect.height
-
-        return {
-          bgUrl: extractUrl(bgStyle.backgroundImage),
-          bgRect: { x: bgRect.x, y: bgRect.y, width: bgRect.width, height: bgRect.height },
-          pieceUrl: extractUrl(pieceStyle.backgroundImage),
-          pieceRect: { x: pieceRect.x, y: pieceRect.y, width: pieceRect.width, height: pieceRect.height },
-          pieceBgPos: { x: posX, y: posY },
-          pieceBgSize: { w: sizeW, h: sizeH },
-          handleRect: { x: handleRect.x, y: handleRect.y, width: handleRect.width, height: handleRect.height },
-          sliderAreaRect: { x: areaRect.x, y: areaRect.y, width: areaRect.width, height: areaRect.height },
-        }
+          img.src = url
+        })
       },
-      [EMBEDDED_BG_IMG, EMBEDDED_PIECE, EMBEDDED_HANDLE, ".tencent-captcha-dy__verify-slider-area"] as const,
+      { url: imageUrl, maxPixels },
     )
     .catch(() => undefined)
 }
 
-// Get challenge info for popup format (iframe-based)
-async function getPopupChallengeInfo(frame: Frame): Promise<
-  | {
-      bgRect: Box
-      pieceRect: Box
-      pieceBgPos: { x: number; y: number }
-      pieceBgSize: { w: number; h: number }
-      handleRect: Box
-    }
-  | undefined
-> {
-  return frame
-    .evaluate(
-      ([bgSel, _pieceSel, handleSel]) => {
-        const bg = document.querySelector(bgSel)
-        const handle = document.querySelector(handleSel)
+interface SliderInfo {
+  bgUrl: string
+  bgRect: Box
+  pieceUrl: string
+  pieceRect: Box
+  // The piece's computed CSS sprite geometry; absent when the piece is an <img> of its own.
+  pieceSprite?: { size: string; position: string }
+}
 
-        // Find the puzzle piece (not the slider handle)
-        let piece: Element | null = null
-        for (const el of document.querySelectorAll(".tc-fg-item")) {
-          const cls = el.className || ""
-          if (cls.includes("tc-slider")) continue
-          const rect = el.getBoundingClientRect()
-          if (rect.width >= 40 && rect.width <= 90 && rect.height >= 40 && rect.height <= 90) {
-            piece = el
-            break
-          }
+// Read the slider's images and geometry. Both image URLs come from the very elements the
+// geometry is read from. Rects are relative to the scope's viewport, so only their differences
+// are used; the handle is located separately in page coordinates.
+async function readSlider(
+  scope: Scope,
+  selectors: { bg: string; piece: string; handle: string; sizedPiece: boolean },
+): Promise<SliderInfo | undefined> {
+  return scope
+    .evaluate((sel) => {
+      const bg = document.querySelector(sel.bg)
+      const handle = document.querySelector(sel.handle)
+      let piece: Element | null = null
+      for (const el of document.querySelectorAll(sel.piece)) {
+        if (!sel.sizedPiece) {
+          piece = el
+          break
         }
+        // The popup's piece shares .tc-fg-item with the slider artwork; pick the piece-sized one.
+        if (String(el.className).includes("tc-slider")) continue
+        const rect = el.getBoundingClientRect()
+        if (rect.width >= 40 && rect.width <= 90 && rect.height >= 40 && rect.height <= 90) {
+          piece = el
+          break
+        }
+      }
+      if (!bg || !piece || !handle) return undefined
 
-        if (!bg || !piece || !handle) return undefined
-
-        const pieceStyle = getComputedStyle(piece)
-
-        const bgRect = bg.getBoundingClientRect()
-        const pieceRect = piece.getBoundingClientRect()
-        const handleRect = handle.getBoundingClientRect()
-
-        // Parse background-position
-        const posParts = (pieceStyle.backgroundPosition || "0px 0px").split(/\s+/)
-        const posX = Number.parseFloat(posParts[0]) || 0
-        const posY = Number.parseFloat(posParts[1]) || 0
-
-        // Parse background-size
-        const sizeParts = (pieceStyle.backgroundSize || "auto").replace("/", " ").split(/\s+/)
-        const sizeW = Number.parseFloat(sizeParts[0]) || pieceRect.width
-        const sizeH = Number.parseFloat(sizeParts[1] || sizeParts[0]) || pieceRect.height
-
+      // A CSS sprite carries its image in background-image; an <img> carries it in src.
+      const source = (el: Element) => {
+        if (el instanceof HTMLImageElement) return { url: el.currentSrc || el.src }
+        const style = getComputedStyle(el)
         return {
-          bgRect: { x: bgRect.x, y: bgRect.y, width: bgRect.width, height: bgRect.height },
-          pieceRect: { x: pieceRect.x, y: pieceRect.y, width: pieceRect.width, height: pieceRect.height },
-          pieceBgPos: { x: posX, y: posY },
-          pieceBgSize: { w: sizeW, h: sizeH },
-          handleRect: { x: handleRect.x, y: handleRect.y, width: handleRect.width, height: handleRect.height },
+          url: /url\(["']?(.*?)["']?\)/.exec(style.backgroundImage)?.[1] ?? "",
+          sprite: { size: style.backgroundSize, position: style.backgroundPosition },
         }
-      },
-      [POPUP_SLIDE_BG, POPUP_PIECE, POPUP_HANDLE] as const,
-    )
+      }
+      const box = (el: Element) => {
+        const rect = el.getBoundingClientRect()
+        return { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
+      }
+      const pieceSource = source(piece)
+      return {
+        bgUrl: source(bg).url,
+        bgRect: box(bg),
+        pieceUrl: pieceSource.url,
+        pieceRect: box(piece),
+        pieceSprite: pieceSource.sprite,
+      }
+    }, selectors)
     .catch(() => undefined)
 }
 
 // Calculate drag distance using image matching
-async function calculateDragDistance(
-  page: Page,
-  bgUrl: string,
-  pieceUrl: string,
-  bgRect: Box,
-  pieceRect: Box,
-  pieceBgPos: { x: number; y: number },
-  pieceBgSize: { w: number; h: number },
-): Promise<number | undefined> {
+async function calculateDragDistance(scope: Scope, info: SliderInfo): Promise<number | undefined> {
+  const { bgRect, pieceRect } = info
+  if (!info.bgUrl || !info.pieceUrl) {
+    console.log(
+      `[tcaptcha] slider image URL missing (background ${Boolean(info.bgUrl)}, piece ${Boolean(info.pieceUrl)})`,
+    )
+    return undefined
+  }
+
   // Fetch background image
-  const bgImage = await fetchImagePixels(page, bgUrl)
-  if (!bgImage) {
-    console.log("[tcaptcha] failed to fetch background image")
+  const bgImage = await fetchImagePixels(scope, info.bgUrl, MAX_TCAPTCHA_PIXELS)
+  if (!bgImage?.pixels) {
+    console.log(
+      bgImage
+        ? `[tcaptcha] background ${bgImage.width}x${bgImage.height} exceeds the pixel limit`
+        : "[tcaptcha] failed to fetch background image",
+    )
     return undefined
   }
 
   // Fetch piece sprite atlas
-  const atlasImage = await fetchImagePixels(page, pieceUrl)
-  if (!atlasImage) {
-    console.log("[tcaptcha] failed to fetch piece atlas")
+  const atlasImage = await fetchImagePixels(scope, info.pieceUrl, MAX_ATLAS_PIXELS)
+  if (!atlasImage?.pixels) {
+    console.log(
+      atlasImage
+        ? `[tcaptcha] piece atlas ${atlasImage.width}x${atlasImage.height} exceeds the pixel limit`
+        : "[tcaptcha] failed to fetch piece atlas",
+    )
+    return undefined
+  }
+
+  // Locate the piece in the atlas. An <img> piece shows its whole image at the element's size.
+  const natural = { width: atlasImage.width, height: atlasImage.height }
+  const size = info.pieceSprite
+    ? resolveBackgroundSize(info.pieceSprite.size, pieceRect, natural)
+    : { width: pieceRect.width, height: pieceRect.height }
+  const position =
+    size && (info.pieceSprite ? resolveBackgroundPosition(info.pieceSprite.position, pieceRect, size) : { x: 0, y: 0 })
+  if (!size || !position) {
+    console.log(`[tcaptcha] unsupported piece sprite geometry ${JSON.stringify(info.pieceSprite)}`)
     return undefined
   }
 
@@ -347,10 +380,10 @@ async function calculateDragDistance(
     atlasImage.pixels,
     atlasImage.width,
     atlasImage.height,
-    pieceBgPos.x,
-    pieceBgPos.y,
-    pieceBgSize.w,
-    pieceBgSize.h,
+    position.x,
+    position.y,
+    size.width,
+    size.height,
     pieceRect.width,
     pieceRect.height,
   )
@@ -428,8 +461,9 @@ function resizeImage(
   return result
 }
 
-// Human-like drag: smoothstep acceleration, overshoot, then correction
-async function humanDrag(page: Page, handle: Box, distance: number, signal?: AbortSignal): Promise<void> {
+// Human-like drag: smoothstep acceleration, overshoot, then correction. `handle` is in page
+// coordinates, which is what page.mouse takes.
+async function humanDrag(page: Page, handle: Box, distance: number, signal: AbortSignal): Promise<void> {
   const startX = handle.x + handle.width / 2
   const startY = handle.y + handle.height / 2
 
@@ -438,73 +472,101 @@ async function humanDrag(page: Page, handle: Box, distance: number, signal?: Abo
   await sleep(80 + Math.random() * 100, signal)
 
   await page.mouse.down()
-  await sleep(60 + Math.random() * 80, signal)
+  try {
+    await sleep(60 + Math.random() * 80, signal)
 
-  const total = distance + (Math.random() - 0.5) * 3
-  const overshoot = total + OVERSHOOT_RANGE[0] + Math.random() * (OVERSHOOT_RANGE[1] - OVERSHOOT_RANGE[0])
+    const total = distance + (Math.random() - 0.5) * 3
+    const overshoot = total + OVERSHOOT_RANGE[0] + Math.random() * (OVERSHOOT_RANGE[1] - OVERSHOOT_RANGE[0])
 
-  let pos = 0
+    let pos = 0
 
-  // Phase 1: Accelerate to 92% of overshoot with smoothstep
-  for (let i = 0; i < DRAG_STEPS; i++) {
-    const t = (i + 1) / DRAG_STEPS
-    // Smoothstep: 3t² - 2t³
-    const target = overshoot * 0.92 * (t * t * (3 - 2 * t))
-    await page.mouse.move(startX + target, startY + (Math.random() - 0.5) * 3.2)
-    await sleep(14 + Math.random() * 20, signal)
-    pos = target
+    // Phase 1: Accelerate to 92% of overshoot with smoothstep
+    for (let i = 0; i < DRAG_STEPS; i++) {
+      const t = (i + 1) / DRAG_STEPS
+      // Smoothstep: 3t² - 2t³
+      const target = overshoot * 0.92 * (t * t * (3 - 2 * t))
+      await page.mouse.move(startX + target, startY + (Math.random() - 0.5) * 3.2)
+      await sleep(14 + Math.random() * 20, signal)
+      pos = target
+    }
+
+    await sleep(50 + Math.random() * 70, signal)
+
+    // Phase 2: Slow approach to overshoot
+    for (let i = 0; i < 8; i++) {
+      const target = pos + ((overshoot - pos) * (i + 1)) / 8
+      await page.mouse.move(startX + target, startY + (Math.random() - 0.5) * 2.4)
+      await sleep(20 + Math.random() * 25, signal)
+      pos = target
+    }
+
+    await sleep(80 + Math.random() * 80, signal)
+
+    // Phase 3: Correct back to target
+    for (let i = 0; i < 7; i++) {
+      const target = pos + ((total - pos) * (i + 1)) / 7
+      await page.mouse.move(startX + target, startY + (Math.random() - 0.5) * 1.6)
+      await sleep(22 + Math.random() * 28, signal)
+      pos = target
+    }
+
+    await sleep(60 + Math.random() * 80, signal)
+  } finally {
+    // Never leave the button held: an abort mid-drag would otherwise swallow later clicks.
+    await page.mouse.up().catch(() => {})
   }
-
-  await sleep(50 + Math.random() * 70, signal)
-
-  // Phase 2: Slow approach to overshoot
-  for (let i = 0; i < 8; i++) {
-    const target = pos + ((overshoot - pos) * (i + 1)) / 8
-    await page.mouse.move(startX + target, startY + (Math.random() - 0.5) * 2.4)
-    await sleep(20 + Math.random() * 25, signal)
-    pos = target
-  }
-
-  await sleep(80 + Math.random() * 80, signal)
-
-  // Phase 3: Correct back to target
-  for (let i = 0; i < 7; i++) {
-    const target = pos + ((total - pos) * (i + 1)) / 7
-    await page.mouse.move(startX + target, startY + (Math.random() - 0.5) * 1.6)
-    await sleep(22 + Math.random() * 28, signal)
-    pos = target
-  }
-
-  await sleep(60 + Math.random() * 80, signal)
-  await page.mouse.up()
 }
 
-// Check for success in embedded format
+// Check for success in embedded format. The widget keeps hidden success and error templates
+// in its markup, so text is not a signal; the checkbox state is.
 async function checkEmbeddedSuccess(page: Page): Promise<boolean> {
   return page
-    .evaluate((checkboxSel) => {
-      const checkbox = document.querySelector(checkboxSel)
-      if (checkbox?.getAttribute("aria-checked") === "true") return true
-      // Also check for success text
-      const content = document.querySelector(".tencent-captcha-dy__content")
-      const text = content?.textContent || ""
-      return text.includes("验证成功") || text.includes("Verification successful") || text.includes("success")
-    }, EMBEDDED_CHECKBOX)
+    .evaluate(
+      (checkboxSel) => document.querySelector(checkboxSel)?.getAttribute("aria-checked") === "true",
+      EMBEDDED_CHECKBOX,
+    )
     .catch(() => false)
+}
+
+// Only rendered text counts; the frame keeps hidden result templates.
+async function renderedText(frame: Frame): Promise<string> {
+  // biome-ignore lint/performance/useDomNodeTextContent: textContent would include hidden result templates.
+  return frame.evaluate(() => document.body?.innerText || "").catch(() => "")
 }
 
 // Check for success in popup format
 async function checkPopupSuccess(frame: Frame): Promise<boolean> {
-  return frame
-    .evaluate(() => {
-      const text = document.body?.innerText || ""
-      return text.includes("验证成功") || text.includes("Verification successful")
-    })
-    .catch(() => false)
+  const text = await renderedText(frame)
+  return text.includes("验证成功") || text.includes("Verification successful")
 }
 
-// Click the embedded checkbox to trigger slider challenge
-async function triggerEmbeddedSlider(page: Page, signal?: AbortSignal): Promise<boolean> {
+// Wait for a positive answer: Tencent's ticket, the popup's success text or the checked box.
+async function waitForPass(
+  page: Page,
+  frame: Frame | undefined,
+  verdict: Verdict,
+  ms: number,
+  signal: AbortSignal,
+): Promise<boolean> {
+  const until = Date.now() + ms
+  while (!signal.aborted) {
+    if (verdict.passed()) return true
+    if (frame ? await checkPopupSuccess(frame) : await checkEmbeddedSuccess(page)) return true
+    if (Date.now() >= until) break
+    await sleep(Math.min(300, until - Date.now()), signal)
+  }
+  return verdict.passed()
+}
+
+// Ask for a new challenge so the next attempt does not repeat the same image.
+async function refreshChallenge(page: Page, frame: Frame | undefined, signal: AbortSignal): Promise<void> {
+  const control = (frame ?? page).locator(frame ? POPUP_REFRESH : EMBEDDED_REFRESH).first()
+  if (await control.count().catch(() => 0)) await control.click({ timeout: 2000 }).catch(() => {})
+  await sleep(1500, signal)
+}
+
+// Click the embedded robot checkbox. Returns whether there was one to click.
+async function clickRobotCheckbox(page: Page): Promise<boolean> {
   const checkbox = await page
     .evaluate((sel) => {
       const el = document.querySelector(sel)
@@ -515,95 +577,147 @@ async function triggerEmbeddedSlider(page: Page, signal?: AbortSignal): Promise<
     .catch(() => undefined)
 
   if (!checkbox) return false
-
-  // Click the checkbox
   await page.mouse.click(checkbox.x + checkbox.width / 2, checkbox.y + checkbox.height / 2)
-  await sleep(1500, signal)
+  return true
+}
 
-  // Check if slider appeared
-  return hasEmbeddedSlider(page)
+// Wait for the embedded widget to open a challenge or pass, after clicking its checkbox when
+// `click` is set. The checkbox is clicked once per solve: clicking it again is not a retry.
+async function openEmbedded(
+  page: Page,
+  click: boolean,
+  verdict: Verdict,
+  signal: AbortSignal,
+): Promise<TcaptchaChallengeType | "passed"> {
+  if (click && !(await clickRobotCheckbox(page))) return "unknown"
+  const until = Date.now() + 3000
+  while (!signal.aborted) {
+    if (verdict.passed() || (await checkEmbeddedSuccess(page))) return "passed"
+    if (await hasEmbeddedSlider(page)) return "slider"
+    const type = await detectChallengeType(page)
+    if (type === "graphic" || type === "audio") return type
+    // Slider markup that never became visible is not an open challenge.
+    if (Date.now() >= until) return type === "slider" ? "unknown" : type
+    await sleep(300, signal)
+  }
+  return "unknown"
 }
 
 // Solve embedded format
-async function solveEmbedded(page: Page, deadline: number, signal?: AbortSignal): Promise<boolean> {
-  for (let attempt = 1; attempt <= MAX_ATTEMPTS && Date.now() < deadline && !signal?.aborted; attempt++) {
+async function solveEmbedded(page: Page, deadline: number, signal: AbortSignal, verdict: Verdict): Promise<boolean> {
+  let clicked = false
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS && Date.now() < deadline && !signal.aborted; attempt++) {
     // Check if already solved
-    if (await checkEmbeddedSuccess(page)) {
-      console.log("[tcaptcha] embedded: already solved ✓")
+    if (verdict.passed() || (await checkEmbeddedSuccess(page))) {
+      console.log("[tcaptcha] embedded: verified ✓")
       return true
     }
 
-    // Check if slider challenge is active
+    // The robot checkbox comes first; it passes or opens a slider, graphic or audio challenge.
     if (!(await hasEmbeddedSlider(page))) {
-      // Try to trigger the slider by clicking checkbox
-      const triggered = await triggerEmbeddedSlider(page, signal)
-      if (!triggered) {
-        console.log("[tcaptcha] embedded: could not trigger slider challenge")
-        return await checkEmbeddedSuccess(page)
+      let state: TcaptchaChallengeType | "passed" = await detectChallengeType(page)
+      if (state !== "graphic" && state !== "audio") {
+        const click: boolean = !clicked && state === "one-click"
+        clicked ||= click
+        state = await openEmbedded(page, click, verdict, signal)
       }
-      await sleep(1000, signal)
+      if (state === "passed") {
+        console.log("[tcaptcha] embedded: passed on checkbox ✓")
+        return true
+      }
+      if (state === "graphic" || state === "audio")
+        return solvePictureOrAudio(page, undefined, state, deadline, signal, verdict)
+      if (state !== "slider") {
+        console.log(`[tcaptcha] embedded: no challenge opened (${state})`)
+        return false
+      }
     }
 
     // Get challenge info
-    const info = await getEmbeddedChallengeInfo(page)
+    const info = await readSlider(page, {
+      bg: EMBEDDED_BG_IMG,
+      piece: EMBEDDED_PIECE,
+      handle: EMBEDDED_HANDLE,
+      sizedPiece: false,
+    })
     if (!info) {
-      console.log("[tcaptcha] embedded: could not get challenge info")
-      await sleep(1000, signal)
+      console.log("[tcaptcha] embedded: could not get challenge info, refreshing")
+      await refreshChallenge(page, undefined, signal)
       continue
     }
 
     // Calculate drag distance
-    const distance = await calculateDragDistance(
-      page,
-      info.bgUrl,
-      info.pieceUrl,
-      info.bgRect,
-      info.pieceRect,
-      info.pieceBgPos,
-      info.pieceBgSize,
-    )
+    const distance = await calculateDragDistance(page, info)
+    if (distance === undefined || distance <= 3) {
+      console.log(`[tcaptcha] embedded: invalid distance ${distance?.toFixed(1)}, refreshing`)
+      await refreshChallenge(page, undefined, signal)
+      continue
+    }
 
-    if (!distance || distance <= 3) {
-      console.log(`[tcaptcha] embedded: invalid distance ${distance?.toFixed(1)}, retrying`)
-      await sleep(1000, signal)
+    const handle = await page
+      .locator(EMBEDDED_HANDLE)
+      .first()
+      .boundingBox({ timeout: 2000 })
+      .catch(() => null)
+    if (!handle) {
+      console.log("[tcaptcha] embedded: slider handle not visible")
       continue
     }
 
     console.log(`[tcaptcha] embedded: attempt ${attempt}, dragging ${distance.toFixed(1)}px`)
 
     // Perform drag
-    await humanDrag(page, info.handleRect, distance, signal)
+    await humanDrag(page, handle, distance, signal)
     await sleep(1000, signal)
 
     // Check result
-    for (let i = 0; i < 10 && !signal?.aborted; i++) {
-      if (await checkEmbeddedSuccess(page)) {
-        console.log(`[tcaptcha] embedded: ✓ solved on attempt ${attempt}`)
-        return true
-      }
-      await sleep(300, signal)
+    if (await waitForPass(page, undefined, verdict, 3000, signal)) {
+      console.log(`[tcaptcha] embedded: ✓ solved on attempt ${attempt}`)
+      return true
     }
 
     console.log(`[tcaptcha] embedded: attempt ${attempt} failed`)
     await sleep(500, signal)
   }
 
-  return false
+  return verdict.passed()
+}
+
+// The popup's frame loads late on open and reloads after a rejected drag, so give it a moment.
+// A popup with neither wrapper nor frame for a second is closed.
+async function waitForChallengeFrame(page: Page, ms: number, signal: AbortSignal): Promise<Frame | undefined> {
+  const until = Date.now() + ms
+  let closedSince: number | undefined
+  while (!signal.aborted) {
+    const widget = await locateWidget(page)
+    if (widget.frame) return widget.frame
+    if (widget.format === "none") closedSince ??= Date.now()
+    else closedSince = undefined
+    if (Date.now() >= until || (closedSince !== undefined && Date.now() - closedSince >= 1000)) return undefined
+    await sleep(Math.min(250, until - Date.now()), signal)
+  }
+  return undefined
+}
+
+// The pass is already certain; give the popup a moment to close. A navigation that destroys
+// the context, or the solve budget running out, ends the wait without undoing the pass.
+async function waitForPopupClose(page: Page, signal: AbortSignal): Promise<void> {
+  for (let j = 0; j < 20 && !signal.aborted; j++) {
+    if ((await locateWidget(page)).format !== "popup") return
+    await sleep(400, signal).catch(() => {})
+  }
 }
 
 // Solve popup format (iframe-based)
-async function solvePopup(page: Page, deadline: number, signal?: AbortSignal): Promise<boolean> {
-  for (let attempt = 1; attempt <= MAX_ATTEMPTS && Date.now() < deadline && !signal?.aborted; attempt++) {
-    const format = await detectFormat(page)
-    if (format !== "popup") {
-      console.log("[tcaptcha] popup: widget no longer visible")
-      return true
-    }
+async function solvePopup(page: Page, deadline: number, signal: AbortSignal, verdict: Verdict): Promise<boolean> {
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS && Date.now() < deadline && !signal.aborted; attempt++) {
+    if (verdict.passed()) return true
 
-    const frame = await findTcaptchaFrame(page)
+    const frame = await waitForChallengeFrame(page, Math.min(5000, deadline - Date.now()), signal)
     if (!frame) {
-      console.log("[tcaptcha] popup: no challenge frame found")
-      return true
+      // Only Tencent's answer counts; a popup that closed or never loaded is not a pass.
+      console.log("[tcaptcha] popup: no challenge frame and no pass")
+      return verdict.passed()
     }
 
     // Check if already solved
@@ -612,85 +726,63 @@ async function solvePopup(page: Page, deadline: number, signal?: AbortSignal): P
       return true
     }
 
+    const type = await detectChallengeType(page, frame)
+    if (type === "graphic" || type === "audio") return solvePictureOrAudio(page, frame, type, deadline, signal, verdict)
+
     // Get challenge info
-    const info = await getPopupChallengeInfo(frame)
+    const info = await readSlider(frame, {
+      bg: POPUP_SLIDE_BG,
+      piece: POPUP_PIECE,
+      handle: POPUP_HANDLE,
+      sizedPiece: true,
+    })
     if (!info) {
-      console.log("[tcaptcha] popup: could not get challenge info, resetting")
-      await frame.click(POPUP_CLOSE, { timeout: 3000 }).catch(() => {})
-      await sleep(1500, signal)
-      continue
-    }
-
-    // Get image URLs from frame
-    const urls = await frame
-      .evaluate(
-        ([bgSel, pieceSel]) => {
-          const bg = document.querySelector(bgSel)
-          const piece = document.querySelector(pieceSel)
-          const getUrl = (el: Element | null) => {
-            if (!el) return ""
-            const style = getComputedStyle(el)
-            const match = /url\(["']?(.*?)["']?\)/.exec(style.backgroundImage)
-            return match?.[1] || ""
-          }
-          return { bgUrl: getUrl(bg), pieceUrl: getUrl(piece) }
-        },
-        [POPUP_SLIDE_BG, ".tc-fg-item:not(.tc-slider-normal)"] as const,
-      )
-      .catch(() => ({ bgUrl: "", pieceUrl: "" }))
-
-    if (!urls.bgUrl || !urls.pieceUrl) {
-      console.log("[tcaptcha] popup: could not get image URLs")
-      await sleep(1000, signal)
+      console.log("[tcaptcha] popup: could not get challenge info, refreshing")
+      await refreshChallenge(page, frame, signal)
       continue
     }
 
     // Calculate drag distance
-    const distance = await calculateDragDistance(
-      page,
-      urls.bgUrl,
-      urls.pieceUrl,
-      info.bgRect,
-      info.pieceRect,
-      info.pieceBgPos,
-      info.pieceBgSize,
-    )
+    const distance = await calculateDragDistance(frame, info)
+    if (distance === undefined || distance <= 3) {
+      console.log(`[tcaptcha] popup: invalid distance ${distance?.toFixed(1)}, refreshing`)
+      await refreshChallenge(page, frame, signal)
+      continue
+    }
 
-    if (!distance || distance <= 3) {
-      console.log(`[tcaptcha] popup: invalid distance ${distance?.toFixed(1)}, resetting`)
-      await frame.click(POPUP_CLOSE, { timeout: 3000 }).catch(() => {})
-      await sleep(1500, signal)
+    // page.mouse takes page coordinates; a frame locator's box already includes the iframe offset.
+    const handle = await frame
+      .locator(POPUP_HANDLE)
+      .first()
+      .boundingBox({ timeout: 2000 })
+      .catch(() => null)
+    if (!handle) {
+      console.log("[tcaptcha] popup: slider handle not visible")
       continue
     }
 
     console.log(`[tcaptcha] popup: attempt ${attempt}, dragging ${distance.toFixed(1)}px`)
 
     // Perform drag
-    await humanDrag(page, info.handleRect, distance, signal)
+    await humanDrag(page, handle, distance, signal)
     await sleep(1000, signal)
 
     // Check result
-    for (let i = 0; i < 16 && !signal?.aborted; i++) {
-      const currentFrame = await findTcaptchaFrame(page)
-      if (!currentFrame) {
+    for (let i = 0; i < 16 && !signal.aborted; i++) {
+      const current = await findChallengeFrame(page)
+      if (verdict.passed() || (current && (await checkPopupSuccess(current)))) {
         console.log(`[tcaptcha] popup: ✓ solved on attempt ${attempt}`)
+        await waitForPopupClose(page, signal)
         return true
       }
 
-      if (await checkPopupSuccess(currentFrame)) {
-        console.log(`[tcaptcha] popup: ✓ solved on attempt ${attempt}`)
-        // Wait for popup to close
-        for (let j = 0; j < 20 && !signal?.aborted; j++) {
-          if ((await detectFormat(page)) !== "popup") break
-          await sleep(400, signal)
+      // A rejected drag reloads the frame for a moment; a missing frame is not a pass.
+      if (current) {
+        const text = await renderedText(current)
+        if (text.includes("验证失败") || text.includes("点击刷新") || text.includes("try again")) {
+          console.log(`[tcaptcha] popup: attempt ${attempt} failed`)
+          break
         }
-        return true
-      }
-
-      const text = await currentFrame.evaluate(() => document.body?.innerText || "").catch(() => "")
-      if (text.includes("验证失败") || text.includes("点击刷新") || text.includes("try again")) {
-        console.log(`[tcaptcha] popup: attempt ${attempt} failed`)
-        break
       }
 
       await sleep(500, signal)
@@ -699,19 +791,43 @@ async function solvePopup(page: Page, deadline: number, signal?: AbortSignal): P
     await sleep(800, signal)
   }
 
-  return false
+  return verdict.passed()
+}
+
+// Graphic and audio challenges, in the popup's frame or in the embedded widget. A graphic
+// challenge falls back to audio when vision is unavailable or fails.
+async function solvePictureOrAudio(
+  page: Page,
+  frame: Frame | undefined,
+  type: "graphic" | "audio",
+  deadline: number,
+  signal: AbortSignal,
+  verdict: Verdict,
+): Promise<boolean> {
+  if (type === "graphic") {
+    if (await solveGraphic(page, frame, deadline, signal, verdict)) return true
+    console.log("[tcaptcha] graphic failed or no vision, trying audio fallback")
+  }
+  return solveAudio(page, frame, deadline, signal, verdict)
 }
 
 // Solve graphic challenge using vision model (like hCaptcha image selection)
-async function solveGraphic(page: Page, deadline: number, signal?: AbortSignal): Promise<boolean> {
+async function solveGraphic(
+  page: Page,
+  frame: Frame | undefined,
+  deadline: number,
+  signal: AbortSignal,
+  verdict: Verdict,
+): Promise<boolean> {
   if (!visionConfigured()) {
     console.log("[tcaptcha] graphic: vision model not configured")
     return false
   }
+  const scope: Scope = frame ?? page
 
-  for (let attempt = 1; attempt <= MAX_ATTEMPTS && Date.now() < deadline && !signal?.aborted; attempt++) {
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS && Date.now() < deadline && !signal.aborted; attempt++) {
     // Get the instruction text
-    const instruction = await page
+    const instruction = await scope
       .evaluate((sel) => document.querySelector(sel)?.textContent?.trim() || "", GRAPHIC_PROMPT)
       .catch(() => "")
 
@@ -720,14 +836,11 @@ async function solveGraphic(page: Page, deadline: number, signal?: AbortSignal):
       return false
     }
 
-    // Find the image grid container
-    const gridBox = await page
-      .evaluate((sel) => {
-        const grid = document.querySelector(sel)
-        if (!grid) return null
-        const rect = grid.getBoundingClientRect()
-        return { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
-      }, GRAPHIC_IMAGE_GRID)
+    // Locator boxes are page coordinates, inside the challenge frame too.
+    const gridBox = await scope
+      .locator(GRAPHIC_IMAGE_GRID)
+      .first()
+      .boundingBox({ timeout: 2000 })
       .catch(() => null)
 
     if (!gridBox || gridBox.width < 50 || gridBox.height < 50) {
@@ -761,7 +874,7 @@ async function solveGraphic(page: Page, deadline: number, signal?: AbortSignal):
       Math.max(1, deadline - Date.now()),
     )
 
-    if (!answer || answer.type !== "grid" || !answer.tiles?.length) {
+    if (answer?.type !== "grid" || !answer.tiles.length) {
       console.log("[tcaptcha] graphic: vision model did not return grid tiles")
       await sleep(1000, signal)
       continue
@@ -769,62 +882,85 @@ async function solveGraphic(page: Page, deadline: number, signal?: AbortSignal):
 
     console.log(`[tcaptcha] graphic: vision selected tiles ${answer.tiles.join(",")}`)
 
-    // Get image items and click on selected ones
-    const items = await page
-      .evaluate((sel) => {
-        const elements = document.querySelectorAll(sel)
-        return Array.from(elements).map((el) => {
-          const rect = el.getBoundingClientRect()
-          return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }
-        })
-      }, GRAPHIC_IMAGE_ITEM)
-      .catch(() => [] as { x: number; y: number }[])
-
-    // Click on each selected tile (1-indexed to 0-indexed)
-    for (const tileIndex of answer.tiles) {
-      const idx = tileIndex - 1
-      if (idx >= 0 && idx < items.length) {
-        const item = items[idx]
-        await page.mouse.move(item.x, item.y, { steps: 8 })
-        await sleep(100 + Math.random() * 100, signal)
-        await page.mouse.click(item.x, item.y)
-        await sleep(200 + Math.random() * 200, signal)
-      }
+    // Click on each selected tile (1-indexed)
+    const items = scope.locator(GRAPHIC_IMAGE_ITEM)
+    const count = await items.count().catch(() => 0)
+    for (const tile of answer.tiles) {
+      if (tile < 1 || tile > count) continue
+      const box = await items
+        .nth(tile - 1)
+        .boundingBox({ timeout: 1000 })
+        .catch(() => null)
+      if (!box) continue
+      const x = box.x + box.width / 2
+      const y = box.y + box.height / 2
+      await page.mouse.move(x, y, { steps: 8 })
+      await sleep(100 + Math.random() * 100, signal)
+      await page.mouse.click(x, y)
+      await sleep(200 + Math.random() * 200, signal)
     }
 
     // Look for and click submit button
-    const submitBtn = await page.$(".tencent-captcha-dy__verify-confirm-btn, .tc-verify-submit")
-    if (submitBtn) {
-      await submitBtn.click()
-    }
-
-    await sleep(1500, signal)
+    const submit = scope.locator(GRAPHIC_SUBMIT).first()
+    if (await submit.count().catch(() => 0)) await submit.click({ timeout: 2000 }).catch(() => {})
 
     // Check if solved
-    if ((await detectFormat(page)) === "none") {
+    if (await waitForPass(page, frame, verdict, 4000, signal)) {
       console.log(`[tcaptcha] graphic: ✓ solved on attempt ${attempt}`)
       return true
     }
 
     console.log(`[tcaptcha] graphic: attempt ${attempt} failed`)
-    await sleep(500, signal)
+    await refreshChallenge(page, frame, signal)
   }
 
   return false
 }
 
+// Download the challenge audio through the browser context's request client, which keeps the
+// context's proxy and cookies. The status and size are checked before the bytes are used.
+async function downloadAudio(
+  page: Page,
+  url: string,
+  timeoutMs: number,
+  signal: AbortSignal,
+): Promise<Uint8Array | undefined> {
+  if (!/^https?:\/\//i.test(url) || timeoutMs <= 0) return undefined
+  const response = await page.request.get(url, { timeout: timeoutMs }).catch(() => undefined)
+  if (!response) return undefined
+  try {
+    if (signal.aborted || !response.ok()) return undefined
+    if (Number(response.headers()["content-length"]) > MAX_AUDIO_BYTES) return undefined
+    const body = await response.body()
+    return body.byteLength > 0 && body.byteLength <= MAX_AUDIO_BYTES ? new Uint8Array(body) : undefined
+  } catch {
+    return undefined
+  } finally {
+    await response.dispose().catch(() => {})
+  }
+}
+
 // Solve audio challenge using speech-to-text
-async function solveAudio(page: Page, deadline: number, signal?: AbortSignal): Promise<boolean> {
-  for (let attempt = 1; attempt <= MAX_ATTEMPTS && Date.now() < deadline && !signal?.aborted; attempt++) {
+async function solveAudio(
+  page: Page,
+  frame: Frame | undefined,
+  deadline: number,
+  signal: AbortSignal,
+  verdict: Verdict,
+): Promise<boolean> {
+  const scope: Scope = frame ?? page
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS && Date.now() < deadline && !signal.aborted; attempt++) {
     // Find audio play button and get audio URL
-    const audioData = await page
+    const audioData = await scope
       .evaluate(
         ([playSel, inputSel]) => {
           const playBtn = document.querySelector(playSel)
           const input = document.querySelector(inputSel) as HTMLInputElement | null
           // Look for audio element or data attribute with audio URL
           const audioEl = document.querySelector("audio")
-          const audioUrl = audioEl?.src || playBtn?.getAttribute("data-audio") || ""
+          const attribute = playBtn?.getAttribute("data-audio")
+          const audioUrl =
+            audioEl?.currentSrc || audioEl?.src || (attribute ? new URL(attribute, document.baseURI).href : "")
           return {
             hasPlayBtn: !!playBtn,
             hasInput: !!input,
@@ -837,8 +973,10 @@ async function solveAudio(page: Page, deadline: number, signal?: AbortSignal): P
 
     if (!audioData.hasPlayBtn || !audioData.hasInput) {
       // Try to switch to audio mode
-      const switched = await page
-        .click(AUDIO_SWITCH, { timeout: 2000 })
+      const switched = await scope
+        .locator(AUDIO_SWITCH)
+        .first()
+        .click({ timeout: 2000 })
         .then(() => true)
         .catch(() => false)
 
@@ -853,14 +991,7 @@ async function solveAudio(page: Page, deadline: number, signal?: AbortSignal): P
 
     // If we have an audio URL, transcribe it
     if (audioData.audioUrl) {
-      // Fetch audio bytes
-      const audioBytes = await page
-        .evaluate(async (url) => {
-          const response = await fetch(url)
-          const buffer = await response.arrayBuffer()
-          return Array.from(new Uint8Array(buffer))
-        }, audioData.audioUrl)
-        .catch(() => null)
+      const audioBytes = await downloadAudio(page, audioData.audioUrl, Math.min(10_000, deadline - Date.now()), signal)
 
       if (!audioBytes) {
         console.log("[tcaptcha] audio: could not fetch audio")
@@ -870,7 +1001,7 @@ async function solveAudio(page: Page, deadline: number, signal?: AbortSignal): P
 
       // Transcribe
       const transcript = await transcribeAudioBytes(
-        new Uint8Array(audioBytes),
+        audioBytes,
         signal,
         "audio.mp3",
         "zh", // TCaptcha audio is usually in Chinese
@@ -885,31 +1016,36 @@ async function solveAudio(page: Page, deadline: number, signal?: AbortSignal): P
       console.log(`[tcaptcha] audio: transcribed "${transcript}"`)
 
       // Type the answer
-      await page.fill(AUDIO_INPUT, transcript)
+      const input = scope.locator(AUDIO_INPUT).first()
+      await input.fill(transcript, { timeout: 2000 }).catch(() => {})
       await sleep(500, signal)
 
       // Submit
-      const submitted = await page
-        .click(AUDIO_SUBMIT, { timeout: 2000 })
+      const submitted = await scope
+        .locator(AUDIO_SUBMIT)
+        .first()
+        .click({ timeout: 2000 })
         .then(() => true)
         .catch(() => false)
 
       if (!submitted) {
         // Try pressing Enter
-        await page.press(AUDIO_INPUT, "Enter")
+        await input.press("Enter", { timeout: 2000 }).catch(() => {})
       }
 
-      await sleep(1500, signal)
-
       // Check if solved
-      if ((await detectFormat(page)) === "none") {
+      if (await waitForPass(page, frame, verdict, 4000, signal)) {
         console.log(`[tcaptcha] audio: ✓ solved on attempt ${attempt}`)
         return true
       }
     } else {
       console.log("[tcaptcha] audio: no audio URL found, clicking play")
       // Click play and wait for audio
-      await page.click(AUDIO_PLAY_BTN, { timeout: 2000 }).catch(() => {})
+      await scope
+        .locator(AUDIO_PLAY_BTN)
+        .first()
+        .click({ timeout: 2000 })
+        .catch(() => {})
       await sleep(2000, signal)
     }
 
@@ -923,70 +1059,33 @@ async function solveAudio(page: Page, deadline: number, signal?: AbortSignal): P
 export async function solveTcaptcha(page: Page, timeoutMs = 30_000, signal?: AbortSignal): Promise<boolean> {
   if (timeoutMs <= 0 || signal?.aborted) return false
 
-  signal = signal
+  const abort = signal
     ? AbortSignal.any([signal, AbortSignal.timeout(Math.max(1, timeoutMs))])
     : AbortSignal.timeout(Math.max(1, timeoutMs))
 
   const deadline = Date.now() + timeoutMs
+  const verdict = watchVerdict(page)
 
   try {
-    const format = await detectFormat(page)
-    console.log(`[tcaptcha] detected format: ${format}`)
+    const widget = await locateWidget(page)
+    console.log(`[tcaptcha] detected format: ${widget.format}`)
 
-    if (format === "none") {
+    if (widget.format === "none") {
       console.log("[tcaptcha] no widget detected")
       return false
     }
 
-    // Detect challenge type
-    const challengeType = await detectChallengeType(page)
-    console.log(`[tcaptcha] detected challenge type: ${challengeType}`)
-
-    // Handle different challenge types
-    switch (challengeType) {
-      case "graphic":
-        // Try vision model for graphic challenges
-        if (visionConfigured()) {
-          const solved = await solveGraphic(page, deadline, signal)
-          if (solved) return true
-        }
-        // Fall back to audio if available
-        console.log("[tcaptcha] graphic failed or no vision, trying audio fallback")
-        return await solveAudio(page, deadline, signal)
-
-      case "audio":
-        return await solveAudio(page, deadline, signal)
-
-      case "one-click": {
-        // One-click challenges may auto-pass, check success
-        await sleep(500, signal)
-        if ((await detectFormat(page)) === "none") {
-          console.log("[tcaptcha] one-click: auto-passed ✓")
-          return true
-        }
-        // If not auto-passed, it may show a slider or graphic challenge
-        const nextType = await detectChallengeType(page)
-        if (nextType === "slider") {
-          return format === "embedded"
-            ? await solveEmbedded(page, deadline, signal)
-            : await solvePopup(page, deadline, signal)
-        }
-        if (nextType === "graphic") {
-          return await solveGraphic(page, deadline, signal)
-        }
-        return false
-      }
-
-      default:
-        // Default to slider solver
-        if (format === "embedded") {
-          return await solveEmbedded(page, deadline, signal)
-        }
-        return await solvePopup(page, deadline, signal)
-    }
+    // Each format detects its challenge type in the document that renders it.
+    return widget.format === "embedded"
+      ? await solveEmbedded(page, deadline, abort, verdict)
+      : await solvePopup(page, deadline, abort, verdict)
   } catch (err) {
-    console.log("[tcaptcha] error:", err instanceof Error ? err.message : err)
+    // Accepting the CAPTCHA can navigate and destroy the context mid-check; the pass still counts.
+    if (verdict.passed()) return true
+    if (!abort.aborted) console.log("[tcaptcha] error:", err instanceof Error ? err.message : err)
     return false
+  } finally {
+    verdict.stop()
   }
 }
 
@@ -995,13 +1094,7 @@ export async function hasTcaptchaWidget(page: Page, timeout = 2000): Promise<boo
   const POLL_INTERVAL = 200
 
   while (Date.now() < deadline) {
-    const format = await detectFormat(page).catch(() => "none" as const)
-    if (format !== "none") return true
-
-    // Also check for iframe with #slideBg
-    const hasFrame = await findTcaptchaFrame(page)
-    if (hasFrame) return true
-
+    if ((await locateWidget(page)).format !== "none") return true
     await sleep(POLL_INTERVAL)
   }
 

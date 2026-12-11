@@ -352,6 +352,8 @@ export async function solvePageCaptchas(
 
   for (const kind of externalProfiles) {
     if (signal?.aborted || deadline - Date.now() <= 5000) break
+    // A Tencent profile backs up the local TCaptcha solver; after a local pass it has nothing to solve.
+    if (solved.includes("tcaptcha") && external?.label(kind) === "tencent") continue
     if (!external || !(await external.canSolve(page, kind, proxy))) continue
     attempted.push(`${external.label(kind)}:2captcha`)
     forgetPointer()
