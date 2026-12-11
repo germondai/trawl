@@ -62,7 +62,7 @@ function app(runScrape?: typeof scrape) {
                 selector === "#frame"
                   ? { x: 300, y: 100, width: 400, height: 300 }
                   : { x: 100, y: 200, width: 50, height: 20 },
-              evaluate: async () => ({ left: 2, top: 2, width: 396, height: 296 }),
+              evaluate: async () => ({ left: 2, top: 2, width: 396, height: 296, offsetWidth: 400, offsetHeight: 300 }),
             }),
             frameLocator: (frame: string) => {
               const inside = (box: { x: number; y: number; width: number; height: number }) => ({

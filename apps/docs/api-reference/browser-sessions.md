@@ -123,25 +123,28 @@ curl -X POST http://localhost:8191/sessions/web/hover   -H 'Content-Type: applic
 `frame` reaches into iframes. It is a CSS selector for the iframe element, or a list of them from
 the outermost frame to the innermost for nested iframes. Hover then resolves `selector` or `text`
 inside that frame. For mouse, `x` and `y` become relative to the innermost frame's content edge,
-inside any border or padding, which is the same origin the framed document's own `clientX` and
-`clientY` use, and the point must fall inside the frame's content. A frame selector that matches
-more than one iframe is an error, so make it specific.
+inside any border or padding, and count the frame's own pixels. That is how the framed document's
+own `clientX` and `clientY` count, also when a CSS transform scales the frame, and the point must
+fall inside the frame's content. A frame selector that matches more than one iframe is an error, so
+make it specific.
 
 The pointer does not jump to the target. It follows a curved path that starts and ends at rest,
 overshoots slightly before settling and reports at a steady but slightly irregular rate, so the page
 sees a stream of trusted `mousemove`/`pointermove` events, plus `mouseover`/`mouseenter` and their
 counterparts as the path crosses elements. A longer distance takes longer, and a movement never uses
-more than half of the remaining `maxTimeout`. `steps` (1-500) sets how many points the path has; by
-default there is about one per frame. Like click, hover waits for its element until `maxTimeout`
-runs out, so pass a short one when the element may be missing.
+more than half of the remaining `maxTimeout`; when the browser is slow to take the moves, the path is
+cut short and finishes on the target. `steps` (1-500) sets how many points the path has; by default
+there is about one per frame. Hover waits for its element, and mouse for its frame, until shortly
+before `maxTimeout` runs out. A target that does not show up by then returns 422 and leaves the
+session usable.
 
 Each path starts where the previous click, type, hover or mouse call left the pointer. A pointer the
 page has not seen yet enters from a random point a short distance from the target. The hCaptcha
 solver moves the mouse the same way and keeps track of the pointer, so a warm-up with hover and
 mouse runs straight into its approach to the checkbox. A scrape solves embedded CAPTCHAs as soon as
 the page loads, so load the page with `"solveEmbeddedCaptchas": false`, warm up, then call
-`solveCaptchas`. Other solvers do not track the pointer, and after them the next path starts as if
-the pointer were unseen.
+`solveCaptchas`. Other solvers and scrapes do not track the pointer, and after one the next path
+starts as if the pointer were unseen.
 
 ## FlareSolverr compatibility
 
