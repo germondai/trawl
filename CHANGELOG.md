@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Add opt-in `STT_FORMAT=wav` or `flac` conversion for custom speech-to-text endpoints, preserving the original audio by default (#355).
 
 - Add `POST /sessions/:id/hover` and `POST /sessions/:id/mouse` for kept-page sessions. They move the browser's real mouse onto an element or point along a human-paced path, so the page records trusted pointer movement before an interaction such as a CAPTCHA. `frame` reaches into iframes, nested ones included. A target that does not show up returns 422 and keeps the session. Each path continues from where the last click, type, move or hCaptcha action left the pointer. The JavaScript client adds `hover()` and `mouse()` to sessions.
+- Solve Tencent TCaptcha in the browser tiers, in its popup and embedded formats: the slider by matching the piece against its gap, image selection through the configured vision model and audio through speech-to-text. Pages that load the TCaptcha SDK leave the HTTP tier for the browser. A solve only counts on Tencent's own pass (a verify ticket, the popup's success text or the checked robot box), never because the popup closed. A configured Tencent external profile backs up a failed local solve and is skipped after a local pass.
 
 ### Changed
 
