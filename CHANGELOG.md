@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Solve CaptchaFox widgets in the browser tiers. Detection follows the documented embed (a `.captchafox` container or any captchafox.com script), and pages that load it leave the HTTP tier for the browser. The solver presses the widget's own checkbox with a human-paced click, starts hidden widgets through the page's `captchafox.execute()`, and counts a solve only once the `cf-captcha-response` token is filled.
+
 ## [2.0.1] - 2026-12-16
 
 ### Security
