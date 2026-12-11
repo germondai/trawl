@@ -17,6 +17,7 @@ export type ChallengeType =
   | "altcha"
   | "friendly-captcha"
   | "shumei"
+  | "funcaptcha"
   | "baxia"
   | "none"
 
@@ -294,6 +295,24 @@ export function hasShumei(html: string): boolean {
   )
 }
 
+// Arkose Labs FunCaptcha - 3D puzzles, rotation, tiles used by Twitter, Roblox, LinkedIn, etc.
+export function hasFunCaptcha(html: string): boolean {
+  if (!/arkoselabs|funcaptcha|ArkoseEnforcement/i.test(html)) return false
+  const { document } = parseHTML(html)
+  return (
+    [...document.querySelectorAll("[class*='funcaptcha'], [class*='arkose'], [id*='funcaptcha'], [id*='arkose']")].some(
+      isActiveElement,
+    ) ||
+    [...document.querySelectorAll("script")].some(
+      (script) => isActiveScript(script) && /arkoselabs\.com|funcaptcha\.com/i.test(htmlAttribute(script, "src") ?? ""),
+    ) ||
+    [...document.querySelectorAll("iframe")].some(
+      (iframe) =>
+        isActiveElement(iframe) && /arkoselabs\.com|funcaptcha\.com/i.test(htmlAttribute(iframe, "src") ?? ""),
+    )
+  )
+}
+
 // CDN identity and cookie names can appear on ordinary pages and in documentation.
 // Require an active resource frame, a sensor-only shell, or an Imperva error response.
 export function hasImpervaChallenge(html: string, headers: Record<string, string> = {}, status?: number): boolean {
@@ -490,6 +509,7 @@ export function detectChallengeType(
   if (hasRecaptcha(html)) return "recaptcha"
   if (hasCapChallenge(html)) return "cap"
   if (hasShumei(html)) return "shumei"
+  if (hasFunCaptcha(html)) return "funcaptcha"
   if (hasBaxiaPunish(html, headers)) return "baxia"
   return "none"
 }
@@ -520,6 +540,7 @@ export function needsJs(html: string, headers: Record<string, string>): boolean 
     hasFriendlyCaptcha(html) ||
     hasCapChallenge(html) ||
     hasShumei(html) ||
+    hasFunCaptcha(html) ||
     hasBaxiaPunish(html, headers)
   )
 }
