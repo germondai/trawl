@@ -1,193 +1,167 @@
-/**
- * CaptchaFox solver
- *
- * CaptchaFox is a behavior-based CAPTCHA that evaluates real-time interaction
- * patterns like mouse movements, click timing, and motion fluidity. Unlike
- * hCaptcha or reCAPTCHA, it does NOT use image puzzles or text entry.
- *
- * Flow:
- * 1. Widget renders with a checkbox ("I am human")
- * 2. User clicks the checkbox
- * 3. CaptchaFox runs behavioral analysis + PoW challenge
- * 4. If behavior is human-like → token issued
- * 5. If suspicious → may request additional verification (rare)
- *
- * The solver clicks the checkbox with human-like behavior and waits for
- * verification to complete.
- */
+// CaptchaFox solver.
+//
+// CaptchaFox scores the visitor from browser signals, pointer behavior and a proof-of-work
+// step. api.js renders each widget inline in the host page, either into every
+// .captchafox[data-sitekey] or through captchafox.render(), as a #cf-widget-<id> root that
+// holds a role="checkbox" .cf-checkbox and a hidden cf-captcha-response field. A visible
+// widget runs its check when the checkbox is clicked; an invisible one (data-mode="hidden")
+// starts on load with data-start="auto", or on captchafox.execute(). A visitor it distrusts
+// gets a slide, select, paint or audio puzzle instead, which this solver does not attempt.
+// The widget writes its token to the cf-captcha-response field, and only a token there
+// counts as solved.
+//
+// page.evaluate runs in an isolated world under Camoufox, where the page's captchafox global
+// is not visible: read state from the DOM and call the API through mw: evaluation.
 
-import type { Frame, Page } from "patchright"
+import type { Page } from "patchright"
 import { sleep } from "../utils/deadline"
 
-const MAX_VERIFY_WAIT_MS = 15000
-const POLL_INTERVAL_MS = 500
+const WIDGET_ROOT = '[id^="cf-widget-"]'
+const RESPONSE = '[name="cf-captcha-response"]'
+// The documented container (rendered or not yet), or a widget rendered with captchafox.render().
+const WIDGET = `.captchafox[data-sitekey], ${WIDGET_ROOT} > ${RESPONSE}`
+const CHECKBOX = `${WIDGET_ROOT} .cf-checkbox[role="checkbox"]`
+// Leave room for a slow proof-of-work step; the caller's budget still bounds the wait.
+const MAX_VERIFY_WAIT_MS = 30_000
+// Detection can see the container before api.js has rendered the checkbox into it.
+const CHECKBOX_WAIT_MS = 8000
+const POLL_MS = 500
 
-export async function hasCaptchaFoxWidget(page: Page, timeout = 2000): Promise<boolean> {
-  const deadline = Date.now() + timeout
-  const POLL_INTERVAL = 200
+// CaptchaFox scores the pointer. A press that lands the instant the widget appears, dead
+// centre and released at once, is a tell; people take a few seconds and aim loosely.
+const CHECKBOX_SETTLE_MS = 4000
+const CHECKBOX_AIM_X = 0.3
+const CHECKBOX_AIM_Y = 0.25
+const PRESS_HOLD_MS: [number, number] = [60, 120]
 
-  while (Date.now() < deadline) {
-    const hasWidget = await page
-      .evaluate(() => {
-        // Check for widget container
-        if (document.querySelector(".captchafox, [data-sitekey]")) return true
-        // Check for captchafox global
-        if ("captchafox" in window) return true
-        // Check for CaptchaFox classes
-        if (document.querySelector('[class*="cf-button"], [class*="cf-checkbox"]')) return true
-        // Check for iframe
-        if (document.querySelector('iframe[src*="captchafox.com"]')) return true
-        return false
-      })
-      .catch(() => false)
+const jitter = (min: number, max: number) => min + Math.random() * (max - min)
+// Sum of two uniforms: values cluster around the centre like a hand aiming at a target.
+const centered = () => Math.random() + Math.random() - 1
 
-    if (hasWidget) return true
-    await sleep(POLL_INTERVAL)
-  }
-
+export async function hasCaptchaFoxWidget(page: Page, timeoutMs = 2000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs
+  do {
+    if (
+      await page
+        .locator(WIDGET)
+        .count()
+        .catch(() => 0)
+    )
+      return true
+    await sleep(Math.min(200, Math.max(0, deadline - Date.now())))
+  } while (Date.now() < deadline)
   return false
 }
 
-async function getToken(context: Page | Frame): Promise<string | null> {
-  return context
-    .evaluate(() => {
-      if (typeof (window as any).captchafox?.getResponse === "function") {
-        const token = (window as any).captchafox.getResponse()
-        if (typeof token === "string" && token.length > 10) return token
-      }
-      return null
-    })
-    .catch(() => null)
+async function readToken(page: Page): Promise<string | undefined> {
+  return page
+    .evaluate((selector) => {
+      for (const field of document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(selector))
+        if (field.value.length > 10) return field.value
+      return undefined
+    }, RESPONSE)
+    .catch(() => undefined)
 }
 
-async function isVerified(context: Page | Frame): Promise<boolean> {
-  const verified = await context
-    .evaluate(() => {
-      // Check for success class
-      if (document.querySelector(".cf-success, [class*='cf-'][class*='success']")) return true
-      // Check for checkmark icon
-      if (document.querySelector(".cf-checkbox-icon, [class*='checkbox-icon']")) return true
-      return false
-    })
-    .catch(() => false)
-
-  if (verified) return true
-
-  // Also check for token
-  const token = await getToken(context)
-  return token !== null
+// Moves to the point (Camoufox humanizes the path), pauses, then presses for a human-length hold.
+async function humanClick(page: Page, x: number, y: number, signal?: AbortSignal): Promise<void> {
+  const r = Math.random()
+  await page.mouse.move(x, y)
+  await sleep(40 + 220 * r * r, signal)
+  await page.mouse.down()
+  try {
+    await sleep(jitter(PRESS_HOLD_MS[0], PRESS_HOLD_MS[1]), signal)
+  } finally {
+    await page.mouse.up().catch(() => {})
+  }
 }
 
-async function clickCheckbox(page: Page, context: Page | Frame): Promise<boolean> {
-  // Try to find and click the checkbox
-  const checkboxSelector = ".cf-checkbox, [class*='cf-checkbox'], [role='checkbox'][class*='cf-']"
-
-  const checkboxInfo = await context
-    .evaluate((sel) => {
-      const checkbox = document.querySelector(sel) as HTMLElement | null
-      if (!checkbox) return null
-      const rect = checkbox.getBoundingClientRect()
-      return {
-        x: rect.x + rect.width / 2,
-        y: rect.y + rect.height / 2,
-        visible: rect.width > 0 && rect.height > 0,
-      }
-    }, checkboxSelector)
-    .catch(() => null)
-
-  if (!checkboxInfo) {
-    console.log("[captchafox] Checkbox not found")
-    return false
+// Waits until api.js has rendered the checkbox, lets the page settle, scrolls the checkbox into
+// view (the mouse cannot press outside the viewport) and presses it. Locator boxes are in page
+// coordinates, which is what page.mouse expects.
+async function clickCheckbox(page: Page, until: number, deadline: number, signal?: AbortSignal): Promise<boolean> {
+  const checkbox = page.locator(CHECKBOX).first()
+  while (!(await checkbox.isVisible().catch(() => false))) {
+    if (Date.now() >= until) return false
+    await sleep(Math.min(POLL_MS, Math.max(0, until - Date.now())), signal)
   }
-
-  if (!checkboxInfo.visible) {
-    console.log("[captchafox] Checkbox not visible")
-    return false
-  }
-
-  // Human-like click with slight randomness
-  const offsetX = (Math.random() - 0.5) * 10
-  const offsetY = (Math.random() - 0.5) * 10
-
-  await page.mouse.click(checkboxInfo.x + offsetX, checkboxInfo.y + offsetY)
+  const sinceLoad = await page.evaluate(() => performance.now()).catch(() => undefined)
+  const settle = Math.max(0, CHECKBOX_SETTLE_MS - (sinceLoad ?? CHECKBOX_SETTLE_MS))
+  // Never let the pause eat more than a quarter of what is left for the whole solve.
+  await sleep(Math.min(settle + jitter(600, 1400), Math.max(0, (deadline - Date.now()) / 4)), signal)
+  const timeout = Math.max(1, Math.min(2000, deadline - Date.now()))
+  await checkbox.scrollIntoViewIfNeeded({ timeout }).catch(() => {})
+  const box = await checkbox.boundingBox({ timeout }).catch(() => null)
+  if (!box || box.width <= 0 || box.height <= 0) return false
+  await humanClick(
+    page,
+    box.x + box.width / 2 + centered() * box.width * CHECKBOX_AIM_X,
+    box.y + box.height / 2 + centered() * box.height * CHECKBOX_AIM_Y,
+    signal,
+  )
   return true
 }
 
-export async function solveCaptchaFox(page: Page, timeoutMs: number, signal?: AbortSignal): Promise<boolean> {
-  const deadline = Date.now() + timeoutMs
-  console.log(`[captchafox] Starting solve with ${timeoutMs}ms timeout`)
-
-  // Find the challenge context (main page or iframe)
-  let context: Page | Frame = page
-
-  const iframeHandle = await page.$('iframe[src*="captchafox.com"]').catch(() => null)
-  if (iframeHandle) {
-    const frame = await iframeHandle.contentFrame()
-    if (frame) context = frame
-  }
-
-  // Wait a moment for widget to fully initialize
-  await sleep(300, signal)
-
-  // Check if already solved (token present)
-  const existingToken = await getToken(context)
-  if (existingToken) {
-    console.log("[captchafox] Already solved (token present)")
-    return true
-  }
-
-  // Check if already verified visually
-  if (await isVerified(context)) {
-    console.log("[captchafox] Already verified")
-    return true
-  }
-
-  // Click the checkbox to start verification
-  const clicked = await clickCheckbox(page, context)
-  if (!clicked) {
-    // Widget might be in a different state, try programmatic execution
-    await context
-      .evaluate(() => {
-        if (typeof (window as any).captchafox?.execute === "function") {
-          ;(window as any).captchafox.execute()
+// Starts an invisible widget. Camoufox's mw: prefix runs the call in the page's realm, where the
+// captchafox global lives, without weakening the page CSP.
+async function executeInvisible(page: Page): Promise<boolean> {
+  return page
+    .evaluate<boolean>(
+      `mw:(() => {
+        try {
+          const api = window.captchafox
+          if (!api || typeof api.execute !== "function") return false
+          Promise.resolve(api.execute()).catch(() => {})
+          return true
+        } catch {
+          return false
         }
-      })
-      .catch(() => {})
-  }
+      })()`,
+    )
+    .then((started) => started === true)
+    .catch(() => false)
+}
 
-  // Wait for verification to complete
-  const verifyDeadline = Math.min(deadline, Date.now() + MAX_VERIFY_WAIT_MS)
-  console.log("[captchafox] Waiting for verification...")
-
-  while (Date.now() < verifyDeadline && !signal?.aborted) {
-    // Check for token
-    const token = await getToken(context)
-    if (token) {
-      console.log(`[captchafox] Solved - token length: ${token.length}`)
+export async function solveCaptchaFox(page: Page, timeoutMs: number, signal?: AbortSignal): Promise<boolean> {
+  if (timeoutMs <= 0 || signal?.aborted) return false
+  const deadline = Date.now() + timeoutMs
+  try {
+    if (await readToken(page)) {
+      console.log("[captchafox] token already present")
       return true
     }
 
-    // Check for visual verification
-    if (await isVerified(context)) {
-      // Double-check with token
-      const finalToken = await getToken(context)
-      if (finalToken) {
-        console.log(`[captchafox] Verified - token length: ${finalToken.length}`)
-        return true
-      }
-      // Visual verified but no token yet, keep waiting
+    const config = await page
+      .evaluate(() => {
+        const el = document.querySelector<HTMLElement>(".captchafox[data-sitekey]")
+        return { mode: el?.dataset.mode, start: el?.dataset.start }
+      })
+      .catch(() => undefined)
+    // An auto-starting widget is already running its check; starting it again could restart it.
+    if (config?.start === "auto") console.log("[captchafox] waiting for the auto-started check")
+    else if (
+      config?.mode !== "hidden" &&
+      (await clickCheckbox(page, Math.min(deadline, Date.now() + CHECKBOX_WAIT_MS), deadline, signal))
+    )
+      console.log("[captchafox] clicked checkbox")
+    else if (await executeInvisible(page)) console.log("[captchafox] started invisible check")
+    else {
+      console.log("[captchafox] no checkbox and execute() is unavailable")
+      return false
     }
 
-    await sleep(POLL_INTERVAL_MS, signal)
+    const verifyDeadline = Math.min(deadline, Date.now() + MAX_VERIFY_WAIT_MS)
+    while (Date.now() < verifyDeadline && !signal?.aborted) {
+      const token = await readToken(page)
+      if (token) {
+        console.log(`[captchafox] solved (token ${token.length} chars)`)
+        return true
+      }
+      await sleep(Math.min(POLL_MS, Math.max(0, verifyDeadline - Date.now())), signal)
+    }
+    console.log("[captchafox] no token before the deadline")
+  } catch {
+    // An abort, a navigation or a spent budget is not a solution.
   }
-
-  // Final check
-  const finalToken = await getToken(context)
-  if (finalToken) {
-    console.log(`[captchafox] Solved (final) - token length: ${finalToken.length}`)
-    return true
-  }
-
-  console.log("[captchafox] Verification timed out")
   return false
 }
