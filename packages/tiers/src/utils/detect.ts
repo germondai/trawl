@@ -17,6 +17,7 @@ export type ChallengeType =
   | "altcha"
   | "friendly-captcha"
   | "shumei"
+  | "funcaptcha"
   | "baxia"
   | "none"
 
@@ -508,6 +509,7 @@ export function detectChallengeType(
   if (hasRecaptcha(html)) return "recaptcha"
   if (hasCapChallenge(html)) return "cap"
   if (hasShumei(html)) return "shumei"
+  if (hasFunCaptcha(html)) return "funcaptcha"
   if (hasBaxiaPunish(html, headers)) return "baxia"
   return "none"
 }
@@ -538,6 +540,7 @@ export function needsJs(html: string, headers: Record<string, string>): boolean 
     hasFriendlyCaptcha(html) ||
     hasCapChallenge(html) ||
     hasShumei(html) ||
+    hasFunCaptcha(html) ||
     hasBaxiaPunish(html, headers)
   )
 }
