@@ -5,7 +5,7 @@ import type { AcquireOptions } from "./orchestrator"
 import { type CaptchaType, type SolveResult, solvePageCaptchas } from "./solvers"
 import { toCookies } from "./utils/cookies"
 import { RequestBudget, sleep } from "./utils/deadline"
-import { moveMouse, notePointer, type Point, viewportOf } from "./utils/pointer"
+import { type Box, moveMouse, notePointer, type Point, type Size, viewportOf } from "./utils/pointer"
 import { RequestValidationError } from "./utils/sanitize"
 
 type Context = Awaited<ReturnType<typeof newFreshContext>>
@@ -68,42 +68,81 @@ function scopeOf(page: Page, frames: readonly string[] = []): Page | FrameLocato
   return frames.reduce<Page | FrameLocator>((scope, frame) => scope.frameLocator(frame), page)
 }
 
+// A request that runs into its deadline retires its session. Waits whose failure the request
+// survives give up this long before the deadline, so it can still answer.
+const marginOf = (budget: RequestBudget) => Math.min(500, budget.remaining() / 4)
+
 // Playwright's click leaves the pointer in the middle of the element. A click that navigated
-// away leaves nothing to measure, and the position is then unknown.
+// away or removed the element leaves nothing to measure, and the position is then unknown. The
+// measurement waits only briefly for the element, and not at all when the deadline is near.
 async function centerOf(element: Locator, budget: RequestBudget): Promise<Point | undefined> {
+  const timeout = Math.min(100, budget.remaining() - marginOf(budget))
+  if (timeout < 1) return undefined
   try {
-    const box = await element.boundingBox({ timeout: Math.max(1, Math.min(250, budget.remaining())) })
+    const box = await element.boundingBox({ timeout })
     return box ? { x: box.x + box.width / 2, y: box.y + box.height / 2 } : undefined
   } catch {
     return undefined
   }
 }
 
-// An iframe's content box, relative to its border box: borders and padding are not part of the
-// framed document.
-async function contentBoxOf(
-  frame: Locator,
-  box: { width: number; height: number },
-): Promise<{ left: number; top: number; width: number; height: number }> {
-  const whole = { left: 0, top: 0, width: box.width, height: box.height }
+// Scrolls the element a hover or mouse targets into view and measures it. One that does not show
+// up fails with 422 before the deadline, leaving the session usable.
+async function shownBox(element: Locator, budget: RequestBudget, name: string): Promise<Box> {
+  const until = Date.now() + budget.remaining() - marginOf(budget)
+  const timeout = () => Math.max(1, until - Date.now())
   try {
-    const content = await frame.evaluate((element) => {
-      const style = getComputedStyle(element)
-      const [left, right, top, bottom] = [
-        style.paddingLeft,
-        style.paddingRight,
-        style.paddingTop,
-        style.paddingBottom,
-      ].map((value) => Number.parseFloat(value) || 0)
-      return {
-        left: element.clientLeft + left,
-        top: element.clientTop + top,
-        width: element.clientWidth - left - right,
-        height: element.clientHeight - top - bottom,
-      }
-    })
-    const measured = [content?.left, content?.top, content?.width, content?.height]
-    return measured.every(Number.isFinite) && content.width > 0 && content.height > 0 ? content : whole
+    await element.scrollIntoViewIfNeeded({ timeout: timeout() })
+    const box = await element.boundingBox({ timeout: timeout() })
+    if (box && box.width >= 1 && box.height >= 1) return box
+  } catch (error) {
+    if (!(error instanceof Error && error.name === "TimeoutError")) throw error
+  }
+  throw new RequestValidationError(`${name} was not found or is not visible`, 422)
+}
+
+// Where a frame's own pixels lie in the viewport. `left`, `top`, `width` and `height` are its
+// content box, inside the border and padding, which are not part of the framed document. They count
+// the frame's own pixels, as the framed document's clientX and clientY do, and `scaleX` and
+// `scaleY` convert those to viewport pixels: a CSS transform on the frame or an ancestor scales
+// its bounding box, but not its layout sizes.
+async function frameLayout(frame: Locator, box: Size, timeout: number) {
+  const whole = { left: 0, top: 0, width: box.width, height: box.height, scaleX: 1, scaleY: 1 }
+  try {
+    const layout = await frame.evaluate(
+      (element) => {
+        const style = getComputedStyle(element)
+        const [left, right, top, bottom] = [
+          style.paddingLeft,
+          style.paddingRight,
+          style.paddingTop,
+          style.paddingBottom,
+        ].map((value) => Number.parseFloat(value) || 0)
+        return {
+          left: element.clientLeft + left,
+          top: element.clientTop + top,
+          width: element.clientWidth - left - right,
+          height: element.clientHeight - top - bottom,
+          offsetWidth: (element as HTMLElement).offsetWidth,
+          offsetHeight: (element as HTMLElement).offsetHeight,
+        }
+      },
+      undefined,
+      { timeout },
+    )
+    const sizes = [layout?.width, layout?.height, layout?.offsetWidth, layout?.offsetHeight]
+    if (!Number.isFinite(layout?.left) || !Number.isFinite(layout?.top) || !sizes.every((size) => (size as number) > 0))
+      return whole
+    // Layout sizes are whole pixels; a difference under one is rounding, not scaling.
+    const scale = (drawn: number, laid: number) => (Math.abs(drawn - laid) < 1 ? 1 : drawn / laid)
+    return {
+      left: layout.left,
+      top: layout.top,
+      width: layout.width,
+      height: layout.height,
+      scaleX: scale(box.width, layout.offsetWidth),
+      scaleY: scale(box.height, layout.offsetHeight),
+    }
   } catch {
     return whole
   }
@@ -263,20 +302,9 @@ export class BrowserSessions {
   }
 
   async solveCaptchas(id: string, budget: RequestBudget, awaitTypes?: CaptchaType[]): Promise<SolveResult> {
-    return this.onKeptPage(id, budget, async (page) => {
-      const result = await solvePageCaptchas(
-        page,
-        budget.remaining(),
-        budget.signal,
-        undefined,
-        undefined,
-        0,
-        awaitTypes,
-      )
-      // Only the hCaptcha solver records where it leaves the pointer.
-      if (result.attempted.some((type) => type !== "hcaptcha")) notePointer(page, undefined)
-      return result
-    })
+    return this.onKeptPage(id, budget, (page) =>
+      solvePageCaptchas(page, budget.remaining(), budget.signal, undefined, undefined, 0, awaitTypes),
+    )
   }
 
   async click(
@@ -332,9 +360,7 @@ export class BrowserSessions {
       const element = target.selector
         ? scope.locator(target.selector)
         : scope.getByText(target.text as string, { exact: true })
-      await element.scrollIntoViewIfNeeded({ timeout: budget.remaining() })
-      const box = await element.boundingBox({ timeout: budget.remaining() })
-      if (!box || box.width < 1 || box.height < 1) throw new Error("Hover target has no visible box")
+      const box = await shownBox(element, budget, "Hover target")
       const viewport = await viewportOf(page)
       // Rest somewhere inside the visible part of the element, not dead centre.
       const left = Math.max(0, box.x)
@@ -364,16 +390,17 @@ export class BrowserSessions {
       const frames = options.frame ?? []
       if (frames.length) {
         const frame = scopeOf(page, frames.slice(0, -1)).locator(frames[frames.length - 1])
-        await frame.scrollIntoViewIfNeeded({ timeout: budget.remaining() })
-        const box = await frame.boundingBox({ timeout: budget.remaining() })
-        if (!box || box.width < 1 || box.height < 1) throw new Error("Frame has no visible box")
-        const content = await contentBoxOf(frame, box)
-        if (point.x >= content.width || point.y >= content.height)
+        const box = await shownBox(frame, budget, "Frame")
+        const layout = await frameLayout(frame, box, Math.max(1, budget.remaining() - marginOf(budget)))
+        if (point.x >= layout.width || point.y >= layout.height)
           throw new RequestValidationError(
-            `x and y must fall inside the frame's ${Math.floor(content.width)}x${Math.floor(content.height)} content`,
+            `x and y must fall inside the frame's ${Math.floor(layout.width)}x${Math.floor(layout.height)} content`,
             400,
           )
-        to = { x: box.x + content.left + point.x, y: box.y + content.top + point.y }
+        to = {
+          x: box.x + (layout.left + point.x) * layout.scaleX,
+          y: box.y + (layout.top + point.y) * layout.scaleY,
+        }
       }
       const viewport = await viewportOf(page)
       if (to.x < 0 || to.y < 0 || to.x >= viewport.width || to.y >= viewport.height)
@@ -473,7 +500,15 @@ export class BrowserSessions {
       }
       // A failed navigation/setup leaves uncertain page provenance unassigned.
       if (domain) entry.requestId = undefined
-      const result = await budget.run(() => operation(acquired, context, entry.sessionStorage, entry.page))
+      // A scrape moves the mouse without recording where it leaves it, waiting out anti-bot checks
+      // or solving CAPTCHAs, so the pointer is unknown during and after one.
+      const forgetPointer = () => {
+        if (domain && entry.page) notePointer(entry.page, undefined)
+      }
+      forgetPointer()
+      const result = await budget
+        .run(() => operation(acquired, context, entry.sessionStorage, entry.page))
+        .finally(forgetPointer)
       if (domain) entry.requestId = requestId
       return result
     } catch (error) {

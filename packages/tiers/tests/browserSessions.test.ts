@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { EventEmitter } from "node:events"
 import { type BrowserHandle, FINGERPRINT } from "@trawl/browser"
+import type { Page } from "patchright"
 import { BrowserSessions } from "../src/browserSessions"
 import { scrape } from "../src/orchestrator"
 import { RequestBudget } from "../src/utils/deadline"
+import { notePointer, pointerAt } from "../src/utils/pointer"
 
 const managers: BrowserSessions[] = []
 const budgets: RequestBudget[] = []
@@ -642,6 +644,127 @@ describe("kept pages", () => {
     expect(f.contexts[2].closed).toBeTrue()
     expect(f.contexts[2].pageList[0].closed).toBeTrue()
     await expect(f.sessions.evaluate("short", "1", budget())).rejects.toMatchObject({ statusCode: 404 })
+  })
+})
+
+type Rect = { x: number; y: number; width: number; height: number }
+
+// Gives a retained page what the pointer actions use: an 800x600 viewport, a mouse that records
+// its moves, a click that always lands, and the elements in `elements`, which iframes resolve in
+// too. An element that is not there runs out each wait's timeout the way Playwright does.
+function pointerPage(page: KeptFakePage, elements: Record<string, { box: Rect; sizes?: unknown }>) {
+  const moves: { x: number; y: number }[] = []
+  const waits: number[] = []
+  const missing = async (ms: number): Promise<never> => {
+    waits.push(ms)
+    await new Promise((resolve) => setTimeout(resolve, ms))
+    throw Object.assign(new Error(`Timeout ${ms}ms exceeded.`), { name: "TimeoutError" })
+  }
+  const locator = (selector: string) => {
+    const element = elements[selector]
+    return {
+      scrollIntoViewIfNeeded: async (options: { timeout: number }) => (element ? undefined : missing(options.timeout)),
+      boundingBox: async (options: { timeout: number }) => (element ? element.box : missing(options.timeout)),
+      evaluate: async () => element?.sizes,
+    }
+  }
+  const frame = { locator, frameLocator: () => frame }
+  Object.assign(page, {
+    viewportSize: () => ({ width: 800, height: 600 }),
+    mouse: {
+      move: async (x: number, y: number) => {
+        moves.push({ x, y })
+      },
+    },
+    click: async () => {},
+    locator,
+    frameLocator: () => frame,
+  })
+  return { page: page as unknown as Page, moves, waits }
+}
+
+describe("pointer actions", () => {
+  test("a hover or mouse target that never shows fails with 422 before the deadline and keeps the session", async () => {
+    const f = fixture()
+    await f.sessions.create({ id: "pointer", keepPage: true })
+    const { moves } = pointerPage(f.contexts[0].pageList[0], {
+      "#box": { box: { x: 100, y: 100, width: 40, height: 20 } },
+    })
+    const started = Date.now()
+    await expect(f.sessions.hover("pointer", budget(600), { selector: "#missing" })).rejects.toMatchObject({
+      statusCode: 422,
+      message: "Hover target was not found or is not visible",
+    })
+    expect(Date.now() - started).toBeLessThan(590)
+    await expect(f.sessions.mouse("pointer", budget(600), { x: 5, y: 5 }, { frame: ["#gone"] })).rejects.toMatchObject({
+      statusCode: 422,
+      message: "Frame was not found or is not visible",
+    })
+    expect(moves).toEqual([])
+    // The session is still there and still works.
+    expect((await f.sessions.list()).map((session) => session.id)).toEqual(["pointer"])
+    const rest = await f.sessions.hover("pointer", budget(400), { selector: "#box" }, { steps: 1 })
+    expect(moves).toEqual([rest])
+  })
+
+  test("mouse places frame coordinates by the frame's own pixels, also when CSS scales the frame", async () => {
+    const f = fixture()
+    await f.sessions.create({ id: "frames", keepPage: true })
+    pointerPage(f.contexts[0].pageList[0], {
+      // Laid out 600x300 with a 2px border and 8px padding, drawn at half size by a transform.
+      "#scaled": {
+        box: { x: 100, y: 50, width: 300, height: 150 },
+        sizes: { left: 10, top: 10, width: 580, height: 280, offsetWidth: 600, offsetHeight: 300 },
+      },
+      // Unscaled; the drawn box is fractional while layout sizes are whole pixels.
+      "#plain": {
+        box: { x: 400.4, y: 300, width: 200.4, height: 100 },
+        sizes: { left: 1, top: 1, width: 198, height: 98, offsetWidth: 200, offsetHeight: 100 },
+      },
+      // The page would not say how the frame is laid out.
+      "#opaque": { box: { x: 20, y: 30, width: 100, height: 80 } },
+    })
+    const mouse = (point: { x: number; y: number }, frame: string[]) =>
+      f.sessions.mouse("frames", budget(400), point, { frame, steps: 1 })
+    // The content is 580x280 of the frame's own pixels from (10, 10), each half a viewport pixel.
+    expect(await mouse({ x: 100, y: 40 }, ["#scaled"])).toEqual({ x: 155, y: 75 })
+    expect(await mouse({ x: 579, y: 279 }, ["#scaled"])).toEqual({ x: 394.5, y: 194.5 })
+    await expect(mouse({ x: 580, y: 10 }, ["#scaled"])).rejects.toMatchObject({ statusCode: 400 })
+    await expect(mouse({ x: 10, y: 280 }, ["#scaled"])).rejects.toMatchObject({ statusCode: 400 })
+    // Nested frames resolve the last selector inside the ones before it.
+    expect(await mouse({ x: 0, y: 0 }, ["#outer", "#scaled"])).toEqual({ x: 105, y: 55 })
+    expect(await mouse({ x: 10, y: 20 }, ["#plain"])).toEqual({ x: 411.4, y: 321 })
+    expect(await mouse({ x: 10, y: 20 }, ["#opaque"])).toEqual({ x: 30, y: 50 })
+  })
+
+  test("measuring where a click left the pointer neither waits long nor runs into the deadline", async () => {
+    const f = fixture()
+    await f.sessions.create({ id: "clicks", keepPage: true })
+    // The click navigated away: the element is gone when the pointer is measured.
+    const { page, waits } = pointerPage(f.contexts[0].pageList[0], {})
+    notePointer(page, { x: 5, y: 5 })
+    await f.sessions.click("clicks", budget(200), { selector: "#submit" })
+    expect(waits).toHaveLength(1)
+    expect(waits[0]).toBeLessThanOrEqual(100)
+    expect(pointerAt(page)).toBeUndefined()
+    expect((await f.sessions.list()).map((session) => session.id)).toEqual(["clicks"])
+  })
+
+  test("a scrape on the session forgets where the pointer was, while other session calls keep it", async () => {
+    const f = fixture()
+    await f.sessions.create({ id: "scraped", keepPage: true })
+    const page = f.contexts[0].pageList[0] as unknown as Page
+    notePointer(page, { x: 5, y: 5 })
+    await f.sessions.cookies("scraped", budget())
+    expect(pointerAt(page)).toEqual({ x: 5, y: 5 })
+    let during: unknown = "unread"
+    await f.sessions.use("scraped", "example.test", budget(), async (_handle, _context, _storage, kept) => {
+      during = pointerAt(kept as Page)
+      // Something in the scrape records a position, the way the hCaptcha solver does.
+      notePointer(kept as Page, { x: 9, y: 9 })
+    })
+    expect(during).toBeUndefined()
+    expect(pointerAt(page)).toBeUndefined()
   })
 })
 
