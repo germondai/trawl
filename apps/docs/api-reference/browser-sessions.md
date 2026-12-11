@@ -125,8 +125,8 @@ the outermost frame to the innermost for nested iframes. Hover then resolves `se
 inside that frame. For mouse, `x` and `y` become relative to the innermost frame's content edge,
 inside any border or padding, and count the frame's own pixels. That is how the framed document's
 own `clientX` and `clientY` count, also when a CSS transform scales the frame, and the point must
-fall inside the frame's content. A frame selector that matches more than one iframe is an error, so
-make it specific.
+fall inside the frame's content. A hover `selector` or `text` that matches more than one element,
+or a frame selector that matches more than one iframe, returns 422, so make it specific.
 
 The pointer does not jump to the target. It follows a curved path that starts and ends at rest,
 overshoots slightly before settling and reports at a steady but slightly irregular rate, so the page

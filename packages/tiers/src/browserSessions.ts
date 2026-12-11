@@ -96,6 +96,10 @@ async function shownBox(element: Locator, budget: RequestBudget, name: string): 
     const box = await element.boundingBox({ timeout: timeout() })
     if (box && box.width >= 1 && box.height >= 1) return box
   } catch (error) {
+    // Playwright locators are strict: a selector that matches several elements is a request
+    // error the caller can fix, not a server fault.
+    if (error instanceof Error && /strict mode violation/i.test(error.message))
+      throw new RequestValidationError(`${name} matches more than one element; make it specific`, 422)
     if (!(error instanceof Error && error.name === "TimeoutError")) throw error
   }
   throw new RequestValidationError(`${name} was not found or is not visible`, 422)

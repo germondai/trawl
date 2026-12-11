@@ -660,8 +660,12 @@ function pointerPage(page: KeptFakePage, elements: Record<string, { box: Rect; s
     await new Promise((resolve) => setTimeout(resolve, ms))
     throw Object.assign(new Error(`Timeout ${ms}ms exceeded.`), { name: "TimeoutError" })
   }
+  const ambiguous = async (): Promise<never> => {
+    throw new Error("scrollIntoViewIfNeeded: Error: strict mode violation: locator('p') resolved to 6 elements")
+  }
   const locator = (selector: string) => {
     const element = elements[selector]
+    if (selector === "p") return { scrollIntoViewIfNeeded: ambiguous, boundingBox: ambiguous, evaluate: ambiguous }
     return {
       scrollIntoViewIfNeeded: async (options: { timeout: number }) => (element ? undefined : missing(options.timeout)),
       boundingBox: async (options: { timeout: number }) => (element ? element.box : missing(options.timeout)),
@@ -699,6 +703,14 @@ describe("pointer actions", () => {
     await expect(f.sessions.mouse("pointer", budget(600), { x: 5, y: 5 }, { frame: ["#gone"] })).rejects.toMatchObject({
       statusCode: 422,
       message: "Frame was not found or is not visible",
+    })
+    await expect(f.sessions.hover("pointer", budget(600), { selector: "p" })).rejects.toMatchObject({
+      statusCode: 422,
+      message: "Hover target matches more than one element; make it specific",
+    })
+    await expect(f.sessions.mouse("pointer", budget(600), { x: 5, y: 5 }, { frame: ["p"] })).rejects.toMatchObject({
+      statusCode: 422,
+      message: "Frame matches more than one element; make it specific",
     })
     expect(moves).toEqual([])
     // The session is still there and still works.
