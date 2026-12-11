@@ -153,22 +153,31 @@ export async function moveMouse(page: Page, to: Point, { signal, maxMs, steps }:
   const viewport = await viewportOf(page)
   const from = positions.get(page) ?? arrival(to, viewport)
   const distance = Math.hypot(to.x - from.x, to.y - from.y)
-  const duration = Math.max(0, Math.min(250 + distance * 0.6 + Math.random() * 250, maxMs ?? Number.POSITIVE_INFINITY))
+  const limit = Math.max(0, maxMs ?? Number.POSITIVE_INFINITY)
+  const duration = Math.min(250 + distance * 0.6 + Math.random() * 250, limit)
   const path = humanPath(from, to, duration, Math.random, {
     wobble: Math.min(12, 2 + distance / 80),
     // About one point per 16ms frame unless the caller chose a count.
     samples: steps ?? Math.max(12, Math.round(duration / 16)),
     even: true,
   })
+  // Paced by the clock rather than by adding up pauses: each move is a round trip to the browser,
+  // and a pause shorter than a timer tick would be rounded up to one. A pause only waits out what
+  // the moves before it have not used, and once maxMs has passed the pointer goes straight to the
+  // target.
+  const started = Date.now()
+  let due = 0
   for (const [index, step] of path.entries()) {
+    signal?.throwIfAborted()
+    const last = index === path.length - 1
+    if (!last && Date.now() - started >= limit) continue
     // Whole pixels inside the window, as a real pointer reports them; the last point is exact.
-    const point =
-      index === path.length - 1
-        ? { x: to.x, y: to.y }
-        : {
-            x: clamp(Math.round(step.x), 0, viewport.width - 1),
-            y: clamp(Math.round(step.y), 0, viewport.height - 1),
-          }
+    const point = last
+      ? { x: to.x, y: to.y }
+      : {
+          x: clamp(Math.round(step.x), 0, viewport.width - 1),
+          y: clamp(Math.round(step.y), 0, viewport.height - 1),
+        }
     const at = positions.get(page)
     if (point.x !== at?.x || point.y !== at?.y) {
       try {
@@ -179,7 +188,9 @@ export async function moveMouse(page: Page, to: Point, { signal, maxMs, steps }:
       }
       positions.set(page, point)
     }
-    if (step.dt > 0) await sleep(step.dt, signal)
+    due += step.dt
+    const wait = Math.min(due, limit) - (Date.now() - started)
+    if (wait >= 1) await sleep(wait, signal)
   }
 }
 

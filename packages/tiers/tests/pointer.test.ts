@@ -89,6 +89,32 @@ describe("moveMouse", () => {
     await expect(moveMouse(page, { x: 10, y: 10 }, { signal: controller.signal, maxMs: 500 })).rejects.toThrow()
   })
 
+  test("keeps within maxMs when each move is a slow round trip or the pauses are below a timer tick", async () => {
+    // 200 moves of 5ms each would take a second on their own; the path is cut short instead and
+    // the pointer goes straight to the target.
+    const slow = fakePage()
+    slow.raw.mouse.move = async (x: number, y: number) => {
+      slow.moves.push({ x, y })
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    }
+    notePointer(slow.page, { x: 10, y: 10 })
+    let started = Date.now()
+    await moveMouse(slow.page, { x: 700, y: 500 }, { steps: 200, maxMs: 100 })
+    expect(Date.now() - started).toBeLessThan(300)
+    expect(slow.moves.length).toBeLessThan(100)
+    expect(slow.moves.at(-1)).toEqual({ x: 700, y: 500 })
+    expect(pointerAt(slow.page)).toEqual({ x: 700, y: 500 })
+
+    // 500 steps in 50ms are pauses of a tenth of a millisecond; rounding each up to a timer tick
+    // would take half a second or more.
+    const fast = fakePage()
+    notePointer(fast.page, { x: 10, y: 10 })
+    started = Date.now()
+    await moveMouse(fast.page, { x: 700, y: 500 }, { steps: 500, maxMs: 50 })
+    expect(Date.now() - started).toBeLessThan(250)
+    expect(fast.moves.at(-1)).toEqual({ x: 700, y: 500 })
+  })
+
   test("forgets the position when the browser refuses a move", async () => {
     const { page, raw } = fakePage()
     notePointer(page, { x: 50, y: 50 })
