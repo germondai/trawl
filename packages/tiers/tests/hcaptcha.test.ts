@@ -228,7 +228,7 @@ test("hCaptcha asks for another puzzle when the widget does not take the clicks,
   visionReply({ type: "click", points: [{ x: 200, y: 500 }] })
   const { page, clicks, mouse } = visionFixture({ answerTaken: false })
 
-  expect(await solveHcaptcha(page, 12_000)).toBe(false)
+  expect(await solveHcaptcha(page, 16_000)).toBe(false)
 
   // Per puzzle: the point once (re-clicking would toggle it off), never the submit button,
   // then a refresh.
@@ -305,7 +305,7 @@ test("hCaptcha releases the mouse when cancelled during a press", async () => {
 test("hCaptcha never submits grid clicks that the widget did not register", async () => {
   visionReply({ type: "grid", tiles: [1, 3] })
   const { page, clicks, mouse } = visionFixture({ grid: true, answerTaken: false })
-  expect(await solveHcaptcha(page, 12_000)).toBeFalse()
+  expect(await solveHcaptcha(page, 16_000)).toBeFalse()
   expect(mouse.filter((event) => event === "down").length).toBeGreaterThanOrEqual(2)
   expect(clicks).toContain(".refresh.button")
   expect(clicks).not.toContain(".button-submit")
@@ -338,7 +338,7 @@ test("hCaptcha uses stable rendered pixels when canvas readback is protected", a
     expect(screenshots.filter((type) => type === "png").length).toBeGreaterThanOrEqual(2)
     return reply(...args)
   }) as unknown as typeof fetch
-  expect(await solveHcaptcha(page, 12_000)).toBeTrue()
+  expect(await solveHcaptcha(page, 16_000)).toBeTrue()
   expect(clicks).toContain(".button-submit")
 }, 20_000)
 

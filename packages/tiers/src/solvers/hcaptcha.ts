@@ -149,18 +149,20 @@ function nudge(point: { x: number; y: number }, radius = 2) {
   return { x: point.x + Math.cos(angle) * offset, y: point.y + Math.sin(angle) * offset }
 }
 
-// Glides from wherever the pointer is to a point near (x, y), settles briefly, then presses for
-// a human-length hold. Camoufox does not animate moves itself, so the path is drawn here.
+// Glides from wherever the pointer is to a point near (x, y) within `reachMs`, settles briefly,
+// then presses for a human-length hold. Camoufox does not animate moves itself, so the path is
+// drawn here.
 async function humanClick(
   page: Page,
   x: number,
   y: number,
   signal: AbortSignal,
+  reachMs = REACH_MAX_MS,
   hold = PRESS_HOLD_MS,
   pause = jitter(30, 120),
 ): Promise<void> {
   const target = nudge({ x, y })
-  await moveMouse(page, target, { signal, maxMs: REACH_MAX_MS })
+  await moveMouse(page, target, { signal, maxMs: reachMs })
   await sleep(pause, signal)
   await page.mouse.down()
   try {
@@ -171,19 +173,20 @@ async function humanClick(
 }
 
 // Reaches the piece at `from`, grabs it, holds, carries it to `to` along a hand's path and
-// lets go there.
+// lets go there. Each of the two movements takes at most `reachMs`.
 async function humanDrag(
   page: Page,
   from: { x: number; y: number },
   to: { x: number; y: number },
   signal: AbortSignal,
+  reachMs = REACH_MAX_MS,
 ): Promise<void> {
-  await moveMouse(page, from, { signal, maxMs: REACH_MAX_MS })
+  await moveMouse(page, from, { signal, maxMs: reachMs })
   await sleep(jitter(30, 120), signal)
   await page.mouse.down()
   try {
     await sleep(jitter(PRESS_HOLD_MS[0], PRESS_HOLD_MS[1]), signal)
-    await moveMouse(page, to, { signal, maxMs: REACH_MAX_MS })
+    await moveMouse(page, to, { signal, maxMs: reachMs })
   } finally {
     await page.mouse.up()
   }
@@ -198,25 +201,28 @@ async function pressControl(
   timeoutMs: number,
   force = false,
 ): Promise<boolean> {
-  const timeout = Math.max(1, timeoutMs)
+  // One deadline for the whole press: each step gets only what the ones before it left.
+  const until = Date.now() + Math.max(1, timeoutMs)
+  const left = () => Math.max(1, until - Date.now())
   // A forced press used to happen at once; do not hold it up waiting for the control to show.
   const shown = await attempt(() =>
-    control.scrollIntoViewIfNeeded({ timeout: force ? Math.min(timeout, 1000) : timeout }).then(() => true),
+    control.scrollIntoViewIfNeeded({ timeout: force ? Math.min(left(), 1000) : left() }).then(() => true),
   )
-  const box = shown ? await attempt(() => control.boundingBox({ timeout })) : undefined
+  const box = shown ? await attempt(() => control.boundingBox({ timeout: left() })) : undefined
   if (box && box.width > 0 && box.height > 0) {
     await humanClick(
       page,
       box.x + box.width / 2 + centered() * box.width * 0.2,
       box.y + box.height / 2 + centered() * box.height * 0.2,
       signal,
+      Math.min(REACH_MAX_MS, left() / 2),
     )
     return true
   }
   // A control that never showed would fail Playwright's click after the same wait.
   if (!shown && !force) return false
   notePointer(page, undefined)
-  return (await attempt(() => control.click({ timeout, force }).then(() => true))) ?? false
+  return (await attempt(() => control.click({ timeout: left(), force }).then(() => true))) ?? false
 }
 
 async function clickCheckbox(page: Page, widget: FrameLocator, deadline: number, signal: AbortSignal): Promise<void> {
@@ -247,6 +253,7 @@ async function clickCheckbox(page: Page, widget: FrameLocator, deadline: number,
       box.x + box.width / 2 + centered() * box.width * CHECKBOX_AIM_X,
       box.y + box.height / 2 + centered() * box.height * CHECKBOX_AIM_Y,
       signal,
+      REACH_MAX_MS,
       [60, 120],
       40 + 220 * r * r,
     )
@@ -258,8 +265,11 @@ async function clickCheckbox(page: Page, widget: FrameLocator, deadline: number,
 
 // Each submitted page counts, so a two-page challenge followed by a retry is four screens.
 const MAX_VISION_SCREENS = 8
-// Leave room for the screenshot, one model call and the submit before starting a screen.
-const MIN_VISION_SCREEN_MS = 8000
+// Kept back from the model call for the paced answer: looking the puzzle over, gliding to each
+// point, the submit and a first look at the outcome.
+const ANSWER_RESERVE_MS = 6000
+// Leave room for the screenshot, one model call and the answer before starting a screen.
+const MIN_VISION_SCREEN_MS = 11_000
 const VISION_CALL_MAX_MS = 45_000
 // How long a freshly shown puzzle may take to render before it is replaced.
 const PUZZLE_READY_MS = 6000
@@ -511,6 +521,9 @@ async function performVisionAnswer(
     y: box.y + point.y * box.height,
   })
   const pause = () => sleep(jitter(BETWEEN_ACTIONS_MS[0], BETWEEN_ACTIONS_MS[1]), signal)
+  // Paced like a hand, but within the deadline even after a slow model reply: a reach takes at
+  // most an even share of half the time left, with the submit counted as one more reach.
+  const reach = (reaches: number) => Math.min(REACH_MAX_MS, Math.max(0, deadline - Date.now()) / (2 * (reaches + 1)))
   // Look the puzzle over before the first press: the hand drifts across the window first. Done
   // after any reading of the puzzle's pixels, so hover effects cannot reach them.
   const lookOver = () =>
@@ -523,9 +536,9 @@ async function performVisionAnswer(
 
   if (answer.type === "click") {
     await lookOver()
-    for (const point of answer.points) {
+    for (const [index, point] of answer.points.entries()) {
       const { x, y } = at(point)
-      await humanClick(page, x, y, signal)
+      await humanClick(page, x, y, signal, reach(answer.points.length - index))
       await pause()
     }
     // A Skip button means the widget does not have enough points (a click next to a placed
@@ -551,7 +564,7 @@ async function performVisionAnswer(
     })
     await lookOver()
     for (const [index, move] of answer.moves.entries()) {
-      await humanDrag(page, grabs[index], at(move.to), signal)
+      await humanDrag(page, grabs[index], at(move.to), signal, reach(2 * (answer.moves.length - index)))
       await pause()
     }
     if (!(await submitIsSkip(challenge))) return "staged"
@@ -564,7 +577,7 @@ async function performVisionAnswer(
     if (answer.moves.length > 1 && !first.box) return "unstaged"
     const retryBox = first.box ?? { left: first.x - 10, top: first.y - 10, width: 20, height: 20 }
     for (const grab of grabPoints(retryBox)) {
-      await humanDrag(page, grab, nudge(at(answer.moves[0].to)), signal)
+      await humanDrag(page, grab, nudge(at(answer.moves[0].to)), signal, reach(2))
       await pause()
       if (!(await submitIsSkip(challenge))) return "staged"
     }
@@ -576,7 +589,7 @@ async function performVisionAnswer(
   const count = (await attempt(() => tiles.count())) ?? 0
   if (count < 2 || answer.tiles.some((tile) => tile > count)) return "unstaged"
   await lookOver()
-  for (const tile of answer.tiles) {
+  for (const [index, tile] of answer.tiles.entries()) {
     const tileBox = await attempt(() => tiles.nth(tile - 1).boundingBox())
     if (!tileBox) return "unstaged"
     await humanClick(
@@ -584,6 +597,7 @@ async function performVisionAnswer(
       tileBox.x + tileBox.width / 2 + centered() * tileBox.width * 0.25,
       tileBox.y + tileBox.height / 2 + centered() * tileBox.height * 0.25,
       signal,
+      reach(answer.tiles.length - index),
     )
     await pause()
   }
@@ -774,7 +788,7 @@ async function solveHcaptchaVision(
       VISION_SYSTEM,
       instruction ? `Instruction shown: "${instruction}". Solve it.` : "Solve this challenge.",
       signal,
-      Math.min(VISION_CALL_MAX_MS, left() - 3000),
+      Math.min(VISION_CALL_MAX_MS, left() - ANSWER_RESERVE_MS),
     )
     if (!answer || answer.type === "unsupported") {
       console.log(`[hcaptcha] vision screen ${screen}: ${answer ? "unsupported" : "no answer"}, requesting another`)
