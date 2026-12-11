@@ -295,19 +295,18 @@ export function hasShumei(html: string): boolean {
   )
 }
 
-// CaptchaFox - PoW + fingerprint + visual challenge CAPTCHA.
-// Detect widget container, script, or iframe.
+// CaptchaFox: behavior and proof-of-work check. Detect the widget container by its class
+// (the documented embed also carries a data-sitekey), the loader script from any
+// captchafox.com host (cdn.captchafox.com/api.js), an explicit render call, or its frame.
 export function hasCaptchaFox(html: string): boolean {
-  if (!/captchafox|cfox-|data-sitekey.*captchafox/i.test(html)) return false
+  if (!/captchafox/i.test(html)) return false
   const { document } = parseHTML(html)
   return (
-    [...document.querySelectorAll(".captchafox, [data-sitekey]")].some(
-      (el) => isActiveElement(el) && /captchafox/i.test(htmlAttribute(el, "data-sitekey") ?? el.className),
-    ) ||
+    [...document.querySelectorAll(".captchafox")].some(isActiveElement) ||
     [...document.querySelectorAll("script")].some(
       (script) =>
         isActiveScript(script) &&
-        (/captchafox\.com\/[^"']*widget/i.test(htmlAttribute(script, "src") ?? "") ||
+        (/^(?:https?:)?\/\/(?:[^/?#"']+\.)?captchafox\.com\//i.test(htmlAttribute(script, "src")?.trim() ?? "") ||
           /\bcaptchafox\s*\.\s*render\s*\(/i.test(script.textContent ?? "")),
     ) ||
     [...document.querySelectorAll("iframe")].some(
@@ -512,6 +511,7 @@ export function detectChallengeType(
   if (hasRecaptcha(html)) return "recaptcha"
   if (hasCapChallenge(html)) return "cap"
   if (hasShumei(html)) return "shumei"
+  if (hasCaptchaFox(html)) return "captchafox"
   if (hasBaxiaPunish(html, headers)) return "baxia"
   return "none"
 }
@@ -542,6 +542,7 @@ export function needsJs(html: string, headers: Record<string, string>): boolean 
     hasFriendlyCaptcha(html) ||
     hasCapChallenge(html) ||
     hasShumei(html) ||
+    hasCaptchaFox(html) ||
     hasBaxiaPunish(html, headers)
   )
 }
