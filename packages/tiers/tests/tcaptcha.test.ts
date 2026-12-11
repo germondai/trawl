@@ -1,5 +1,190 @@
 import { describe, expect, test } from "bun:test"
-import { cropSpriteAtlas, matchTcaptchaPiece, type RgbaImage } from "../src/solvers/tcaptchaImage"
+import type { Page } from "patchright"
+import { solvePageCaptchas } from "../src/solvers"
+import type { CaptchaProfile } from "../src/solvers/captchaProfiles"
+import { ExternalCaptchaSession } from "../src/solvers/externalCaptcha"
+import { isPassingVerifyBody } from "../src/solvers/tcaptcha"
+import {
+  chooseTcaptchaGap,
+  cropSpriteAtlas,
+  matchTcaptchaPiece,
+  type RgbaImage,
+  resolveBackgroundPosition,
+  resolveBackgroundSize,
+} from "../src/solvers/tcaptchaImage"
+import { runTier1 } from "../src/tiers/1"
+import { routeChallengeWait } from "../src/utils/challengeRouter"
+import { detectChallengeType, hasTcaptcha, isTcaptchaUrl, needsJs } from "../src/utils/detect"
+import { withFetch } from "./helpers/fetch"
+
+const SDK_SHELL =
+  '<form id="login"></form><script src="https://turing.captcha.qcloud.com/TJNCaptcha-global.js"></script>'
+
+describe("TCaptcha detection", () => {
+  test.each([
+    '<div id="tcaptcha_transform_dy"></div>',
+    '<div class="tencent-captcha-dy__robot-box"></div>',
+    '<script src="https://turing.captcha.qcloud.com/TJNCaptcha-global.js"></script>',
+    '<script src="https://ssl.captcha.qq.com/TCaptcha.js"></script>',
+    "<script>new TencentCaptcha(document.getElementById('login'), '190000000', done)</script>",
+    '<iframe src="https://turing.captcha.qcloud.com/template/drag_ele.html"></iframe>',
+  ])("detects Tencent's own markup: %s", (html) => {
+    expect(hasTcaptcha(html)).toBe(true)
+  })
+
+  test.each([
+    '<div id="getcaptcha"></div>',
+    '<div class="textcaptcha"></div>',
+    '<img id="botcaptcha_image" src="/captcha.png">',
+    '<div class="smartcaptcha"></div>',
+    '<div id="mtcaptcha_widget" class="mtcaptcha"></div>',
+    '<script src="https://service.mtcaptcha.com/mtcv1/client/mtcaptcha.min.js"></script>',
+    '<script src="https://captcha.qq.com.example.com/TCaptcha.js"></script>',
+    '<template><div class="tencent-captcha-dy__content"></div></template>',
+    "<p>Read about tcaptcha integration</p>",
+    "<html><body>Hello world</body></html>",
+  ])("ignores lookalike and inert markup: %s", (html) => {
+    expect(hasTcaptcha(html)).toBe(false)
+  })
+
+  test("accepts only Tencent's captcha hosts", () => {
+    expect(isTcaptchaUrl("https://turing.captcha.qcloud.com/cap_union_new_verify")).toBe(true)
+    expect(isTcaptchaUrl("https://t.captcha.qq.com/cap_union_new_verify")).toBe(true)
+    expect(isTcaptchaUrl("https://captcha.gtimg.com/TCaptcha.js")).toBe(true)
+    expect(isTcaptchaUrl("https://captcha.qq.com.example.com/cap_union_new_verify")).toBe(false)
+    expect(isTcaptchaUrl("https://notcaptcha.qq.com/x")).toBe(false)
+    expect(isTcaptchaUrl("javascript:void(0)")).toBe(false)
+  })
+})
+
+describe("TCaptcha routing", () => {
+  test("sends a page with the TCaptcha SDK to the browser with its provider type", () => {
+    expect(needsJs(SDK_SHELL, {})).toBe(true)
+    expect(detectChallengeType(SDK_SHELL)).toBe("tcaptcha")
+  })
+
+  test("does not return a TCaptcha shell as a completed HTTP scrape", async () => {
+    await withFetch(new Response(SDK_SHELL, { headers: { "content-type": "text/html" } }), async () => {
+      const result = await runTier1("https://example.com/login")
+      expect(result.status).toBe("needs-js")
+      expect(result.reason).toBe("tcaptcha-shell")
+      expect(result.challenge).toBe("tcaptcha")
+    })
+  })
+
+  test("leaves the widget to the embedded solvers instead of a wall waiter", async () => {
+    const fail = async () => {
+      throw new Error("waiter must not run")
+    }
+    const waiters = { cloudflare: fail, ddosGuard: fail, imperva: fail, akamai: fail, awsWaf: fail, dataDome: fail }
+    expect(await routeChallengeWait({} as Page, SDK_SHELL, {}, 100, undefined, waiters, 200)).toEqual({
+      challengeType: "tcaptcha",
+      resolution: "ok",
+    })
+  })
+})
+
+test("only a verify answer with errorCode 0 and a ticket is a pass", () => {
+  expect(isPassingVerifyBody('{"errorCode":"0","randstr":"@abc","ticket":"tr0123","errMessage":""}')).toBe(true)
+  expect(isPassingVerifyBody('callback({"errorCode":0,"ticket":"tr0123"})')).toBe(true)
+  expect(isPassingVerifyBody('{"errorCode":"50","ticket":"","errMessage":"verify failed"}')).toBe(false)
+  expect(isPassingVerifyBody('{"errorCode":"0","ticket":""}')).toBe(false)
+  expect(isPassingVerifyBody('{"errorCode":"0"}')).toBe(false)
+  expect(isPassingVerifyBody("<html>success</html>")).toBe(false)
+})
+
+describe("Tencent external profile", () => {
+  const profile: CaptchaProfile = {
+    hostname: "example.com",
+    selector: "#owned-captcha",
+    taskType: "TencentTaskProxyless",
+    inputs: { appId: { value: "190000000" } },
+    delivery: { fields: [{ selector: "#ticket", path: ["ticket"] }], verifySelector: "#accepted" },
+  }
+
+  // An embedded widget whose robot checkbox is already checked, or never opens a challenge.
+  function widget(verified: boolean) {
+    return {
+      url: () => "https://example.com/login",
+      content: async () => `<div id="owned-captcha"></div><div class="tencent-captcha-dy__content"></div>${SDK_SHELL}`,
+      frames: () => [],
+      evaluate: async (_fn: unknown, arg: unknown) => {
+        if (typeof arg === "string") return arg === profile.selector || verified
+        if (Array.isArray(arg)) return arg.length === 3 ? "embedded" : "unknown"
+        if (arg && typeof arg === "object") return { appId: "190000000" }
+        return undefined
+      },
+    } as unknown as Page
+  }
+
+  function session(createTask: Record<string, unknown>) {
+    const calls: string[] = []
+    const fetcher = (async (url: unknown) => {
+      calls.push(String(url))
+      return Response.json(createTask)
+    }) as unknown as typeof fetch
+    const external = new ExternalCaptchaSession(
+      { apiKey: "owned-key", maxTasks: 1, timeoutMs: 10_000, localTimeoutMs: 1000, profiles: [profile] },
+      fetcher,
+      async () => {},
+    )
+    return { calls, external }
+  }
+
+  test("is not submitted after the local solver passed", async () => {
+    const { calls, external } = session({ errorId: 0, taskId: 42 })
+    expect(await solvePageCaptchas(widget(true), 20_000, undefined, external)).toEqual({
+      attempted: ["tcaptcha"],
+      solved: ["tcaptcha"],
+    })
+    expect(calls).toHaveLength(0)
+  })
+
+  test("still backs up a local failure", async () => {
+    const { calls, external } = session({ errorId: 1, errorCode: "ERROR_ZERO_BALANCE" })
+    const result = await solvePageCaptchas(widget(false), 20_000, undefined, external)
+    expect(result.attempted).toEqual(["tcaptcha", "tencent:2captcha"])
+    expect(result.solved).toEqual([])
+    expect(calls.length).toBeGreaterThan(0)
+  }, 15_000)
+})
+
+describe("piece sprite geometry", () => {
+  const box = { width: 60, height: 60 }
+  const natural = { width: 300, height: 120 }
+
+  test("resolves pixel and percentage background sizes", () => {
+    expect(resolveBackgroundSize("150px 60px", box, natural)).toEqual({ width: 150, height: 60 })
+    // 100% is the element's width, not 100px; the height keeps the atlas's aspect ratio.
+    expect(resolveBackgroundSize("100%", box, natural)).toEqual({ width: 60, height: 24 })
+    expect(resolveBackgroundSize("250% 100%", box, natural)).toEqual({ width: 150, height: 60 })
+  })
+
+  test("maps auto to the atlas's natural size or aspect ratio", () => {
+    expect(resolveBackgroundSize("auto", box, natural)).toEqual(natural)
+    expect(resolveBackgroundSize("auto auto", box, natural)).toEqual(natural)
+    expect(resolveBackgroundSize("auto 60px", box, natural)).toEqual({ width: 150, height: 60 })
+  })
+
+  test("resolves cover and contain against the element box", () => {
+    expect(resolveBackgroundSize("cover", box, natural)).toEqual({ width: 150, height: 60 })
+    expect(resolveBackgroundSize("contain", box, natural)).toEqual({ width: 60, height: 24 })
+  })
+
+  test("refuses sizes it cannot resolve instead of guessing", () => {
+    for (const value of ["calc(50% + 4px)", "10em", "inherit", "", "0px 10px", "1px 2px 3px"]) {
+      expect(resolveBackgroundSize(value, box, natural)).toBeUndefined()
+    }
+  })
+
+  test("resolves pixel and percentage positions", () => {
+    const size = { width: 150, height: 60 }
+    expect(resolveBackgroundPosition("-75px -30px", box, size)).toEqual({ x: -75, y: -30 })
+    // A percentage places the image within the space it leaves free: (60 - 150) * 100%.
+    expect(resolveBackgroundPosition("100% 0%", box, size)).toEqual({ x: -90, y: 0 })
+    expect(resolveBackgroundPosition("left top", box, size)).toBeUndefined()
+  })
+})
 
 describe("tcaptchaImage", () => {
   describe("cropSpriteAtlas", () => {
@@ -40,6 +225,26 @@ describe("tcaptchaImage", () => {
       expect(result?.height).toBe(6)
     })
 
+    test("scales each axis separately when background-size stretches the atlas", () => {
+      // A 20x40 atlas shown at 10x10: 2x horizontally, 4x vertically.
+      const atlasPixels = new Uint8ClampedArray(20 * 40 * 4)
+      for (let y = 0; y < 40; y++) {
+        for (let x = 0; x < 20; x++) {
+          const i = (y * 20 + x) * 4
+          atlasPixels[i] = x
+          atlasPixels[i + 1] = y
+          atlasPixels[i + 3] = 255
+        }
+      }
+
+      const result = cropSpriteAtlas(atlasPixels, 20, 40, -1, -2, 10, 10, 3, 3)
+
+      expect(result?.width).toBe(6)
+      expect(result?.height).toBe(12)
+      expect(result?.pixels[0]).toBe(2) // x = 1 * 2
+      expect(result?.pixels[1]).toBe(8) // y = 2 * 4
+    })
+
     test("returns undefined for invalid dimensions", () => {
       const atlasPixels = new Uint8ClampedArray(100)
 
@@ -51,6 +256,66 @@ describe("tcaptchaImage", () => {
   })
 
   describe("matchTcaptchaPiece", () => {
+    test("judges each matcher against its own threshold and prefers a confident NCC match", () => {
+      // An edge-product mean of 0.9 is not more confident than a correlation of 0.6: different scales.
+      expect(chooseTcaptchaGap({ x: 40, score: 0.9 }, { x: 120, score: 0.6 })).toBe(120)
+      expect(chooseTcaptchaGap({ x: 40, score: 0.35 }, { x: 120, score: 0.45 })).toBe(40)
+      expect(chooseTcaptchaGap(undefined, { x: 120, score: 0.45 })).toBeUndefined()
+      expect(chooseTcaptchaGap({ x: 40, score: 0.2 })).toBeUndefined()
+    })
+
+    test("finds the gap a textured piece was cut from", () => {
+      // Park-Miller: deterministic texture, exact in double precision.
+      let seed = 7
+      const random = () => {
+        seed = (seed * 16807) % 2147483647
+        return seed / 2147483647
+      }
+      const bgW = 300
+      const bgH = 150
+      const pW = 50
+      const pH = 50
+      const gapX = 180
+      const top = 40
+      // Smooth value noise, like a photo: random values on an 8px grid, interpolated between.
+      const cell = 8
+      const gridW = Math.ceil(bgW / cell) + 2
+      const grid = Array.from({ length: gridW * (Math.ceil(bgH / cell) + 2) }, () => 40 + random() * 180)
+      const texture = new Uint8ClampedArray(bgW * bgH * 4)
+      for (let y = 0; y < bgH; y++) {
+        for (let x = 0; x < bgW; x++) {
+          const gx = Math.floor(x / cell)
+          const gy = Math.floor(y / cell)
+          const fx = (x % cell) / cell
+          const fy = (y % cell) / cell
+          const at = (cx: number, cy: number) => grid[cy * gridW + cx]
+          const top0 = at(gx, gy) * (1 - fx) + at(gx + 1, gy) * fx
+          const bottom0 = at(gx, gy + 1) * (1 - fx) + at(gx + 1, gy + 1) * fx
+          const i = (y * bgW + x) * 4
+          texture.fill(Math.round(top0 * (1 - fy) + bottom0 * fy), i, i + 3)
+          texture[i + 3] = 255
+        }
+      }
+      const piece = new Uint8ClampedArray(pW * pH * 4)
+      const background = texture.slice()
+      for (let y = 0; y < pH; y++) {
+        for (let x = 0; x < pW; x++) {
+          const from = ((top + y) * bgW + gapX + x) * 4
+          piece.set(texture.subarray(from, from + 4), (y * pW + x) * 4)
+          // The gap is a darkened copy of the texture the piece was cut from.
+          for (let c = 0; c < 3; c++) background[from + c] = Math.round(texture[from + c] * 0.6)
+        }
+      }
+
+      const found = matchTcaptchaPiece(
+        { width: bgW, height: bgH, pixels: background },
+        { width: pW, height: pH, pixels: piece },
+        top,
+      )
+
+      expect(found).toBe(gapX)
+    })
+
     test("returns undefined for invalid input dimensions", () => {
       const bg: RgbaImage = { width: 100, height: 100, pixels: new Uint8ClampedArray(100 * 100 * 4) }
       const piece: RgbaImage = { width: 5, height: 5, pixels: new Uint8ClampedArray(5 * 5 * 4) }

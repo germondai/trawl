@@ -295,31 +295,34 @@ export function hasShumei(html: string): boolean {
   )
 }
 
+// Tencent serves the TCaptcha SDK, its challenge frames and its verify endpoint from these
+// hosts (turing.captcha.qcloud.com, ssl.captcha.qq.com, t.captcha.qq.com, captcha.gtimg.com).
+export function isTcaptchaUrl(value: string): boolean {
+  try {
+    const url = new URL(value, "https://example.test/")
+    return /^https?:$/.test(url.protocol) && /(?:^|\.)captcha\.(?:qq|gtimg|qcloud)\.com$/i.test(url.hostname)
+  } catch {
+    return false
+  }
+}
+
 // Tencent TCaptcha (TJCaptcha) - slider/image/audio CAPTCHA used by QQ, WeChat and
 // many Chinese sites. Detect either the popup iframe or the embedded dynamic widget.
+// Only Tencent's own tokens count: a bare "tcaptcha" substring also occurs in getcaptcha,
+// textcaptcha, botcaptcha, smartcaptcha and MTCaptcha markup.
 export function hasTcaptcha(html: string): boolean {
-  if (
-    !/TJNCaptcha|TJCaptcha|t-captcha|tcaptcha|tencent-captcha|captcha\.qq\.com|captcha\.gtimg\.com|turing\.captcha/i.test(
-      html,
-    )
-  )
-    return false
+  if (!/tcaptcha_|tencent-captcha-dy|TencentCaptcha|captcha\.(?:qq|gtimg|qcloud)\.com/i.test(html)) return false
   const { document } = parseHTML(html)
   return (
-    [...document.querySelectorAll("[class*='tencent-captcha'], [class*='tcaptcha'], [id*='tcaptcha']")].some(
-      isActiveElement,
-    ) ||
+    [...document.querySelectorAll("[id^='tcaptcha_'], [class*='tencent-captcha-dy']")].some(isActiveElement) ||
     [...document.querySelectorAll("script")].some(
       (script) =>
         isActiveScript(script) &&
-        (/captcha\.(?:qq|gtimg|qcloud)\.com\/[^"']*(?:TJNCaptcha|TJCaptcha|TCaptcha)/i.test(
-          htmlAttribute(script, "src") ?? "",
-        ) ||
-          /\bnew\s+TencentCaptcha\s*\(/i.test(script.textContent ?? "")),
+        (isTcaptchaUrl(htmlAttribute(script, "src") ?? "") ||
+          /\bnew\s+TencentCaptcha\s*\(/.test(script.textContent ?? "")),
     ) ||
     [...document.querySelectorAll("iframe")].some(
-      (iframe) =>
-        isActiveElement(iframe) && /captcha\.(?:qq|gtimg|qcloud)\.com/i.test(htmlAttribute(iframe, "src") ?? ""),
+      (iframe) => isActiveElement(iframe) && isTcaptchaUrl(htmlAttribute(iframe, "src") ?? ""),
     )
   )
 }
@@ -520,6 +523,7 @@ export function detectChallengeType(
   if (hasRecaptcha(html)) return "recaptcha"
   if (hasCapChallenge(html)) return "cap"
   if (hasShumei(html)) return "shumei"
+  if (hasTcaptcha(html)) return "tcaptcha"
   if (hasBaxiaPunish(html, headers)) return "baxia"
   return "none"
 }
@@ -550,6 +554,7 @@ export function needsJs(html: string, headers: Record<string, string>): boolean 
     hasFriendlyCaptcha(html) ||
     hasCapChallenge(html) ||
     hasShumei(html) ||
+    hasTcaptcha(html) ||
     hasBaxiaPunish(html, headers)
   )
 }
