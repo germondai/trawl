@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Solve Arkose Labs FunCaptcha carousel games in the browser tiers with the configured vision model (`VISION_URL` and `VISION_MODEL`); without one, FunCaptcha is skipped. Pages that load the Arkose API leave the HTTP tier for the browser. The solver turns the carousel to the candidate the model picks, confirms the position before submitting, and counts a solve only on Arkose's own completion message or a navigation after the final round.
+
 ## [2.0.0] - 2026-12-08
 
 - Retain the verified native GeoIP snapshot as a pinned build resource instead of relying on expiring upstream release assets; preserve release PR runtime archives and installers for publication.
