@@ -13,6 +13,7 @@ afterEach(async () => {
 function app(runScrape?: typeof scrape) {
   let contextCount = 0
   const actions: string[] = []
+  const moves: { x: number; y: number }[] = []
   // One browser per pool: the session manager pins a session's context to the
   // browser that created it and rejects a replacement.
   const browser = {
@@ -47,6 +48,7 @@ function app(runScrape?: typeof scrape) {
             click: async (selector: string) => {
               actions.push(`click ${selector}`)
             },
+            viewportSize: () => ({ width: 800, height: 600 }),
             locator: (selector: string) => ({
               click: async () => {
                 actions.push(`focus ${selector}`)
@@ -54,7 +56,24 @@ function app(runScrape?: typeof scrape) {
               fill: async (text: string) => {
                 actions.push(`clear ${selector}=${text}`)
               },
+              scrollIntoViewIfNeeded: async () => {},
+              // #frame is an iframe at (300, 100) with a 2px border around 396x296 of content.
+              boundingBox: async () =>
+                selector === "#frame"
+                  ? { x: 300, y: 100, width: 400, height: 300 }
+                  : { x: 100, y: 200, width: 50, height: 20 },
+              evaluate: async () => ({ left: 2, top: 2, width: 396, height: 296, offsetWidth: 400, offsetHeight: 300 }),
             }),
+            frameLocator: (frame: string) => {
+              const inside = (box: { x: number; y: number; width: number; height: number }) => ({
+                locator: () => ({ scrollIntoViewIfNeeded: async () => {}, boundingBox: async () => box }),
+              })
+              return {
+                ...inside({ x: 320, y: 140, width: 30, height: 30 }),
+                frameLocator: () => inside({ x: 500, y: 300, width: 20, height: 20 }),
+                frame,
+              }
+            },
             keyboard: {
               type: async (character: string) => {
                 actions.push(`key ${character}`)
@@ -63,6 +82,9 @@ function app(runScrape?: typeof scrape) {
             mouse: {
               click: async (x: number, y: number) => {
                 actions.push(`mouse ${x},${y}`)
+              },
+              move: async (x: number, y: number) => {
+                moves.push({ x, y })
               },
             },
           }
@@ -121,6 +143,7 @@ function app(runScrape?: typeof scrape) {
     metrics,
     contextCount: () => contextCount,
     actions,
+    moves,
   }
 }
 
@@ -308,6 +331,67 @@ test("kept-page sessions click, type and solve captchas", async () => {
   })
 })
 
+test("kept-page sessions move the real mouse along human paths and hover elements", async () => {
+  const { send, moves } = app()
+  await send("/sessions", { id: "web", keepPage: true })
+  expect(await send("/sessions/web/mouse", { x: 400, y: 300, maxTimeout: 400 })).toMatchObject({
+    status: 200,
+    body: { status: "ok", x: 400, y: 300 },
+  })
+  // Many small trusted moves inside the window, finishing exactly on the target.
+  expect(moves.length).toBeGreaterThan(5)
+  expect(moves.at(-1)).toEqual({ x: 400, y: 300 })
+  expect(moves.every(({ x, y }) => x >= 0 && x < 800 && y >= 0 && y < 600)).toBe(true)
+
+  moves.length = 0
+  const hovered = await send("/sessions/web/hover", { selector: "#box", maxTimeout: 400 })
+  expect(hovered.status).toBe(200)
+  // Rests inside the element, off its edges.
+  expect(hovered.body.x).toBeGreaterThanOrEqual(115)
+  expect(hovered.body.x).toBeLessThanOrEqual(135)
+  expect(hovered.body.y).toBeGreaterThanOrEqual(206)
+  expect(hovered.body.y).toBeLessThanOrEqual(214)
+  expect(moves.at(-1)).toEqual({ x: hovered.body.x, y: hovered.body.y })
+  // The path continues from where the previous move left the pointer instead of jumping.
+  const reach = Math.hypot(hovered.body.x - 400, hovered.body.y - 300)
+  expect(Math.hypot(moves[0].x - 400, moves[0].y - 300)).toBeLessThan(reach * 0.75)
+
+  moves.length = 0
+  expect((await send("/sessions/web/mouse", { x: 10, y: 20, steps: 1 })).status).toBe(200)
+  expect(moves).toEqual([{ x: 10, y: 20 }])
+  moves.length = 0
+  expect((await send("/sessions/web/mouse", { x: 600, y: 500, steps: 8, maxTimeout: 400 })).status).toBe(200)
+  expect(moves.length).toBeLessThanOrEqual(8)
+  expect(moves.at(-1)).toEqual({ x: 600, y: 500 })
+})
+
+test("hover and mouse reach into iframes", async () => {
+  const { send, moves } = app()
+  await send("/sessions", { id: "web", keepPage: true })
+  const checkbox = await send("/sessions/web/hover", { selector: "#checkbox", frame: "#frame", maxTimeout: 400 })
+  expect(checkbox.status).toBe(200)
+  expect(checkbox.body.x).toBeGreaterThanOrEqual(329)
+  expect(checkbox.body.x).toBeLessThanOrEqual(341)
+  expect(checkbox.body.y).toBeGreaterThanOrEqual(149)
+  expect(checkbox.body.y).toBeLessThanOrEqual(161)
+  const nested = await send("/sessions/web/hover", { selector: "#a", frame: ["#outer", "#inner"], maxTimeout: 400 })
+  expect(nested.body.x).toBeGreaterThanOrEqual(506)
+  expect(nested.body.x).toBeLessThanOrEqual(514)
+
+  // Frame coordinates count from the content edge, inside the border.
+  expect(await send("/sessions/web/mouse", { x: 10, y: 20, frame: "#frame", maxTimeout: 400 })).toMatchObject({
+    status: 200,
+    body: { status: "ok", x: 312, y: 122 },
+  })
+  expect(moves.at(-1)).toEqual({ x: 312, y: 122 })
+  expect((await send("/sessions/web/mouse", { x: 396, y: 10, frame: "#frame" })).status).toBe(400)
+  expect((await send("/sessions/web/mouse", { x: 10, y: 296, frame: "#frame" })).status).toBe(400)
+  for (const frame of ["", [], [""], [1], Array.from({ length: 9 }, () => "iframe")]) {
+    expect((await send("/sessions/web/hover", { selector: "#a", frame })).status).toBe(400)
+    expect((await send("/sessions/web/mouse", { x: 1, y: 1, frame })).status).toBe(400)
+  }
+})
+
 test("click, type and solveCaptchas validate input and reject sessions without a kept page", async () => {
   const { send, actions } = app()
   await send("/sessions", { id: "web", keepPage: true })
@@ -330,6 +414,31 @@ test("click, type and solveCaptchas validate input and reject sessions without a
   }
   for (const body of [
     [],
+    {},
+    { selector: "" },
+    { text: 1 },
+    { selector: "#a", steps: 0 },
+    { selector: "#a", steps: 1.5 },
+    { selector: "#a", steps: 501 },
+    { selector: "#a", maxTimeout: 0 },
+  ]) {
+    expect((await send("/sessions/web/hover", body)).status).toBe(400)
+  }
+  for (const body of [
+    [],
+    {},
+    { x: 10 },
+    { x: -1, y: 10 },
+    { x: "10", y: 10 },
+    { x: 10, y: 10, steps: "5" },
+    // Outside the 800x600 window.
+    { x: 800, y: 10 },
+    { x: 10, y: 600 },
+  ]) {
+    expect((await send("/sessions/web/mouse", body)).status).toBe(400)
+  }
+  for (const body of [
+    [],
     { awaitTypes: "hcaptcha" },
     { awaitTypes: ["unknown"] },
     { awaitTypes: [1] },
@@ -341,6 +450,9 @@ test("click, type and solveCaptchas validate input and reject sessions without a
   await send("/sessions", { id: "plain" })
   expect((await send("/sessions/plain/click", { selector: "#a" })).status).toBe(400)
   expect((await send("/sessions/plain/type", { selector: "#a", text: "a" })).status).toBe(400)
+  expect((await send("/sessions/plain/hover", { selector: "#a" })).status).toBe(400)
+  expect((await send("/sessions/plain/mouse", { x: 1, y: 1 })).status).toBe(400)
   expect((await send("/sessions/plain/solveCaptchas", {})).status).toBe(400)
   expect((await send("/sessions/missing/click", { selector: "#a" })).status).toBe(404)
+  expect((await send("/sessions/missing/mouse", { x: 1, y: 1 })).status).toBe(404)
 })

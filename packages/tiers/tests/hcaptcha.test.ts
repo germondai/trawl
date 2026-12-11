@@ -188,21 +188,24 @@ test("hCaptcha clicks the vision model's points on the challenge window and subm
 
   expect(await solveHcaptcha(page, 20_000)).toBe(true)
 
-  // Each press is a move within 2px of the target, then a held down/up.
-  expect(mouse.map((event) => event.split(" ")[0])).toEqual(["move", "down", "up", "move", "down", "up"])
-  const moves = mouse.filter((event) => event.startsWith("move")).map((event) => event.slice(5).split(",").map(Number))
-  for (const [[x, y], [ex, ey]] of moves.map((move, i) => [
-    move,
-    [
+  // Each press is a held down/up whose last move lands within 2px of the target.
+  const downs = mouse.flatMap((event, index) => (event === "down" ? [index] : []))
+  expect(downs).toHaveLength(2)
+  for (const [press, index] of downs.entries()) {
+    expect(mouse[index + 1]).toBe("up")
+    const [x, y] = mouse[index - 1].slice(5).split(",").map(Number)
+    const [ex, ey] = [
       [200, 350],
       [500, 200],
-    ][i],
-  ])) {
+    ][press]
     expect(Math.hypot(x - ex, y - ey)).toBeLessThanOrEqual(2)
   }
+  // The pointer looks the puzzle over and travels to each point; it never jumps onto one.
+  expect(downs[0]).toBeGreaterThan(10)
+  expect(downs[1] - downs[0]).toBeGreaterThan(5)
   expect(clicks).toEqual(["#checkbox", ".button-submit"])
   expect(prompts[0]).toContain("Please click on the TWO points where the line breaks")
-})
+}, 15_000)
 
 test("hCaptcha drags each piece the vision model names", async () => {
   visionReply({ type: "drag", moves: [{ from: { x: 100, y: 900 }, to: { x: 600, y: 300 } }] })
@@ -210,14 +213,22 @@ test("hCaptcha drags each piece the vision model names", async () => {
 
   expect(await solveHcaptcha(page, 20_000)).toBe(true)
 
-  expect(mouse).toEqual(["move 150,590", "down", "move 400,230", "up"])
-})
+  // Reaches the piece along a path and grabs it exactly, then carries it along another path and
+  // drops it exactly on its place.
+  const down = mouse.indexOf("down")
+  const up = mouse.indexOf("up")
+  expect(mouse.filter((event) => event === "down")).toHaveLength(1)
+  expect(down).toBeGreaterThan(5)
+  expect(mouse[down - 1]).toBe("move 150,590")
+  expect(up - down).toBeGreaterThan(5)
+  expect(mouse[up - 1]).toBe("move 400,230")
+}, 15_000)
 
 test("hCaptcha asks for another puzzle when the widget does not take the clicks, never pressing Skip", async () => {
   visionReply({ type: "click", points: [{ x: 200, y: 500 }] })
   const { page, clicks, mouse } = visionFixture({ answerTaken: false })
 
-  expect(await solveHcaptcha(page, 12_000)).toBe(false)
+  expect(await solveHcaptcha(page, 16_000)).toBe(false)
 
   // Per puzzle: the point once (re-clicking would toggle it off), never the submit button,
   // then a refresh.
@@ -294,7 +305,7 @@ test("hCaptcha releases the mouse when cancelled during a press", async () => {
 test("hCaptcha never submits grid clicks that the widget did not register", async () => {
   visionReply({ type: "grid", tiles: [1, 3] })
   const { page, clicks, mouse } = visionFixture({ grid: true, answerTaken: false })
-  expect(await solveHcaptcha(page, 12_000)).toBeFalse()
+  expect(await solveHcaptcha(page, 16_000)).toBeFalse()
   expect(mouse.filter((event) => event === "down").length).toBeGreaterThanOrEqual(2)
   expect(clicks).toContain(".refresh.button")
   expect(clicks).not.toContain(".button-submit")
@@ -309,7 +320,7 @@ test("hCaptcha releases a dragged piece when cancelled", async () => {
   }
   expect(await solveHcaptcha(page, 20_000, controller.signal)).toBeFalse()
   expect(mouse.at(-1)).toBe("up")
-})
+}, 15_000)
 
 test("hCaptcha uses stable rendered pixels when canvas readback is protected", async () => {
   const { PNG } = await import("pngjs")
@@ -327,7 +338,7 @@ test("hCaptcha uses stable rendered pixels when canvas readback is protected", a
     expect(screenshots.filter((type) => type === "png").length).toBeGreaterThanOrEqual(2)
     return reply(...args)
   }) as unknown as typeof fetch
-  expect(await solveHcaptcha(page, 12_000)).toBeTrue()
+  expect(await solveHcaptcha(page, 16_000)).toBeTrue()
   expect(clicks).toContain(".button-submit")
 }, 20_000)
 
@@ -390,7 +401,7 @@ test("hCaptcha never presses a checkbox on an invisible widget and sees a token 
   const idle = invisibleFixture(false)
   expect(await solveHcaptcha(idle.page, 4000)).toBeFalse()
   expect(idle.clicks).toEqual([])
-})
+}, 15_000)
 
 test("a visible checkbox reports an observed token even when its callback reset the widget", async () => {
   const { page, clicks } = invisibleFixture(true, false)

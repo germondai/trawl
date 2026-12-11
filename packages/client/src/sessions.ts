@@ -7,7 +7,10 @@ import type {
   SessionCloseResponse,
   SessionCookiesResponse,
   SessionEvalResponse,
+  SessionHoverRequest,
   SessionListResponse,
+  SessionMouseRequest,
+  SessionPointerResponse,
   SessionSolveCaptchasRequest,
   SessionSolveCaptchasResponse,
   SessionTypeRequest,
@@ -24,6 +27,10 @@ function sessionPath(id: string): string {
   if (typeof id !== "string" || !/^(?!\.{1,2}$)[a-zA-Z0-9._-]{1,128}$/.test(id))
     throw new TypeError("Invalid session ID")
   return `/sessions/${encodeURIComponent(id)}`
+}
+
+function isPointer(value: unknown): value is SessionPointerResponse {
+  return isRecord(value) && value.status === "ok" && Number.isFinite(value.x) && Number.isFinite(value.y)
 }
 
 function activityPath(id: string | undefined, requestId: string | undefined, limit: number, page?: number) {
@@ -149,6 +156,14 @@ export class Sessions {
     )
   }
 
+  async hover(id: string, options: SessionHoverRequest, request: RequestOptions = {}): Promise<SessionPointerResponse> {
+    return this.#transport.request(`${sessionPath(id)}/hover`, { ...request, method: "POST", body: options }, isPointer)
+  }
+
+  async mouse(id: string, options: SessionMouseRequest, request: RequestOptions = {}): Promise<SessionPointerResponse> {
+    return this.#transport.request(`${sessionPath(id)}/mouse`, { ...request, method: "POST", body: options }, isPointer)
+  }
+
   async solveCaptchas(
     id: string,
     options: SessionSolveCaptchasRequest = {},
@@ -206,6 +221,14 @@ export class TrawlSession {
 
   type(options: SessionTypeRequest, request?: RequestOptions): Promise<void> {
     return this.#sessions.type(this.id, options, request)
+  }
+
+  hover(options: SessionHoverRequest, request?: RequestOptions): Promise<SessionPointerResponse> {
+    return this.#sessions.hover(this.id, options, request)
+  }
+
+  mouse(options: SessionMouseRequest, request?: RequestOptions): Promise<SessionPointerResponse> {
+    return this.#sessions.mouse(this.id, options, request)
   }
 
   solveCaptchas(

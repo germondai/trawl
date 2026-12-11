@@ -10,6 +10,7 @@ import {
   hasFriendlyCaptcha as hasFriendlyCaptchaMarkup,
   hasShumei as hasShumeiMarkup,
 } from "../utils/detect"
+import { notePointer } from "../utils/pointer"
 import { hasAltchaWidget, solveAltcha } from "./altcha"
 import { hasBaxiaNcMarkup, hasBaxiaNcWidget, solveBaxiaNc } from "./baxiaNc"
 import { hasCapWidget, solveCap } from "./cap"
@@ -268,9 +269,13 @@ export async function solvePageCaptchas(
     (profileReady && external ? external.localBudget(available) : available) / Math.max(1, count),
   )
   const remaining = () => Math.min(perMs, Math.max(0, deadline - Date.now()))
+  // Only the hCaptcha solver records where it leaves the pointer. Any other may move the mouse
+  // without recording it, so the position is forgotten before each of them runs.
+  const forgetPointer = () => notePointer(page, undefined)
 
   const attempt = async (kind: string, local: typeof solveTurnstile) => {
     attempted.push(kind)
+    forgetPointer()
     const eligible = remaining() > 5000 && !signal?.aborted && (await external?.canSolve(page, kind, proxy))
     const ms = eligible && external ? external.localBudget(remaining()) : remaining()
     if (await local(page, ms, signal).catch(() => false)) {
@@ -296,31 +301,37 @@ export async function solvePageCaptchas(
 
   if (hasGeetest && !signal?.aborted && remaining() > 0) {
     attempted.push("geetest-slide")
+    forgetPointer()
     if (await solveGeetestSlide(page, remaining(), signal).catch(() => false)) solved.push("geetest-slide")
   }
 
   if (hasAltcha && !signal?.aborted && remaining() > 0) {
     attempted.push("altcha")
+    forgetPointer()
     if (await solveAltcha(page, remaining(), signal).catch(() => false)) solved.push("altcha")
   }
 
   if (hasFriendlyCaptcha && !signal?.aborted && remaining() > 0) {
     attempted.push("friendly-captcha")
+    forgetPointer()
     if (await solveFriendlyCaptcha(page, remaining(), signal).catch(() => false)) solved.push("friendly-captcha")
   }
 
   if (hasCap && !signal?.aborted && remaining() > 0) {
     attempted.push("cap")
+    forgetPointer()
     if (await solveCap(page, remaining(), signal).catch(() => false)) solved.push("cap")
   }
 
   if (hasShumei && !signal?.aborted && remaining() > 0) {
     attempted.push("shumei")
+    forgetPointer()
     if (await solveShumei(page, remaining(), signal).catch(() => false)) solved.push("shumei")
   }
 
   if (hasBaxiaNc && !signal?.aborted && remaining() > 0) {
     attempted.push("baxia-nc")
+    forgetPointer()
     if (await solveBaxiaNc(page, remaining(), signal).catch(() => false)) solved.push("baxia-nc")
   }
 
@@ -328,6 +339,7 @@ export async function solvePageCaptchas(
     if (signal?.aborted || deadline - Date.now() <= 5000) break
     if (!external || !(await external.canSolve(page, kind, proxy))) continue
     attempted.push(`${external.label(kind)}:2captcha`)
+    forgetPointer()
     if (await external.solve(page, kind, deadline - Date.now(), signal, proxy))
       solved.push(`${external.label(kind)}:2captcha`)
   }
