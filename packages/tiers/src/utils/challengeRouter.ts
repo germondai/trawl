@@ -23,6 +23,7 @@ import {
   terminalResponseFailure,
 } from "./detect"
 import { waitForImpervaResolution } from "./impervaWait"
+import { waitForKasadaResolution } from "./kasadaWait"
 
 type Resolution = AwsWafResolution | DataDomeResolution | AnubisResolution
 type Waiter = (page: Page, timeoutMs: number, originalUrl?: string) => Promise<Resolution>
@@ -37,6 +38,7 @@ interface ChallengeWaiters {
   imperva: Waiter
   akamai: Waiter
   ddosGuard: Waiter
+  kasada: Waiter
   awsWaf: (
     page: Page,
     timeoutMs: number,
@@ -63,6 +65,7 @@ const defaultWaiters: ChallengeWaiters = {
   imperva: waitForImpervaResolution,
   akamai: waitForAkamaiResolution,
   ddosGuard: waitForDdosGuardResolution,
+  kasada: waitForKasadaResolution,
   awsWaf: (page, timeoutMs, originalUrl, initialTokens, signal) =>
     waitForAwsWafResolution(page, timeoutMs, originalUrl, { initialTokens, signal }),
   dataDome: (page, timeoutMs, originalUrl, initialCookies, signal) =>
@@ -121,11 +124,13 @@ async function routeLocalChallengeWait(
         ? await waiters.akamai(page, timeoutMs, originalUrl)
         : challengeType === "ddos-guard"
           ? await waiters.ddosGuard(page, timeoutMs, originalUrl)
-          : challengeType === "aws-waf"
-            ? await waiters.awsWaf(page, timeoutMs, originalUrl, initialCookies?.awsWaf)
-            : challengeType === "datadome"
-              ? await waiters.dataDome(page, timeoutMs, originalUrl, initialCookies?.dataDome)
-              : await waiters.cloudflare(page, timeoutMs, originalUrl, responseHeaders)
+          : challengeType === "kasada"
+            ? await waiters.kasada(page, timeoutMs, originalUrl)
+            : challengeType === "aws-waf"
+              ? await waiters.awsWaf(page, timeoutMs, originalUrl, initialCookies?.awsWaf)
+              : challengeType === "datadome"
+                ? await waiters.dataDome(page, timeoutMs, originalUrl, initialCookies?.dataDome)
+                : await waiters.cloudflare(page, timeoutMs, originalUrl, responseHeaders)
   return { challengeType, resolution }
 }
 

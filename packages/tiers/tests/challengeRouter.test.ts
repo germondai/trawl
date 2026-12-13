@@ -7,6 +7,7 @@ import { waitForDataDomeResolution } from "../src/utils/datadomeWait"
 import { DATADOME_CAPTCHA, DATADOME_INTERSTITIAL, DATADOME_JSON_HARD_BLOCK } from "./fixtures/datadome"
 import { DDOS_GUARD_INTERSTITIAL } from "./fixtures/ddosGuard"
 import { DUCKDUCKGO_ANOMALY_CHALLENGE } from "./fixtures/duckduckgo"
+import { KASADA_INTERSTITIAL } from "./fixtures/kasada"
 import { ALTCHA_WIDGET_HTML, FRIENDLY_CAPTCHA_WIDGET_HTML } from "./fixtures/pow"
 
 for (const kind of ["aws-waf", "datadome"] as const) {
@@ -28,6 +29,7 @@ for (const kind of ["aws-waf", "datadome"] as const) {
         imperva: confirm,
         akamai: confirm,
         ddosGuard: confirm,
+        kasada: confirm,
         awsWaf: confirm,
         dataDome: confirm,
         awsWafCaptcha: async () => true,
@@ -81,6 +83,7 @@ describe("browser challenge routing", () => {
       {
         cloudflare: waiter("cloudflare"),
         ddosGuard: waiter("ddos-guard"),
+        kasada: waiter("kasada"),
         imperva: waiter("imperva"),
         akamai: waiter("akamai"),
         awsWaf: waiter("aws-waf"),
@@ -101,6 +104,7 @@ describe("browser challenge routing", () => {
     const result = await routeChallengeWait({} as Page, DDOS_GUARD_INTERSTITIAL, {}, 100, undefined, {
       cloudflare: waiter("cloudflare"),
       ddosGuard: waiter("ddos-guard"),
+      kasada: waiter("kasada"),
       imperva: waiter("imperva"),
       akamai: waiter("akamai"),
       awsWaf: waiter("aws-waf"),
@@ -109,6 +113,34 @@ describe("browser challenge routing", () => {
 
     expect(result.challengeType).toBe("ddos-guard")
     expect(calls).toEqual(["ddos-guard"])
+  })
+
+  test("routes the Kasada challenge page to its waiter instead of the Cloudflare one", async () => {
+    const calls: string[] = []
+    const waiter = (name: string) => async () => {
+      calls.push(name)
+      return "ok" as const
+    }
+    const result = await routeChallengeWait(
+      {} as Page,
+      KASADA_INTERSTITIAL,
+      {},
+      100,
+      undefined,
+      {
+        cloudflare: waiter("cloudflare"),
+        ddosGuard: waiter("ddos-guard"),
+        kasada: waiter("kasada"),
+        imperva: waiter("imperva"),
+        akamai: waiter("akamai"),
+        awsWaf: waiter("aws-waf"),
+        dataDome: waiter("datadome"),
+      },
+      429,
+    )
+
+    expect(result.challengeType).toBe("kasada")
+    expect(calls).toEqual(["kasada"])
   })
 
   test("routes AWS WAF to its dedicated waiter", async () => {
@@ -126,6 +158,7 @@ describe("browser challenge routing", () => {
       {
         cloudflare: waiter("cloudflare"),
         ddosGuard: waiter("ddos-guard"),
+        kasada: waiter("kasada"),
         imperva: waiter("imperva"),
         akamai: waiter("akamai"),
         awsWaf: waiter("aws-waf"),
@@ -148,7 +181,7 @@ describe("browser challenge routing", () => {
       { "x-amzn-waf-action": "captcha" },
       100,
       undefined,
-      { cloudflare: fail, ddosGuard: fail, imperva: fail, akamai: fail, awsWaf: fail, dataDome: fail },
+      { cloudflare: fail, ddosGuard: fail, kasada: fail, imperva: fail, akamai: fail, awsWaf: fail, dataDome: fail },
       405,
     )
     expect(result).toEqual({ challengeType: "aws-waf", resolution: "captcha-required" })
@@ -164,6 +197,7 @@ describe("browser challenge routing", () => {
       ({
         cloudflare: idle,
         ddosGuard: idle,
+        kasada: idle,
         imperva: idle,
         akamai: idle,
         awsWaf: idle,
@@ -418,6 +452,7 @@ describe("browser challenge routing", () => {
       ({
         cloudflare: idle,
         ddosGuard: idle,
+        kasada: idle,
         imperva: idle,
         akamai: idle,
         awsWaf: idle,
@@ -550,7 +585,7 @@ describe("browser challenge routing", () => {
       {},
       100,
       undefined,
-      { cloudflare: fail, ddosGuard: fail, imperva: fail, akamai: fail, awsWaf: fail, dataDome: fail },
+      { cloudflare: fail, ddosGuard: fail, kasada: fail, imperva: fail, akamai: fail, awsWaf: fail, dataDome: fail },
       202,
     )
     expect(result).toEqual({ challengeType: "duckduckgo", resolution: "captcha-required" })
@@ -571,6 +606,7 @@ describe("browser challenge routing", () => {
       {
         cloudflare: waiter("cloudflare"),
         ddosGuard: waiter("ddos-guard"),
+        kasada: waiter("kasada"),
         imperva: waiter("imperva"),
         akamai: waiter("akamai"),
         awsWaf: waiter("aws-waf"),
@@ -590,6 +626,7 @@ describe("browser challenge routing", () => {
     const waiters = {
       cloudflare: fail,
       ddosGuard: fail,
+      kasada: fail,
       imperva: fail,
       akamai: fail,
       awsWaf: fail,
@@ -610,7 +647,15 @@ describe("browser challenge routing", () => {
     const fail = async () => {
       throw new Error("waiter must not run")
     }
-    const waiters = { cloudflare: fail, ddosGuard: fail, imperva: fail, akamai: fail, awsWaf: fail, dataDome: fail }
+    const waiters = {
+      cloudflare: fail,
+      ddosGuard: fail,
+      kasada: fail,
+      imperva: fail,
+      akamai: fail,
+      awsWaf: fail,
+      dataDome: fail,
+    }
 
     expect(await routeChallengeWait({} as Page, ALTCHA_WIDGET_HTML, {}, 100, undefined, waiters, 200)).toEqual({
       challengeType: "altcha",
@@ -634,7 +679,7 @@ test("routes embedded Turnstile to its token solver instead of a wall waiter", a
     {},
     1000,
     undefined,
-    { cloudflare: fail, ddosGuard: fail, imperva: fail, akamai: fail, awsWaf: fail, dataDome: fail },
+    { cloudflare: fail, ddosGuard: fail, kasada: fail, imperva: fail, akamai: fail, awsWaf: fail, dataDome: fail },
     200,
   )
   expect(result).toEqual({ challengeType: "cloudflare-turnstile", resolution: "ok" })
@@ -653,7 +698,7 @@ test("keeps Turnstile on an active Cloudflare wall in the wall waiter", async ()
     {},
     1000,
     undefined,
-    { cloudflare: cf, ddosGuard: cf, imperva: cf, akamai: cf, awsWaf: cf, dataDome: cf },
+    { cloudflare: cf, ddosGuard: cf, kasada: cf, imperva: cf, akamai: cf, awsWaf: cf, dataDome: cf },
     403,
   )
   expect(waited).toBe(true)
