@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Apply the pool's Firefox content-process preferences to Camoufox's temporary GPU probe during startup (#339).
+- Retry a failed initial browser launch once after backoff and confirmed cleanup; include CPU and memory limits in launch-timeout diagnostics (#339).
+
 ## [2.0.0] - 2026-12-08
 
 - Retain the verified native GeoIP snapshot as a pinned build resource instead of relying on expiring upstream release assets; preserve release PR runtime archives and installers for publication.
