@@ -217,8 +217,8 @@ const VISION_CALL_MAX_MS = 45_000
 // How long a freshly shown puzzle may take to render before it is replaced.
 const PUZZLE_READY_MS = 6000
 // Some canvas puzzles keep sprites fading in and out, so they never stop changing entirely.
-const SETTLED_CHANGE = 0.1
-const NEW_IMAGE_CHANGE = 0.35
+const SETTLED_CHANGE = 0.12
+const NEW_IMAGE_CHANGE = 0.2
 const MOVING_PUZZLE_MS = 2000
 const PROMPT_TEXT = ".prompt-text, .challenge-prompt"
 const SUBMIT_BUTTON = ".button-submit"
