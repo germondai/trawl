@@ -220,6 +220,8 @@ const PUZZLE_READY_MS = 6000
 const SETTLED_CHANGE = 0.12
 const NEW_IMAGE_CHANGE = 0.2
 const MOVING_PUZZLE_MS = 2000
+// An animated puzzle is sent as three frames this far apart, so items faded out in one show in another.
+const ANIMATION_FRAME_MS = 900
 const PROMPT_TEXT = ".prompt-text, .challenge-prompt"
 const SUBMIT_BUTTON = ".button-submit"
 const REFRESH_CHALLENGE = ".refresh.button"
@@ -321,19 +323,20 @@ async function readCanvasSample(
 }
 
 // Waits until the puzzle has rendered and stopped changing: a grid when every tile has its
-// image, a canvas when it is not blank and barely changes for half a second, or "moving" when
-// it shows a puzzle that never settles. A canvas that cannot be read gets the plain pause.
+// image, a canvas when it is not blank and barely changes for half a second. "animated" is a
+// canvas whose parts keep changing. A canvas that cannot be read gets the plain pause.
 async function waitForPuzzle(
   page: Page,
   challenge: FrameLocator,
   deadline: number,
   signal: AbortSignal,
-): Promise<"settled" | "moving" | "blank"> {
+): Promise<"still" | "animated" | "blank"> {
   const until = Math.min(deadline, Date.now() + PUZZLE_READY_MS)
   const grid = ((await attempt(() => challenge.locator(".task-image").count())) ?? 0) > 1
   let last: string | CanvasSummary | undefined
   let since = 0
   let shown: number | undefined
+  let moved = false
   while (Date.now() < until && !signal.aborted) {
     let current: string | CanvasSummary | undefined
     if (grid) {
@@ -379,7 +382,7 @@ async function waitForPuzzle(
       if (!sample) {
         if (last === undefined && since === 0) {
           await sleep(1200, signal)
-          return "settled"
+          return "still"
         }
       } else {
         const summary = summarizeCanvas(sample)
@@ -387,19 +390,21 @@ async function waitForPuzzle(
       }
       shown = current === undefined ? undefined : (shown ?? Date.now())
     }
-    const still =
-      current !== undefined &&
-      last !== undefined &&
-      (typeof current === "string" || typeof last === "string"
-        ? current === last
-        : canvasChange(current, last) <= SETTLED_CHANGE)
-    if (still) {
-      if (Date.now() - since >= (grid ? 300 : 500)) return "settled"
+    const change =
+      current === undefined || last === undefined
+        ? 1
+        : typeof current === "string" || typeof last === "string"
+          ? Number(current !== last)
+          : canvasChange(current, last)
+    if (current !== undefined && change <= SETTLED_CHANGE) {
+      moved ||= change > 0
+      if (Date.now() - since >= (grid ? 300 : 500)) return moved ? "animated" : "still"
     } else {
       last = current
       since = Date.now()
+      moved = false
     }
-    if (shown !== undefined && Date.now() - shown >= MOVING_PUZZLE_MS) return "moving"
+    if (shown !== undefined && Date.now() - shown >= MOVING_PUZZLE_MS) return "animated"
     await sleep(150, signal)
   }
   return "blank"
@@ -687,7 +692,6 @@ async function solveHcaptchaVision(
       await refreshChallenge(challenge, deadline, signal)
       continue
     }
-    if (puzzle === "moving") console.log(`[hcaptcha] vision screen ${screen}: puzzle keeps moving, solving it as shown`)
     if (await solved()) {
       console.log("[hcaptcha] solved via vision ✓")
       return true
@@ -713,24 +717,36 @@ async function solveHcaptchaVision(
       frameBox.width * frameBox.height > MAX_HCAPTCHA_PIXELS
     )
       return false
-    const image = await attempt(() =>
-      page.screenshot({
-        clip: frameBox,
-        type: "jpeg",
-        quality: 85,
-        scale: "css",
-        timeout: Math.max(1, Math.min(5000, left())),
-      }),
-    )
+    const shoot = () =>
+      attempt(() =>
+        page.screenshot({
+          clip: frameBox,
+          type: "jpeg",
+          quality: 85,
+          scale: "css",
+          timeout: Math.max(1, Math.min(5000, left())),
+        }),
+      )
+    const image = await shoot()
     if (!image || image.byteLength > MAX_VISION_IMAGE_BYTES) {
       console.log("[hcaptcha] vision: challenge window could not be captured")
       return false
     }
+    const images = [image]
+    while (puzzle === "animated" && images.length < 3 && left() > MIN_VISION_SCREEN_MS) {
+      await sleep(ANIMATION_FRAME_MS, signal)
+      const frameShot = await shoot()
+      if (!frameShot || frameShot.byteLength > MAX_VISION_IMAGE_BYTES) break
+      images.push(frameShot)
+    }
     const answer = await askVision(
-      image,
+      images,
       "image/jpeg",
       VISION_SYSTEM,
-      instruction ? `Instruction shown: "${instruction}". Solve it.` : "Solve this challenge.",
+      (instruction ? `Instruction shown: "${instruction}". Solve it.` : "Solve this challenge.") +
+        (images.length > 1
+          ? ` These ${images.length} screenshots of the same puzzle were taken about a second apart. Items fade in and out, so an item can be clear in one screenshot and faint or missing in another; nothing moves. Consider the items of every screenshot and give coordinates that are valid for all of them.`
+          : ""),
       signal,
       Math.min(VISION_CALL_MAX_MS, left() - 3000),
     )

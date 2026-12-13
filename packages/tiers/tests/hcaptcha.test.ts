@@ -171,11 +171,14 @@ function visionReply(answer: object) {
   process.env.VISION_URL = "http://vision.test/v1/chat/completions"
   process.env.VISION_MODEL = "qwen-vl"
   const prompts: string[] = []
+  const images: number[] = []
   globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
-    prompts.push(JSON.parse(String(init?.body)).messages[1].content[1].text)
+    const content: { type: string; text?: string }[] = JSON.parse(String(init?.body)).messages[1].content
+    prompts.push(content.find((part) => part.type === "text")?.text ?? "")
+    images.push(content.filter((part) => part.type === "image_url").length)
     return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(answer) } }] }))
   }) as typeof fetch
-  return prompts
+  return Object.assign(prompts, { images })
 }
 
 test("hCaptcha clicks the vision model's points on the challenge window and submits", async () => {
@@ -331,7 +334,7 @@ async function puzzleImage(sprite?: { size: number; frame: number }) {
 }
 
 test("hCaptcha uses stable rendered pixels when canvas readback is protected", async () => {
-  visionReply({ type: "click", points: [[460, 400]] })
+  const { images } = visionReply({ type: "click", points: [[460, 400]] })
   const { page, clicks, screenshots } = visionFixture({ renderedCanvas: await puzzleImage() })
   const reply = globalThis.fetch
   globalThis.fetch = ((...args: Parameters<typeof fetch>) => {
@@ -340,6 +343,7 @@ test("hCaptcha uses stable rendered pixels when canvas readback is protected", a
   }) as unknown as typeof fetch
   expect(await solveHcaptcha(page, 12_000)).toBeTrue()
   expect(clicks).toContain(".button-submit")
+  expect(images).toEqual([1])
 }, 20_000)
 
 for (const [name, size] of [
@@ -353,6 +357,7 @@ for (const [name, size] of [
     const { page, clicks } = visionFixture({ renderedCanvas: () => frames[shot++ % frames.length] })
     expect(await solveHcaptcha(page, 15_000)).toBeTrue()
     expect(prompts).toHaveLength(1)
+    expect(prompts.images).toEqual([3])
     expect(clicks).not.toContain(".refresh.button")
     expect(clicks).toContain(".button-submit")
   }, 20_000)
