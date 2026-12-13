@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Accept `socks5h://` proxy URLs across configured pools, per-request overrides and browser sessions while preserving proxy-side DNS (#341).
 - Apply the pool's Firefox content-process preferences to Camoufox's temporary GPU probe during startup (#339).
 - Retry a failed initial browser launch once after backoff and confirmed cleanup; include CPU and memory limits in launch-timeout diagnostics (#339).
-- Add `MITM_PRESERVE_CHARSET`. When enabled, the challenge-aware proxy re-encodes browser-rendered HTML into the charset the upstream response declares (single-byte encodings such as windows-1251) instead of serializing it as UTF-8, so clients that decode with the indexer's own encoding, such as Prowlarr with a windows-1251 indexer, no longer corrupt Cyrillic titles.
+- Add opt-in `MITM_PRESERVE_CHARSET` for clients with fixed legacy HTML encodings. Preserve a declared single-byte charset only when conversion is lossless; retain UTF-8 otherwise (#330).
 
 ## [2.0.0] - 2026-12-08
 

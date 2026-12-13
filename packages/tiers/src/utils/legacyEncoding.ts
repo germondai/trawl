@@ -48,7 +48,6 @@ export const SINGLE_BYTE_ENCODINGS = new Set([
 const reverseTables = new Map<string, Map<string, number>>()
 
 const REPLACEMENT = "�"
-const asciiEncoder = new TextEncoder()
 
 function reverseTable(encoding: string): Map<string, number> | undefined {
   const cached = reverseTables.get(encoding)
@@ -68,28 +67,9 @@ function reverseTable(encoding: string): Map<string, number> | undefined {
   return table
 }
 
-function concat(parts: (Uint8Array | string)[]): Uint8Array {
-  const byteParts = parts.map((part) => (typeof part === "string" ? asciiEncoder.encode(part) : part))
-  const total = byteParts.reduce((sum, part) => sum + part.length, 0)
-  const out = new Uint8Array(total)
-  let offset = 0
-  for (const part of byteParts) {
-    out.set(part, offset)
-    offset += part.length
-  }
-  return out
-}
-
 /**
- * Encode a Unicode string into a legacy single-byte charset.
- *
- * Returns undefined when the charset is not supported for encoding: unsupported
- * labels, UTF-8, and multi-byte encodings. Characters outside the charset are
- * emitted as numeric character references (&#x...;), which is valid inside HTML
- * documents and keeps the response in the declared charset. Note that parsers
- * do not decode references inside raw-text elements (<script>, <style>);
- * characters added there by scripts stay unrepresentable, which matches what
- * the original legacy encoding could carry anyway.
+ * Encode without changing content; undefined keeps the caller's UTF-8 fallback.
+ * HTML entity substitution would change script, style and other raw-text content.
  */
 export function encodeLegacyCharset(text: string, charset: string): Uint8Array | undefined {
   let canonical: string
@@ -102,22 +82,13 @@ export function encodeLegacyCharset(text: string, charset: string): Uint8Array |
   const table = reverseTable(canonical)
   if (!table) return undefined
 
-  const bytes: number[] = []
-  const parts: (Uint8Array | string)[] = []
+  const bytes = new Uint8Array(text.length)
+  let index = 0
   for (const char of text) {
-    const codePoint = char.codePointAt(0) ?? 0
-    if (codePoint <= 0x7f) {
-      bytes.push(codePoint)
-      continue
-    }
-    const byte = table.get(char)
-    if (byte === undefined) {
-      parts.push(Uint8Array.from(bytes), `&#x${codePoint.toString(16)};`)
-      bytes.length = 0
-      continue
-    }
-    bytes.push(byte)
+    const codePoint = char.charCodeAt(0)
+    const byte = codePoint <= 0x7f ? codePoint : table.get(char)
+    if (byte === undefined) return undefined
+    bytes[index++] = byte
   }
-  parts.push(Uint8Array.from(bytes))
-  return concat(parts)
+  return bytes
 }
