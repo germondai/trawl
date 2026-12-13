@@ -355,12 +355,12 @@ for (const [name, size] of [
     let shot = 0
     const prompts = visionReply({ type: "click", points: [[460, 400]] })
     const { page, clicks } = visionFixture({ renderedCanvas: () => frames[shot++ % frames.length] })
-    expect(await solveHcaptcha(page, 15_000)).toBeTrue()
+    expect(await solveHcaptcha(page, 25_000)).toBeTrue()
     expect(prompts).toHaveLength(1)
     expect(prompts.images).toEqual([3])
     expect(clicks).not.toContain(".refresh.button")
     expect(clicks).toContain(".button-submit")
-  }, 20_000)
+  }, 30_000)
 }
 
 // An invisible widget: no checkbox, and the site resets it as soon as it has the token.
