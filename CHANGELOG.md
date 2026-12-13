@@ -7,9 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
+### Added
 
-- Recognize Kasada's challenge page (the `ips.js` page some sites such as costco.com serve with HTTP 429). The browser tier now waits for the challenge to reload the page instead of returning the first 429 as a block, and the MITM proxy hands the page to the browser without `MITM_ESCALATE_429` (#340).
+- Handle Kasada's challenge page, the `ips.js` page that sites such as costco.com and realestate.com.au serve with HTTP 429. The browser tier waits for the challenge to reload the page instead of returning the first 429 as a block, and the MITM proxy hands the page to the browser without `MITM_ESCALATE_429` (#340).
 
 ## [2.0.1] - 2026-12-16
 
