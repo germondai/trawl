@@ -7,6 +7,18 @@ import { normalizeProxy } from "../src/utils/proxyRotator"
 // hands the value to Playwright/Camoufox `newContext({proxy})` (which requires
 // `server` to be a string).
 describe("normalizeProxy", () => {
+  test.each([
+    ["  SOCKS5H://user:p%40ss@[::1]:1080  ", "socks5://user:p%40ss@[::1]:1080"],
+    [{ url: "socks5h://proxy.example:1080" }, "socks5://proxy.example:1080"],
+    [
+      { server: "SOCKS5H://[::1]:1080", username: "user@org", password: "p:ss" },
+      "socks5://user%40org:p%3Ass@[::1]:1080",
+    ],
+    ["http://user:socks5h://proxy.example:8080", "http://user:socks5h://proxy.example:8080"],
+  ])("normalizes only a leading SOCKS5 hostname scheme in %j", (input, expected) => {
+    expect(normalizeProxy(input)).toBe(expected)
+  })
+
   describe("nullish / empty inputs", () => {
     test("undefined → undefined", () => {
       expect(normalizeProxy(undefined)).toBeUndefined()

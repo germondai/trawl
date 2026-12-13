@@ -5,6 +5,7 @@ import type { AcquireOptions } from "./orchestrator"
 import { type CaptchaType, type SolveResult, solvePageCaptchas } from "./solvers"
 import { toCookies } from "./utils/cookies"
 import { RequestBudget, sleep } from "./utils/deadline"
+import { normalizeProxy } from "./utils/proxyRotator"
 import { RequestValidationError } from "./utils/sanitize"
 
 type Context = Awaited<ReturnType<typeof newFreshContext>>
@@ -101,7 +102,8 @@ export class BrowserSessions {
       const existing = this.entries.get(id)
       if (existing) return this.info(existing)
     }
-    const proxy = options.proxy ?? this.deps.defaultProxy?.(id)
+    const selectedProxy = options.proxy ?? this.deps.defaultProxy?.(id)
+    const proxy = normalizeProxy(selectedProxy) ?? selectedProxy
     if (proxy !== undefined) {
       try {
         const url = new URL(proxy)

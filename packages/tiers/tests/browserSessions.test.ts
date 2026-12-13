@@ -129,6 +129,15 @@ function fixture(
 }
 
 describe("browser sessions", () => {
+  test("normalizes SOCKS5 hostname URLs before validating and storing a session proxy", async () => {
+    const f = fixture()
+    await f.sessions.create({ id: "socks", proxy: "SOCKS5H://fixture-user:p%40ss@[::1]:1080" })
+    expect(f.sessions.options("socks").proxy).toBe("socks5://fixture-user:p%40ss@[::1]:1080")
+    expect(f.contextOptions[0]).toMatchObject({
+      proxy: { server: "socks5://[::1]:1080", username: "fixture-user", password: "p@ss" },
+    })
+  })
+
   test("public-only sessions require guarded contexts while ordinary routing is preserved", async () => {
     await expect(fixture().sessions.create({ publicOnly: true })).rejects.toThrow("unavailable")
     const upstreams: (string | undefined)[] = []

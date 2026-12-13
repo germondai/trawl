@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test"
+import net, { type Socket } from "node:net"
 import { newFreshContext } from "@trawl/browser"
 import { solveCap } from "../../../packages/tiers/src/solvers/cap"
 import { createApiApp } from "./app"
@@ -9,6 +10,7 @@ describe.skipIf(process.env.TRAWL_POOL_RESOURCE_TESTS !== "1")("API browser reso
   let fixture: ReturnType<typeof Bun.serve>
   let app: ReturnType<typeof createApiApp>
   let origin: string
+  let socksDestinationRequests = 0
   const body = `<html><head><title>Fixture</title></head><body>${"Verified destination ".repeat(30)}</body></html>`
   const url = (path: string) => `http://127.0.0.1:${fixture.port}${path}`
   const post = (route: string, payload: unknown) =>
@@ -31,6 +33,7 @@ describe.skipIf(process.env.TRAWL_POOL_RESOURCE_TESTS !== "1")("API browser reso
       port: 0,
       fetch(request) {
         const path = new URL(request.url).pathname
+        if (path.startsWith("/socks-")) socksDestinationRequests++
         if (path === "/clearance-issue")
           return new Response(body, {
             headers: { "content-type": "text/html", "set-cookie": "cf_clearance=owned-clearance; Path=/; HttpOnly" },
@@ -121,6 +124,100 @@ describe.skipIf(process.env.TRAWL_POOL_RESOURCE_TESTS !== "1")("API browser reso
     await shutdownPools()
     fixture?.stop(true)
   })
+
+  test("SOCKS5 hostname proxies retain remote DNS and never fall back direct", async () => {
+    const peers = new Set<Socket>()
+    const destinations: { type: number; hostname: string; port: number }[] = []
+    let refuse = false
+    const proxy = net.createServer((socket) => {
+      peers.add(socket)
+      socket.once("close", () => peers.delete(socket))
+      socket.on("error", () => {})
+      let buffer = Buffer.alloc(0)
+      let greeted = false
+      const read = (chunk: Buffer) => {
+        buffer = Buffer.concat([buffer, chunk])
+        if (buffer.length > 4096) return socket.destroy()
+        if (!greeted) {
+          if (buffer.length < 2 || buffer.length < 2 + buffer[1]) return
+          if (buffer[0] !== 5 || !buffer.subarray(2, 2 + buffer[1]).includes(0)) return socket.destroy()
+          buffer = buffer.subarray(2 + buffer[1])
+          socket.write(Buffer.from([5, 0]))
+          greeted = true
+        }
+        if (buffer.length < 5) return
+        const type = buffer[3]
+        const length = type === 3 ? buffer[4] : type === 1 ? 4 : type === 4 ? 16 : 0
+        const offset = type === 3 ? 5 : 4
+        if (!length) return socket.destroy()
+        if (buffer.length < offset + length + 2) return
+        const hostname = buffer.subarray(offset, offset + length).toString("utf8")
+        const port = buffer.readUInt16BE(offset + length)
+        destinations.push({ type, hostname, port })
+        socket.removeListener("data", read)
+        if (refuse || type !== 3 || hostname !== "socks-fixture.invalid" || port !== fixture.port) {
+          socket.end(Buffer.from([5, 5, 0, 1, 0, 0, 0, 0, 0, 0]))
+          return
+        }
+        const pending = buffer.subarray(offset + length + 2)
+        const upstream = net.connect(fixture.port as number, "127.0.0.1", () => {
+          socket.write(Buffer.from([5, 0, 0, 1, 127, 0, 0, 1, 0, 0]))
+          if (pending.length) upstream.write(pending)
+          socket.pipe(upstream).pipe(socket)
+        })
+        upstream.on("error", () => socket.destroy())
+        socket.once("close", () => upstream.destroy())
+      }
+      socket.on("data", read)
+    })
+    await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve))
+    const address = proxy.address()
+    if (!address || typeof address === "string") throw new Error("No fixture proxy port")
+    const proxyUrl = `socks5h://127.0.0.1:${address.port}`
+    const destination = `http://socks-fixture.invalid:${fixture.port}/socks-content`
+    const payload = {
+      url: destination,
+      proxy: proxyUrl,
+      cookies: [{ name: "fixture", value: "socks" }],
+      maxTimeout: 15000,
+    }
+    try {
+      for (const route of ["/scrape", "/v1"]) {
+        const response = await post(route, { ...payload, cmd: "request.get" })
+        const result = (await response.json()) as { html?: string; solution?: { response: string } }
+        expect(response.status, JSON.stringify(result)).toBe(200)
+        expect(result.html ?? result.solution?.response).toContain("Verified destination")
+        await ready()
+      }
+      expect((await post("/sessions", { id: "socks-fixture", proxy: proxyUrl })).status).toBe(201)
+      try {
+        const response = await post("/sessions/socks-fixture/scrape", payload)
+        expect(response.status).toBe(200)
+        expect(((await response.json()) as { html: string }).html).toContain("Verified destination")
+      } finally {
+        expect((await fetch(`${origin}/sessions/socks-fixture`, { method: "DELETE" })).status).toBe(200)
+      }
+      expect(destinations.length).toBeGreaterThanOrEqual(3)
+      expect(destinations.every(({ type, hostname }) => type === 3 && hostname === "socks-fixture.invalid")).toBeTrue()
+      expect(socksDestinationRequests).toBeGreaterThanOrEqual(3)
+      refuse = true
+      socksDestinationRequests = 0
+      for (const route of ["/scrape", "/v1"]) {
+        const response = await post(route, {
+          ...payload,
+          url: url("/socks-forbidden"),
+          cmd: "request.get",
+          maxTimeout: 5000,
+        })
+        expect(response.status).not.toBe(200)
+        await ready()
+      }
+      expect(socksDestinationRequests).toBe(0)
+    } finally {
+      for (const peer of peers) peer.destroy()
+      await new Promise<void>((resolve) => proxy.close(() => resolve()))
+    }
+  }, 60000)
 
   test("Akamai automatic cookie reload returns content through native and v1 routes", async () => {
     for (const route of ["/scrape", "/v1"]) {
