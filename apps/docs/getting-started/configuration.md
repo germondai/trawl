@@ -427,7 +427,7 @@ memory limit; configure those in Docker.
 
 **Default:** `2`
 
-Caps Firefox content processes per pooled browser via the `dom.ipc.processCount` Firefox pref. Firefox's default of 8 lets thread count climb when Tier 3 / Tier 4 churn disposable contexts (see #13). The cap bounds the leak at the source without paying the recycle cost. Raise if specific targets fail with empty content (rare).
+Sets Firefox content-process preferences for pooled browsers and the launcher's temporary GPU probe. Content-process prelaunch is disabled by default in both. This is a Firefox preference, not a limit on all OS processes or threads; use Docker CPU and memory limits to bound the container.
 
 ```ini
 BROWSER_MAX_CONTENT_PROCESSES=2   # default content-process preference
@@ -468,9 +468,16 @@ BROWSER_HEADFUL_POOL_SIZE=1   # required for DataDome targets, ~380 MB on first 
 | --------------------------- | -------: | ----------------------------------------------------------------------------------- |
 | `BROWSER_STALL_TIMEOUT_MS`  | `180000` | Grace period after a request's own timeout before its browser checkout is reclaimed |
 | `BROWSER_CLOSE_TIMEOUT_MS`  |  `10000` | Maximum wait for a wedged browser or context to close                               |
-| `BROWSER_LAUNCH_TIMEOUT_MS` |  `90000` | Maximum wait for Camoufox to launch                                                 |
+| `BROWSER_LAUNCH_TIMEOUT_MS` |  `90000` | Maximum wait per Camoufox launch attempt                                            |
 
 These bounds keep an unresponsive Firefox process from permanently consuming a pool slot. The defaults are suitable for most installations.
+
+Each browser's initial launch can be retried once, with a backoff of up to one second.
+After a timeout, the previous attempt must finish closing its browser before another
+launch starts. That cleanup wait is capped at the shorter of the close and launch
+timeouts. If cleanup remains pending or fails, startup fails instead of starting an
+overlapping attempt. Warm startup reports `starting` until a browser is available;
+individual scrape request deadlines are unchanged.
 
 ### `BROWSER_SHUTDOWN_DRAIN_MS`
 

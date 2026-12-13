@@ -39,6 +39,10 @@ adds `CAMOUFOX_GEOIP_AUTO_UPDATE=0`, set by both images so browser restarts keep
 using the bundled data without requiring a network refresh. Managed installations
 also use their verified bundled GeoIP snapshot; repairs and application/runtime
 updates supply the pinned data instead of fetching it during browser startup.
+The patch also forwards content-process preferences to the launcher's temporary
+GPU probe without changing which rendering settings identify a cached GPU reading.
+It marks a failed probe close as `CamoufoxGpuCleanupError` so startup cannot retry
+while that browser may still be running.
 Docker and managed native installations use only the official `camoufox` launcher.
 `packages/browser/browser-catalog.json` owns the recommended version, platform
 assets, sizes, digests and verified security resources. Both Docker image variants

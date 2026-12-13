@@ -130,14 +130,108 @@ describe("BrowserPool recycling", () => {
     expect(pool.getStats().available).toBe(3)
   })
 
-  test("launch timeout diagnoses outbound network and GeoIP availability", async () => {
+  test("launch timeout identifies resource limits and outbound GeoIP checks", async () => {
     const pool = createPool({
       poolSize: 1,
       launchTimeoutMs: 20,
       browserFactory: NEVER,
     })
 
-    await expect(pool.init()).rejects.toThrow("browser launch exceeded 20ms; check outbound network and GeoIP access")
+    await expect(pool.init()).rejects.toThrow(
+      "browser launch exceeded 20ms; check CPU/memory limits, outbound network and GeoIP access",
+    )
+  })
+
+  test("retries a transient initial launch failure once", async () => {
+    const { factory } = makeFactory()
+    let attempts = 0
+    const pool = createPool({
+      poolSize: 1,
+      launchTimeoutMs: 30,
+      browserFactory: async () => {
+        if (++attempts === 1) throw new Error("Temporary launch failure")
+        return factory()
+      },
+    })
+    await pool.init()
+    expect(attempts).toBe(2)
+    expect(pool.getStats().available).toBe(1)
+  })
+
+  test("bounds initial retries and closes browsers published before a sibling failed", async () => {
+    const { factory, browsers, contexts } = makeFactory()
+    const unavailable = new Error("Launch unavailable")
+    let attempts = 0
+    const pool = createPool({
+      poolSize: 2,
+      launchTimeoutMs: 30,
+      browserFactory: async () => {
+        if (++attempts === 1) return factory()
+        throw unavailable
+      },
+    })
+    await expect(pool.init()).rejects.toBe(unavailable)
+    expect(attempts).toBe(3)
+    expect(browsers[0].closed).toBeTrue()
+    expect(contexts[0].closed).toBeTrue()
+    expect(pool.getStats().live).toBe(0)
+  })
+
+  test.each(["settled", "pending", "rejected"])(
+    "startup retries wait for late browser cleanup, state=%s",
+    async (state) => {
+      const { factory, browsers } = makeFactory()
+      let attempts = 0
+      const pool = createPool({
+        poolSize: 1,
+        launchTimeoutMs: 30,
+        closeTimeoutMs: 30,
+        browserFactory: async () => {
+          if (++attempts > 1) {
+            expect(browsers[0].closed).toBeTrue()
+            return factory()
+          }
+          const result = await factory()
+          result.browser.close = async () => {
+            if (state === "pending") return NEVER()
+            if (state === "rejected") throw new Error("Cleanup failed")
+            await Bun.sleep(5)
+            result.browser.closed = true
+          }
+          await Bun.sleep(40)
+          return result
+        },
+      })
+      if (state !== "settled") {
+        await expect(pool.init()).rejects.toThrow("browser launch exceeded 30ms")
+        expect(attempts).toBe(1)
+      } else {
+        await pool.init()
+        expect(attempts).toBe(2)
+        expect(pool.getStats().available).toBe(1)
+      }
+    },
+  )
+
+  test("shutdown prevents an initial launch retry", async () => {
+    const unavailable = new Error("Launch unavailable")
+    let attempts = 0
+    const pool = createPool({
+      poolSize: 1,
+      launchTimeoutMs: 30,
+      browserFactory: async () => {
+        attempts++
+        throw unavailable
+      },
+    })
+    const outcome = pool.init().then(
+      () => undefined,
+      (error) => error,
+    )
+    await waitFor(() => attempts === 1)
+    await pool.shutdown()
+    expect(await outcome).toBe(unavailable)
+    expect(attempts).toBe(1)
   })
 
   test("restarts the browser after the temporary context threshold", async () => {
@@ -616,6 +710,90 @@ describe("BrowserPool wedge recovery", () => {
 })
 
 describe("Firefox launch preferences", () => {
+  test("does not retry after the GPU probe fails to close", () => {
+    const script = `
+      import assert from "node:assert/strict"
+      import { mock } from "bun:test"
+      import { firefox } from "playwright-core"
+      delete process.env.TRAWL_CAMOUFOX_CACHE_SEED_DIR
+      let launches = 0
+      firefox.launch = async () => {
+        launches++
+        return {
+          newPage: async () => ({ evaluate: async () => null }),
+          close: async () => { throw new Error("GPU probe cleanup failed") },
+        }
+      }
+      const { hostGpu } = await import("camoufox/dist/host_rendering.js")
+      mock.module("camoufox", () => ({ INSTALL_DIR: "/fixture/cache", Camoufox: async () => {
+        await hostGpu("/fixture/browser", true, {}, {})
+        throw new Error("Unexpected completed GPU probe")
+      } }))
+      const { BrowserPool } = await import("../src/pool.ts")
+      const pool = new BrowserPool({ poolSize: 1, launchTimeoutMs: 30, closeTimeoutMs: 5 })
+      try {
+        await assert.rejects(() => pool.init(), /GPU probe cleanup failed/)
+        assert.equal(launches, 1, "A failed GPU cleanup must not start another browser")
+      } finally { await pool.shutdown() }
+    `
+    const result = Bun.spawnSync({ cmd: [process.execPath, "-e", script], cwd: import.meta.dir })
+    expect(result.exitCode, result.stderr.toString()).toBe(0)
+  })
+
+  test("does not retry while cleanup of a failed initial context is still pending", () => {
+    const script = `
+      import assert from "node:assert/strict"
+      import { mock } from "bun:test"
+      delete process.env.TRAWL_CAMOUFOX_CACHE_SEED_DIR
+      let launches = 0
+      mock.module("camoufox", () => ({ INSTALL_DIR: "/fixture/cache", Camoufox: async () => {
+        launches++
+        return {
+          newContext: async () => { throw new Error("Context creation failed") },
+          close: () => new Promise(() => {}),
+        }
+      } }))
+      const { BrowserPool } = await import("../src/pool.ts")
+      const pool = new BrowserPool({ poolSize: 1, launchTimeoutMs: 30, closeTimeoutMs: 5 })
+      try {
+        await assert.rejects(() => pool.init(), /Context creation failed/)
+        assert.equal(launches, 1)
+      } finally { await pool.shutdown() }
+    `
+    const result = Bun.spawnSync({ cmd: [process.execPath, "-e", script], cwd: import.meta.dir })
+    expect(result.exitCode, result.stderr.toString()).toBe(0)
+  })
+
+  test("applies process limits to the GPU probe without changing its rendering identity", () => {
+    const script = `
+      import assert from "node:assert/strict"
+      import { firefox } from "playwright-core"
+      let options, launches = 0, closes = 0
+      firefox.launch = async (input) => {
+        options = input
+        launches++
+        return { newPage: async () => ({ evaluate: async () => null }), close: async () => { closes++ } }
+      }
+      const { hostGpu } = await import("camoufox/dist/host_rendering.js")
+      const limits = {
+        "dom.ipc.processCount": 2,
+        "dom.ipc.contentProcessCount": 2,
+        "dom.ipc.processPrelaunch": false,
+      }
+      const prefs = { ...limits, "gfx.webrender.all": true, "general.useragent.override": "fixture-agent" }
+      assert.equal(await hostGpu("/fixture/browser", true, {}, prefs), null)
+      for (const [key, value] of Object.entries(limits)) assert.equal(options.firefoxUserPrefs[key], value, key)
+      assert.equal(options.firefoxUserPrefs["gfx.webrender.all"], true)
+      assert.equal(options.firefoxUserPrefs["webgl.force-enabled"], true)
+      assert.equal(options.firefoxUserPrefs["general.useragent.override"], undefined)
+      assert.equal(closes, 1)
+      await hostGpu("/fixture/browser", true, {}, { ...prefs, "dom.ipc.processCount": 1 })
+      assert.equal(launches, 1, "Process limits must not invalidate a cached GPU reading")
+    `
+    const result = Bun.spawnSync({ cmd: [process.execPath, "-e", script], cwd: import.meta.dir })
+    expect(result.exitCode, result.stderr.toString()).toBe(0)
+  })
+
   test.each([
     { automatic: "0", present: true, downloads: 0 },
     { automatic: "0", present: false, downloads: 1 },

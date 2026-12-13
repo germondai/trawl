@@ -11,3 +11,38 @@ index 1565a4ab0b0902cfc880f783b9971004f2036ae0..be17b821c65cd599b2ae7953ca79583b
          await geoipDeps.downloadMmdb(geoipDb);
      }
      const paths = config.paths;
+diff --git a/dist/host_rendering.js b/dist/host_rendering.js
+--- a/dist/host_rendering.js
++++ b/dist/host_rendering.js
+@@ -90,7 +90,15 @@
+     const key = JSON.stringify([executablePath, headless, hostEnv, hostPrefs]);
+     let gpu = probes.get(key);
+     if (!gpu) {
+-        gpu = readGpu(executablePath, headless, Object.fromEntries(hostEnv), Object.fromEntries(hostPrefs));
++        const processPrefs = Object.fromEntries([
++            "dom.ipc.processCount",
++            "dom.ipc.contentProcessCount",
++            "dom.ipc.processPrelaunch",
++        ].filter((key) => key in prefs).map((key) => [key, prefs[key]]));
++        gpu = readGpu(executablePath, headless, Object.fromEntries(hostEnv), {
++            ...Object.fromEntries(hostPrefs),
++            ...processPrefs,
++        });
+         // Remember a reading, not a failure: the next launch tries again.
+         gpu.catch(() => probes.delete(key));
+         probes.set(key, gpu);
+@@ -120,7 +128,13 @@
+         });
+     }
+     finally {
+-        await browser.close();
++        try {
++            await browser.close();
++        } catch (cause) {
++            const error = new Error("GPU probe cleanup failed", { cause });
++            error.name = "CamoufoxGpuCleanupError";
++            throw error;
++        }
+     }
+ }
+ /**
