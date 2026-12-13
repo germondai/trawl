@@ -40,16 +40,12 @@ describe("encodeLegacyCharset", () => {
     expect(new TextDecoder().decode(encode(html, "windows-1251"))).toBe(html)
   })
 
-  test("substitutes unrepresentable characters with numeric character references", () => {
-    // windows-1251 has no Latin accented letters and no astral characters.
-    const decoded = new TextDecoder("windows-1251").decode(encode("Рик 😀 ó", "windows-1251"))
-    expect(decoded).toBe("Рик &#x1f600; &#xf3;")
+  test("declines unrepresentable characters instead of changing document content", () => {
+    expect(encodeLegacyCharset("Рик 😀 ó", "windows-1251")).toBeUndefined()
   })
 
-  test("substitutes the replacement character instead of guessing a byte", () => {
-    // No windows-1251 byte decodes to U+FFFD, so it cannot map back to a byte.
-    const ref = new TextEncoder().encode("&#xfffd;")
-    expect(encode("Рик�", "windows-1251")).toEqual(Uint8Array.from([0xd0, 0xe8, 0xea, ...ref]))
+  test("declines the replacement character instead of guessing a byte", () => {
+    expect(encodeLegacyCharset("Рик�", "windows-1251")).toBeUndefined()
   })
 
   test("returns undefined for utf-8", () => {

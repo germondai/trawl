@@ -293,8 +293,9 @@ describe("responseFromScrapeResult with preserveCharset", () => {
     expect(new TextDecoder("windows-1251").decode(response.body)).toBe("Рик")
   })
 
-  test("escapes characters the declared charset cannot represent as numeric references", () => {
-    const html = "<html><body>Рик и Морти 😀</body></html>"
+  test("keeps UTF-8 when legacy encoding would change script and style text", () => {
+    const html =
+      '<html><head><style>p::after {content:"😀"}</style></head><body>Рик и Морти<script>window.label="😀"</script></body></html>'
     const response = responseFromScrapeResult(
       result({
         tier: 3,
@@ -304,12 +305,8 @@ describe("responseFromScrapeResult with preserveCharset", () => {
       }),
       { preserveCharset: true },
     )
-    // The response stays in the declared charset; the unrepresentable emoji
-    // becomes a numeric character reference, which HTML clients decode.
-    expect(response.contentType).toBe("text/html; charset=windows-1251")
-    expect(new TextDecoder("windows-1251").decode(response.body)).toBe(
-      "<html><body>Рик и Морти &#x1f600;</body></html>",
-    )
+    expect(response.contentType).toBe("text/html; charset=utf-8")
+    expect(response.body.toString("utf8")).toBe(html)
   })
 
   test("falls back to UTF-8 when the content type declares no charset", () => {

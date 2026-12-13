@@ -73,21 +73,14 @@ export function responseFromScrapeResult(
 
   if (useRenderedHtml && options.preserveCharset) {
     const charset = responseCharset(upstreamContentType)
-    // A UTF-8 BOM on the wire decodes independently of the declared charset;
-    // re-encoding such pages back into the declared charset can mislabel them.
-    // This is rare for the legacy-encoded indexers this option targets and no
-    // worse than the default UTF-8 policy for those clients, so the BOM is not
-    // special-cased.
     const encoded = charset === undefined ? undefined : encodeLegacyCharset(result.html, charset)
     if (encoded !== undefined) {
-      // The rendered DOM re-encoded into the declared charset. Keep the
-      // upstream Content-Type so the header, the HTML charset metadata and
-      // request-side encodings (e.g. Prowlarr's Request.Encoding) all agree.
+      // Only a lossless conversion may retain the upstream charset declaration.
       contentType = upstreamContentType
       body = Buffer.from(encoded)
     }
     // Otherwise keep the UTF-8 serialization: no declared charset, an
-    // unsupported charset, or a multi-byte charset we cannot re-encode to.
+    // unsupported charset, a multi-byte charset, or unrepresentable characters.
   }
 
   const headers: Record<string, string> = {}

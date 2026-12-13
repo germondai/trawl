@@ -4,15 +4,17 @@ import { mkdtempSync, rmSync } from "node:fs"
 import net from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { PassThrough } from "node:stream"
+import { gzipSync } from "node:zlib"
 import type { BrowserHandle } from "@trawl/browser"
 import { MemorySessionCache } from "@trawl/browser"
-import { type OrchestratorDeps, ProxyPool } from "@trawl/tiers"
+import { encodeLegacyCharset, type OrchestratorDeps, ProxyPool } from "@trawl/tiers"
 import type { TierResult } from "@trawl/types"
 import { Elysia } from "elysia"
 import { parseHTML } from "linkedom"
 import { launchAnubisBrowser } from "../../../packages/browser/tests/helpers/anubisBrowser"
 import { MetricsStore } from "./metrics"
-import { shutdownMitmProxy, startMitmProxy } from "./proxy/server"
+import { serveViaScrape, shutdownMitmProxy, startMitmProxy } from "./proxy/server"
 import { scrapeRoute } from "./routes/scrape"
 import { v1Route } from "./routes/v1"
 
@@ -87,6 +89,18 @@ describe.skipIf(process.env.TRAWL_PROXY_SESSION_TESTS !== "1")("Camoufox proxy s
       port: 0,
       async fetch(request) {
         const path = new URL(request.url).pathname
+        if (path.startsWith("/legacy-charset")) {
+          const html = `<html><head><title>Owned legacy fixture</title></head><body><h1>Рик и Морти</h1><p>${"Полное содержимое. ".repeat(30)}</p>${path.endsWith("emoji") ? '<script>document.querySelector("h1").textContent += "\\u{1f600}"</script>' : ""}</body></html>`
+          const body = encodeLegacyCharset(html, "windows-1251")
+          if (!body) throw new Error("Legacy fixture is not representable")
+          return new Response(gzipSync(Buffer.from(body)), {
+            headers: {
+              "content-type": "text/html; charset=windows-1251",
+              "content-encoding": "gzip",
+              etag: '"upstream-fixture"',
+            },
+          })
+        }
         const proxied = request.headers.get("x-owned-proxy") === "yes"
         const cookie = request.headers.get("cookie") ?? ""
         requests.push({ path, proxy: proxied, cookie, agent: request.headers.get("user-agent") ?? "" })
@@ -159,6 +173,59 @@ describe.skipIf(process.env.TRAWL_PROXY_SESSION_TESTS !== "1")("Camoufox proxy s
     cache.close()
     metrics.close()
   })
+
+  test("legacy charset policy preserves real browser content and HTTP framing", async () => {
+    for (const [preserveCharset, emoji] of [
+      [false, false],
+      [true, false],
+      [true, true],
+    ]) {
+      const stream = new PassThrough()
+      const chunks: Buffer[] = []
+      stream.on("data", (chunk: Buffer) => chunks.push(chunk))
+      try {
+        await serveViaScrape(
+          stream as unknown as net.Socket,
+          `http://127.0.0.1:${origin.port}/legacy-charset${emoji ? "-emoji" : ""}`,
+          "GET",
+          {},
+          undefined,
+          {
+            port: 8192,
+            host: "127.0.0.1",
+            caDir: "",
+            maxTier: 3,
+            maxTimeout: 15000,
+            preserveCharset,
+            deps: { ...deps, minTier: 3, proxyPool: undefined, loadSession: async () => undefined },
+          },
+        )
+        const raw = Buffer.concat(chunks)
+        const boundary = raw.indexOf("\r\n\r\n")
+        expect(boundary).toBeGreaterThan(0)
+        const headers = raw.subarray(0, boundary).toString("latin1").toLowerCase()
+        const body = raw.subarray(boundary + 4)
+        const charset = preserveCharset && !emoji ? "windows-1251" : "utf-8"
+        expect(headers).toContain("http/1.1 200 ok")
+        expect(headers).toContain(`content-type: text/html; charset=${charset}`)
+        expect(headers.split("\r\n").find((line) => line.startsWith("content-length:"))).toBe(
+          `content-length: ${body.length}`,
+        )
+        expect(headers).not.toContain("etag:")
+        expect(headers).not.toContain("content-encoding:")
+        const html = new TextDecoder(charset).decode(body)
+        expect(parseHTML(html).document.querySelector("h1")?.textContent).toBe(`Рик и Морти${emoji ? "😀" : ""}`)
+        if (!preserveCharset) {
+          expect(
+            parseHTML(new TextDecoder("windows-1251").decode(body)).document.querySelector("h1")?.textContent,
+          ).not.toBe("Рик и Морти")
+        }
+      } finally {
+        stream.destroy()
+      }
+      expect(browser.contexts()).toHaveLength(1)
+    }
+  }, 60000)
 
   test.each(["/scrape", "/v1"])(
     "reuses the winning proxy and cookies across %s and the other API",

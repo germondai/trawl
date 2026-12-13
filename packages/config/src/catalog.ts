@@ -949,8 +949,7 @@ export const settings: readonly Setting[] = [
     name: "MITM_PRESERVE_CHARSET",
     default: "false",
     kind: "boolean",
-    description:
-      "Re-encode browser-rendered HTML into the charset the upstream response declares (single-byte encodings such as windows-1251) instead of UTF-8, for clients that decode with the indexer's own encoding.",
+    description: "Use the declared single-byte HTML charset when every character can be encoded. Otherwise keep UTF-8.",
     group: "mitm",
     restart: true,
   },

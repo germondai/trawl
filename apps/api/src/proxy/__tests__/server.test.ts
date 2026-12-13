@@ -158,9 +158,7 @@ describe("writeResponseFromBuffer - Set-Cookie newline folding", () => {
 })
 
 describe("serveViaScrape legacy charset policy", () => {
-  // Controlled local fixture: a windows-1251 upstream whose solved page the
-  // browser tier renders as Unicode. Prowlarr decodes responses with the
-  // indexer's request encoding (windows-1251) before the response Content-Type.
+  // Mock browser responses isolate byte framing from real-browser gzip integration.
   const encode1251 = (text: string): Uint8Array => {
     const encoded = encodeLegacyCharset(text, "windows-1251")
     if (!encoded) throw new Error("windows-1251 should be encodable")
@@ -216,16 +214,6 @@ describe("serveViaScrape legacy charset policy", () => {
   test("serves browser-rendered windows-1251 HTML as UTF-8 by default and mismatches request-side decoding", async () => {
     const html = `<html><body><h1>Рик и Морти</h1><p>${"Результаты поиска. ".repeat(5)}</p></body></html>`
     const upstreamBody = encode1251(html)
-    const upstream = Bun.serve({
-      port: 0,
-      fetch: () =>
-        new Response(new Uint8Array(upstreamBody), {
-          headers: {
-            "content-type": "text/html; charset=windows-1251",
-            "content-length": String(upstreamBody.length),
-          },
-        }),
-    })
     const stream = new PassThrough()
     const chunks: Buffer[] = []
     stream.on("data", (chunk: Buffer) => chunks.push(chunk))
@@ -252,7 +240,6 @@ describe("serveViaScrape legacy charset policy", () => {
       expect(new TextDecoder("windows-1251").decode(body)).not.toBe(html)
       expect(new TextDecoder("windows-1251").decode(body)).toContain("РµР·СѓР»СЊС‚Р°С‚С‹")
     } finally {
-      upstream.stop(true)
       stream.destroy()
     }
   })
@@ -260,18 +247,6 @@ describe("serveViaScrape legacy charset policy", () => {
   test("serves browser-rendered windows-1251 HTML re-encoded to the declared charset with preserveCharset", async () => {
     const html = `<html><body><h1>Рик и Морти</h1><p>${"Результаты поиска. ".repeat(5)}</p></body></html>`
     const upstreamBody = encode1251(html)
-    const upstream = Bun.serve({
-      port: 0,
-      fetch: () =>
-        new Response(gzipSync(new Uint8Array(upstreamBody)), {
-          headers: {
-            "content-type": "text/html; charset=windows-1251",
-            "content-encoding": "gzip",
-            "content-length": "999",
-            etag: '"wire-validator"',
-          },
-        }),
-    })
     const stream = new PassThrough()
     const chunks: Buffer[] = []
     stream.on("data", (chunk: Buffer) => chunks.push(chunk))
@@ -283,7 +258,12 @@ describe("serveViaScrape legacy charset policy", () => {
         maxTier: 2,
         maxTimeout: 2000,
         preserveCharset: true,
-        deps: mockSolvedDeps(upstreamBody, { "content-type": "text/html; charset=windows-1251" }),
+        deps: mockSolvedDeps(upstreamBody, {
+          "content-type": "text/html; charset=windows-1251",
+          "content-encoding": "gzip",
+          "content-length": "999",
+          etag: '"wire-validator"',
+        }),
       })
       const raw = Buffer.concat(chunks)
       const boundary = raw.indexOf("\r\n\r\n")
@@ -299,7 +279,6 @@ describe("serveViaScrape legacy charset policy", () => {
       expect(head).not.toContain("etag:")
       expect(head).toContain(`content-length: ${body.length}`)
     } finally {
-      upstream.stop(true)
       stream.destroy()
     }
   })
