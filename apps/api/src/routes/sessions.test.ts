@@ -119,10 +119,27 @@ function app(runScrape?: typeof scrape) {
       return { status: response.status, body: await response.json() }
     },
     metrics,
+    sessions,
     contextCount: () => contextCount,
     actions,
   }
 }
+
+test("native and FlareSolverr sessions normalize SOCKS5 hostname proxy URLs", async () => {
+  const { send, sessions } = app()
+  expect(await send("/sessions", { id: "socks-native", proxy: "SOCKS5H://proxy.example:1080" })).toMatchObject({
+    status: 201,
+  })
+  expect(sessions.options("socks-native").proxy).toBe("socks5://proxy.example:1080")
+  expect(
+    await send("/v1", {
+      cmd: "sessions.create",
+      session: "socks-compat",
+      proxy: { url: "socks5h://[::1]:1080", username: "fixture-user", password: "p@ss" },
+    }),
+  ).toMatchObject({ status: 200, body: { session: "socks-compat" } })
+  expect(sessions.options("socks-compat").proxy).toBe("socks5://fixture-user:p%40ss@[::1]:1080")
+})
 
 test("native and FlareSolverr lifecycle commands share sessions without adding scrape metrics", async () => {
   const { send, metrics } = app()

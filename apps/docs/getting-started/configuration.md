@@ -1001,10 +1001,10 @@ PROXY_URL=http://user:pass@dc-proxy.example.com:8080
 PROXY_URL=socks5://dc-proxy.example.com:1080
 ```
 
-SOCKS5 destination hostnames are resolved by the proxy rather than the TRAWL host. This avoids
-local DNS leaks and allows the proxy resolver to reach domains blocked or poisoned by the local
-network. Use the standard `socks5://` form shown above; `socks5h://` is a curl-specific spelling and
-is not accepted by the browser API.
+SOCKS5 destination hostnames are resolved by the proxy rather than the TRAWL host.
+TRAWL also accepts `socks5h://` as an alias for `socks5://`, including uppercase
+spellings. The alias works in proxy lists, per-request overrides and browser sessions;
+both forms retain proxy-side DNS resolution.
 
 HTTP credentials can be embedded in the URL. For multiple endpoints, use a comma-separated list:
 

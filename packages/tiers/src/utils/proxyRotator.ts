@@ -18,20 +18,21 @@ const COOLDOWN_MS = 5 * 60 * 1000 // 5 minutes - matches the plan's "time-boxed 
 // Returns undefined for null/undefined/empty/non-string-non-object inputs.
 // Credentials (if present in the object form) are URL-encoded and embedded into the URL
 // so downstream code keeps treating proxy as a single string.
-export function normalizeProxy(input?: unknown) {
+export function normalizeProxy(input?: unknown): string | undefined {
   if (input == null) return
   if (typeof input === "string") {
     const trimmed = input.trim()
-    return trimmed ? trimmed : undefined
+    return trimmed ? trimmed.replace(/^socks5h:\/\//i, "socks5://") : undefined
   }
   if (typeof input === "object" && input) {
     const endpoint = input as Record<string, unknown>
-    const server =
+    const server = normalizeProxy(
       typeof endpoint.url === "string"
         ? endpoint.url
         : typeof endpoint.server === "string"
           ? endpoint.server
-          : undefined
+          : undefined,
+    )
     if (!server) return
     const user = typeof endpoint.username === "string" && endpoint.username.length > 0 ? endpoint.username : undefined
     const pass = typeof endpoint.password === "string" && endpoint.password.length > 0 ? endpoint.password : undefined
@@ -59,7 +60,10 @@ export class ProxyPool {
   private selection: ProxySelection
 
   constructor(urls: string[], selection: ProxySelection = "failover") {
-    this.proxies = urls.filter(Boolean).map((url) => ({ url, id: proxyIdentity(url), badUntil: 0 }))
+    this.proxies = urls
+      .map(normalizeProxy)
+      .filter((url) => url !== undefined)
+      .map((url) => ({ url, id: proxyIdentity(url), badUntil: 0 }))
     this.selection = selection
   }
 

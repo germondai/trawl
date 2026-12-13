@@ -123,6 +123,18 @@ describe("ProxyPool", () => {
       expect(pool?.size).toBe(2)
     })
 
+    test("normalizes SOCKS5 hostname schemes from env and file lists", () => {
+      tmpDir = mkdtempSync(join(tmpdir(), "trawl-proxy-test-"))
+      const file = join(tmpDir, "proxies.txt")
+      writeFileSync(file, "# owned fixture\nSOCKS5H://[::1]:1080\n")
+      const pool = ProxyPool.fromEnv("socks5h://proxy.example:1080, http://proxy.example:8080", file)
+      expect([pool?.next(), pool?.next(), pool?.next()]).toEqual([
+        "socks5://proxy.example:1080",
+        "http://proxy.example:8080",
+        "socks5://[::1]:1080",
+      ])
+    })
+
     test("applies the configured selection policy", () => {
       const pool = ProxyPool.fromEnv("http://p1:8080,http://p2:8080", undefined, "roundrobin")
       expect([pool?.next("example.com"), pool?.next("example.com")]).toEqual(["http://p1:8080", "http://p2:8080"])
