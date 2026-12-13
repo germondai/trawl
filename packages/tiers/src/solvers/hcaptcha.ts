@@ -232,6 +232,7 @@ Hints for common puzzles:
 - "piece in the missing spot" or "complete the image": drag the loose piece onto the hole of the same shape.
 - "drag the correct item into the empty space": several candidate items are offered but only ONE fits the pattern. Return exactly one move, from that item to the empty space; never move the others.
 - "shape/object that is different": click the centre of the single odd one out.
+- "find/select the item related to/used in ...": cartoon stickers of everyday objects with faces, arms and legs sit on a photo, and some fade in and out. Identify each sticker carefully before choosing: a grey or silver body with a round ring or loop on top is a whistle (sports); a white oval head with strings and a handle is a racket (sports). Click the centre of the one sticker that matches the instruction.
 Reply with ONLY one JSON object, no prose, in one of these shapes:
 {"type":"click","points":[{"x":0,"y":0}]} - click exactly the spots the instruction asks for, one point per required click
 {"type":"drag","moves":[{"from":{"x":0,"y":0},"to":{"x":0,"y":0}}]} - drag each movable piece from its center to where its center belongs
