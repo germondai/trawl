@@ -709,6 +709,109 @@ describe("BrowserPool wedge recovery", () => {
   })
 })
 
+describe("Bundled cache preparation", () => {
+  const runFixture = (scenario: string) => {
+    const script = `
+      import assert from "node:assert/strict"
+      import { mock } from "bun:test"
+      const fs = await import("node:fs/promises")
+      let copies = 0, launches = 0, live = 0, prepared = false
+      let prepare = async () => { await Bun.sleep(160); prepared = true }
+      let launch = () => Bun.sleep(160)
+      process.env.TRAWL_CAMOUFOX_CACHE_SEED_DIR = "/fixture/seed"
+      delete process.env.TRAWL_MANAGED_INSTANCE
+      mock.module("node:fs/promises", () => ({ ...fs, cp: (...args) => { copies++; return prepare(...args) } }))
+      mock.module("camoufox", () => ({ INSTALL_DIR: "/fixture/cache", Camoufox: async () => {
+        assert.equal(prepared, true, "Firefox must wait for cache preparation")
+        launches++
+        await launch()
+        live++
+        let closed = false
+        return {
+          newContext: async () => ({ pages: () => [], addInitScript: async () => {}, close: async () => {} }),
+          isConnected: () => !closed,
+          close: async () => { if (!closed) live--; closed = true },
+        }
+      } }))
+      const { BrowserPool } = await import("../src/pool.ts")
+      const pools = []
+      const create = (options = {}) => {
+        const pool = new BrowserPool({ poolSize: 1, launchTimeoutMs: 250, acquireTimeoutMs: 1000, closeTimeoutMs: 10, ...options })
+        pools.push(pool)
+        return pool
+      }
+      try { ${scenario} }
+      finally { await Promise.all(pools.map(pool => pool.shutdown())) }
+      assert.equal(live, 0, "The fixture must close every launched browser")
+    `
+    const result = Bun.spawnSync({ cmd: [process.execPath, "-e", script], cwd: import.meta.dir })
+    expect(result.exitCode, result.stderr.toString()).toBe(0)
+  }
+
+  test.each([false, true])("gives cache preparation its own launch budget, coldBoot=%s", (coldBoot) => {
+    runFixture(`
+      const pool = create({ coldBoot: ${coldBoot} })
+      await pool.init()
+      ${coldBoot ? 'assert.equal(copies, 0); const handle = await pool.acquire("example.com"); pool.release(handle.id, handle.lease)' : ""}
+      assert.equal(copies, 1)
+      assert.equal(launches, 1)
+      assert.equal(pool.getStats().available, 1)
+    `)
+  })
+
+  test("bounds shared preparation and never launches after it finishes late", () => {
+    runFixture(`
+      let finish
+      prepare = () => new Promise(resolve => { finish = () => { prepared = true; resolve() } })
+      const pools = [create({ launchTimeoutMs: 40 }), create({ launchTimeoutMs: 40, virtualDisplay: true })]
+      await Promise.all(pools.map(pool => assert.rejects(() => pool.init(), /browser cache preparation exceeded 40ms/)))
+      assert.equal(copies, 1, "A timeout must not start another cache copy")
+      assert.equal(launches, 0)
+      finish()
+      await Bun.sleep(20)
+      assert.equal(launches, 0, "Late preparation must not start Firefox")
+    `)
+  })
+
+  test("still bounds a browser launch after preparation completes", () => {
+    runFixture(`
+      prepare = async () => { await Bun.sleep(20); prepared = true }
+      launch = () => new Promise(() => {})
+      await assert.rejects(() => create({ launchTimeoutMs: 40 }).init(), /browser launch exceeded 40ms/)
+      assert.equal(copies, 1)
+      assert.equal(launches, 1, "A pending browser launch must not overlap a retry")
+    `)
+  })
+
+  test("reports preparation failures with their cause before launching", () => {
+    runFixture(`
+      const failure = new Error("fixture cache permission denied")
+      prepare = async () => { throw failure }
+      await assert.rejects(() => create().init(), error => {
+        assert.match(error.message, /browser cache preparation failed/)
+        assert.equal(error.cause, failure)
+        return true
+      })
+      assert.equal(copies, 1)
+      assert.equal(launches, 0)
+    `)
+  })
+
+  test("shutdown during preparation prevents a later browser launch", () => {
+    runFixture(`
+      let finish
+      prepare = () => new Promise(resolve => { finish = () => { prepared = true; resolve() } })
+      const pool = create()
+      const outcome = pool.init().then(() => null, error => error)
+      while (!finish) await Bun.sleep(1)
+      await pool.shutdown()
+      finish()
+      assert.match((await outcome).message, /shutting down/)
+      assert.equal(launches, 0)
+    `)
+  })
+})
+
 describe("Firefox launch preferences", () => {
   test("does not retry after the GPU probe fails to close", () => {
     const script = `

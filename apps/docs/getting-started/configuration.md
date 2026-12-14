@@ -468,9 +468,15 @@ BROWSER_HEADFUL_POOL_SIZE=1   # required for DataDome targets, ~380 MB on first 
 | --------------------------- | -------: | ----------------------------------------------------------------------------------- |
 | `BROWSER_STALL_TIMEOUT_MS`  | `180000` | Grace period after a request's own timeout before its browser checkout is reclaimed |
 | `BROWSER_CLOSE_TIMEOUT_MS`  |  `10000` | Maximum wait for a wedged browser or context to close                               |
-| `BROWSER_LAUNCH_TIMEOUT_MS` |  `90000` | Maximum wait per Camoufox launch attempt                                            |
+| `BROWSER_LAUNCH_TIMEOUT_MS` |  `90000` | Maximum wait for bundled cache preparation and, separately, each Camoufox launch attempt |
 
 These bounds keep an unresponsive Firefox process from permanently consuming a pool slot. The defaults are suitable for most installations.
+
+Bundled cache preparation runs before the browser launch timer starts. Preparation
+has its own wait limit using `BROWSER_LAUNCH_TIMEOUT_MS`; a slow copy does not consume
+the following launch attempt's budget. A preparation timeout or copy failure reports
+a cache-specific error and stops that attempt before Firefox starts. The cache copy
+is shared between pools, and a timed-out wait does not start another copy.
 
 Each browser's initial launch can be retried once, with a backoff of up to one second.
 After a timeout, the previous attempt must finish closing its browser before another
@@ -478,6 +484,10 @@ launch starts. That cleanup wait is capped at the shorter of the close and launc
 timeouts. If cleanup remains pending or fails, startup fails instead of starting an
 overlapping attempt. Warm startup reports `starting` until a browser is available;
 individual scrape request deadlines are unchanged.
+
+Preparation and launch are separate phases, so total startup can exceed
+`BROWSER_LAUNCH_TIMEOUT_MS`. GeoIP lookup, GPU probing and other launcher work remain
+inside the browser launch budget. This separation does not make Firefox launch faster.
 
 ### `BROWSER_SHUTDOWN_DRAIN_MS`
 

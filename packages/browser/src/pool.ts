@@ -77,6 +77,8 @@ class BrowserLaunchFailure extends Error {
   }
 }
 
+class BrowserPreparationFailure extends Error {}
+
 // BrowserHandle now lives in @trawl/types (shared cross-package); re-exported here
 // for backward compat so existing `import type { BrowserHandle } from "@trawl/browser"` keeps working.
 export type { BrowserHandle } from "@trawl/types"
@@ -110,12 +112,33 @@ let initialBrowserLaunch: Promise<void> | undefined
 let browserSetupComplete = false
 let browserCacheReady: Promise<void> | undefined
 
-export function prepareBundledCache(): Promise<void> {
+export async function prepareBundledCache(timeoutMs = LAUNCH_TIMEOUT_MS): Promise<void> {
   const seed = process.env.TRAWL_CAMOUFOX_CACHE_SEED_DIR
-  if (!seed) return Promise.resolve()
-  // Seed the launcher's writable cache from the image without replacing user data.
-  browserCacheReady ??= cp(seed, INSTALL_DIR, { recursive: true, force: false })
-  return browserCacheReady
+  if (!seed) return
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    // Keep an unfinished copy shared even when one caller stops waiting.
+    browserCacheReady ??= cp(seed, INSTALL_DIR, { recursive: true, force: false })
+    await Promise.race([
+      browserCacheReady,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(
+            new BrowserPreparationFailure(
+              `browser cache preparation exceeded ${timeoutMs}ms; check cache storage and permissions`,
+            ),
+          )
+        }, timeoutMs)
+      }),
+    ])
+  } catch (cause) {
+    if (cause instanceof BrowserPreparationFailure) throw cause
+    throw new BrowserPreparationFailure("browser cache preparation failed; check cache storage and permissions", {
+      cause,
+    })
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
 }
 
 export class BrowserPool {
@@ -330,7 +353,6 @@ export class BrowserPool {
   private async launchBrowser(
     fingerprint: (typeof FINGERPRINT_POOL)[number],
   ): Promise<{ browser: Browser; context: BrowserContext }> {
-    await prepareBundledCache()
     // Map our platform token → Camoufox's `os` token.
     const camoufoxOs =
       fingerprint.platform === "Win32" ? "windows" : fingerprint.platform === "MacIntel" ? "macos" : "linux"
@@ -878,7 +900,8 @@ export class BrowserPool {
       try {
         return await this.launchWithin(fingerprint, this.launchTimeoutMs)
       } catch (error) {
-        if (attempt >= INITIAL_LAUNCH_ATTEMPTS || this.shuttingDown) throw error
+        if (attempt >= INITIAL_LAUNCH_ATTEMPTS || this.shuttingDown || error instanceof BrowserPreparationFailure)
+          throw error
         if (error instanceof BrowserLaunchFailure) {
           let cleaned = false
           await settleWithin(
@@ -908,6 +931,7 @@ export class BrowserPool {
     fingerprint: (typeof FINGERPRINT_POOL)[number],
     ms: number,
   ): Promise<{ browser: Browser; context: BrowserContext }> {
+    if (!this.browserFactory) await prepareBundledCache(ms)
     let timedOut = false
     let cleanupSucceeded = true
     // Playwright exposes no way to cancel an in-flight launch, so a timeout here can only
