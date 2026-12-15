@@ -1099,6 +1099,24 @@ comes back `"blocked"`, the endpoint enters a 5-minute cooldown and that request
 the next available proxy before falling through (Tier 3 → Tier 4, or Tier 4 failing outright). The
 two-attempt limit prevents a large list from exhausting the request's `maxTimeout`.
 
+### `RESIDENTIAL_PROXY_RECONNECTS`
+
+**Default:** `0`
+
+Some residential providers expose a single rotating gateway that assigns a new exit IP to each new
+connection. Pool rotation does not help there: with one endpoint, a blocked Tier 4 attempt puts the
+gateway into cooldown and the request fails. Set `RESIDENTIAL_PROXY_RECONNECTS` to retry a blocked
+Tier 4 attempt through the same pooled proxy up to that many extra times before the cooldown
+applies. Each retry opens a fresh browser context, so the gateway assigns a new exit IP. Retries do
+not count toward the two-attempt pool limit and share the request's `maxTimeout`. Credentials that
+pin a sticky session keep the same exit IP, so leave the setting at `0` for them. A per-request
+`proxy` is never retried.
+
+```ini
+RESIDENTIAL_PROXY_URL=http://user:pass@rotating-gateway.example.com:8080
+RESIDENTIAL_PROXY_RECONNECTS=3
+```
+
 ### Per-request override
 
 Both `POST /scrape` and `POST /v1` accept an optional `proxy` field in the request body - when present, it's used directly for that request's Tier 3/4 attempts instead of the configured pool (and isn't retried against other pool proxies on failure, since it's caller-supplied):

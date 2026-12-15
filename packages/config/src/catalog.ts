@@ -887,6 +887,17 @@ export const settings: readonly Setting[] = [
     restart: true,
   },
   {
+    name: "RESIDENTIAL_PROXY_RECONNECTS",
+    default: "0",
+    kind: "integer",
+    description:
+      "Extra final-tier attempts through the same residential proxy after a block, before it enters cooldown. For rotating gateways that assign a new exit IP to each connection; 0 disables.",
+    group: "residential",
+    restart: true,
+    min: 0,
+    max: 2147483647,
+  },
+  {
     name: "MITM_ENABLED",
     default: "false",
     kind: "boolean",

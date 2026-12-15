@@ -2,6 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test"
 import type { BrowserHandle } from "@trawl/browser"
 import type { AcquireOptions, OrchestratorDeps } from "../src/orchestrator"
 import { scrape } from "../src/orchestrator"
+import { ProxyPool } from "../src/utils/proxyRotator"
 import { tier1Transport } from "../src/utils/tier1Transport"
 import { DATADOME_INTERSTITIAL } from "./fixtures/datadome"
 
@@ -240,5 +241,73 @@ describe("headful pool routing", () => {
     })
     expect(result.tier).toBe(4)
     expect(proxies).toEqual(["http://residential.test:8080", "http://residential.test:8080"])
+  })
+
+  test("reconnects a residential proxy after a block until an exit passes", async () => {
+    const proxies: string[] = []
+    const markedBad: string[] = []
+    const deps: OrchestratorDeps = {
+      acquireBrowser: async (_domain, _budget, options) => browserHandle(options?.headful === true),
+      releaseBrowser: () => {},
+      loadSession: async () => undefined,
+      saveSession: async () => {},
+      invalidateSession: async () => {},
+      residentialProxyReconnects: 3,
+      residentialProxyPool: {
+        hasAvailable: () => true,
+        next: () => "http://residential.test:8080",
+        markBad: (url: string) => markedBad.push(url),
+      } as unknown as OrchestratorDeps["residentialProxyPool"],
+    }
+    const result = await scrape({ url: "https://example.test", skipHttp: true }, deps, {
+      tier3: async () => ({ tier: 3, status: "blocked", durationMs: 1, reason: "other-wall" }),
+      tier4: async (_url, _handle, _timeout, proxy) => {
+        proxies.push(proxy)
+        return proxies.length < 3
+          ? { tier: 4, status: "blocked", durationMs: 1, reason: "cloudflare-persistent" }
+          : { tier: 4, status: "success", durationMs: 1, html: "<html>ok</html>", statusCode: 200 }
+      },
+    })
+    expect(result.tier).toBe(4)
+    expect(proxies).toEqual([
+      "http://residential.test:8080",
+      "http://residential.test:8080",
+      "http://residential.test:8080",
+    ])
+    expect(markedBad).toEqual([])
+  })
+
+  test("without reconnects a blocked residential proxy is marked bad and the next one is used", async () => {
+    const picked = ["http://first.test:8080", "http://second.test:8080"]
+    const markedBad: string[] = []
+    const pool = new ProxyPool(picked)
+    const attempts: string[] = []
+    const deps: OrchestratorDeps = {
+      acquireBrowser: async (_domain, _budget, options) => browserHandle(options?.headful === true),
+      releaseBrowser: () => {},
+      loadSession: async () => undefined,
+      saveSession: async () => {},
+      invalidateSession: async () => {},
+      residentialProxyPool: {
+        hasAvailable: () => pool.hasAvailable(),
+        next: (domain?: string) => pool.next(domain),
+        markBad: (url: string) => {
+          markedBad.push(url)
+          pool.markBad(url)
+        },
+      } as unknown as OrchestratorDeps["residentialProxyPool"],
+    }
+    const result = await scrape({ url: "https://example.test", skipHttp: true }, deps, {
+      tier3: async () => ({ tier: 3, status: "blocked", durationMs: 1, reason: "other-wall" }),
+      tier4: async (_url, _handle, _timeout, proxy) => {
+        attempts.push(proxy)
+        return proxy === picked[0]
+          ? { tier: 4, status: "blocked", durationMs: 1, reason: "cloudflare-persistent" }
+          : { tier: 4, status: "success", durationMs: 1, html: "<html>ok</html>", statusCode: 200 }
+      },
+    })
+    expect(result.tier).toBe(4)
+    expect(attempts).toEqual(picked)
+    expect(markedBad).toEqual([picked[0]])
   })
 })
