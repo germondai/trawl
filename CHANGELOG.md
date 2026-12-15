@@ -7,11 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-- Give bundled browser cache preparation a separate bounded wait before the browser launch timer starts. Report preparation failures separately and prevent a late launch after preparation times out or the pool shuts down (#339).
-- Accept `socks5h://` proxy URLs across configured pools, per-request overrides and browser sessions while preserving proxy-side DNS (#341).
-- Apply the pool's Firefox content-process preferences to Camoufox's temporary GPU probe during startup (#339).
-- Retry a failed initial browser launch once after backoff and confirmed cleanup; include CPU and memory limits in launch-timeout diagnostics (#339).
-- Add opt-in `MITM_PRESERVE_CHARSET` for clients with fixed legacy HTML encodings. Preserve a declared single-byte charset only when conversion is lossless; retain UTF-8 otherwise (#330).
+## [2.0.1] - 2026-12-15
+
+### Fixed
+
+- Give bundled browser cache preparation a separate bounded wait before the browser launch timer starts. Report preparation failures separately and prevent a late launch after preparation times out or the pool shuts down (#339, #348).
+- Accept `socks5h://` proxy URLs across configured pools, per-request overrides and browser sessions while preserving proxy-side DNS (#341, #345).
+- Apply the pool's Firefox content-process preferences to Camoufox's temporary GPU probe during startup (#339, #344).
+- Retry a failed initial browser launch once after backoff and confirmed cleanup; include CPU and memory limits in launch-timeout diagnostics (#339, #344).
+- Add opt-in `MITM_PRESERVE_CHARSET` for clients with fixed legacy HTML encodings. Preserve a declared single-byte charset only when conversion is lossless; retain UTF-8 otherwise (#330, #346).
 
 ## [2.0.0] - 2026-12-08
 

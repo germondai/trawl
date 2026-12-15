@@ -1708,7 +1708,7 @@ dependencies = [
 
 [[package]]
 name = "trawl-mobile-runtime"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "axum",
  "base64",

@@ -10,7 +10,7 @@
     },
     "apps/api": {
       "name": "@trawl/api",
-      "version": "2.0.0",
+      "version": "2.0.1",
       "dependencies": {
         "@modelcontextprotocol/sdk": "^1.32.2",
         "@mozilla/readability": "^0.6.0",
@@ -34,7 +34,7 @@
     },
     "apps/desktop": {
       "name": "@trawl/desktop",
-      "version": "2.0.0",
+      "version": "2.0.1",
       "dependencies": {
         "@iconify-json/lucide": "1.2.164",
         "@nuxt/ui": "4.13.1",
@@ -59,14 +59,14 @@
     },
     "apps/docs": {
       "name": "@trawl/docs",
-      "version": "2.0.0",
+      "version": "2.0.1",
       "devDependencies": {
         "vitepress": "^1.6.4",
       },
     },
     "apps/telemetry": {
       "name": "@trawl/telemetry-server",
-      "version": "2.0.0",
+      "version": "2.0.1",
       "dependencies": {
         "@trawl/telemetry": "workspace:*",
       },
@@ -77,7 +77,7 @@
     },
     "apps/web": {
       "name": "@trawl/web",
-      "version": "2.0.0",
+      "version": "2.0.1",
       "devDependencies": {
         "@nuxt/fonts": "^1.2.2",
         "@nuxtjs/color-mode": "^4.2.0",
@@ -90,7 +90,7 @@
     },
     "packages/browser": {
       "name": "@trawl/browser",
-      "version": "2.0.0",
+      "version": "2.0.1",
       "dependencies": {
         "@trawl/types": "workspace:*",
         "camoufox": "0.5.9",
@@ -135,7 +135,7 @@
     },
     "packages/config": {
       "name": "@trawl/config",
-      "version": "2.0.0",
+      "version": "2.0.1",
       "devDependencies": {
         "@types/bun": "^1.4.5",
         "typescript": "^7.0.2",
@@ -143,7 +143,7 @@
     },
     "packages/runtime": {
       "name": "@trawl/runtime",
-      "version": "2.0.0",
+      "version": "2.0.1",
       "dependencies": {
         "@trawl/config": "workspace:*",
         "adm-zip": "^0.6.1",
@@ -161,7 +161,7 @@
     },
     "packages/telemetry": {
       "name": "@trawl/telemetry",
-      "version": "2.0.0",
+      "version": "2.0.1",
       "devDependencies": {
         "@types/bun": "^1.4.5",
         "typescript": "^7.0.2",
@@ -169,7 +169,7 @@
     },
     "packages/tiers": {
       "name": "@trawl/tiers",
-      "version": "2.0.0",
+      "version": "2.0.1",
       "dependencies": {
         "@noble/hashes": "^2.4.0",
         "@trawl/browser": "workspace:*",
@@ -188,7 +188,7 @@
     },
     "packages/types": {
       "name": "@trawl/types",
-      "version": "2.0.0",
+      "version": "2.0.1",
       "devDependencies": {
         "typescript": "^7.0.2",
       },
