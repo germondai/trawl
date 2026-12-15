@@ -224,6 +224,7 @@ export const residentialProxyPool = ProxyPool.fromEnv(
   process.env.RESIDENTIAL_PROXY_LIST_FILE,
   SCRAPE_PROXY_SELECTION,
 )
+export const RESIDENTIAL_PROXY_RECONNECTS = nonNegativeInteger(process.env.RESIDENTIAL_PROXY_RECONNECTS, 0)
 
 // MITM forward-proxy mode
 // Direct HTTP(S) forwarding with browser escalation for supported challenges.

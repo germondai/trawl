@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Add opt-in `RESIDENTIAL_PROXY_RECONNECTS` to retry a blocked Tier 4 attempt through the same rotating residential gateway, which assigns a new exit IP to each connection, before the gateway enters cooldown (#349).
 - Give bundled browser cache preparation a separate bounded wait before the browser launch timer starts. Report preparation failures separately and prevent a late launch after preparation times out or the pool shuts down (#339).
 - Accept `socks5h://` proxy URLs across configured pools, per-request overrides and browser sessions while preserving proxy-side DNS (#341).
 - Apply the pool's Firefox content-process preferences to Camoufox's temporary GPU probe during startup (#339).
