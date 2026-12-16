@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [2.0.1] - 2026-12-16
 
+### Security
+
+- Require `serde_json` 1.0.157 or newer in the native application and mobile runtime to include upstream JSON parsing fixes (RUSTSEC-2026-0649, RUSTSEC-2026-0650, RUSTSEC-2026-0659, #352).
+
 ### Fixed
 
 - Give bundled browser cache preparation a separate bounded wait before the browser launch timer starts. Report preparation failures separately and prevent a late launch after preparation times out or the pool shuts down (#339, #348).
