@@ -390,6 +390,29 @@ export interface SessionTypeRequest {
   maxTimeout?: number
 }
 
+// `frame` is an iframe selector, or a list of them from the outermost frame to the innermost.
+export type SessionHoverRequest = ({ selector: string; text?: never } | { text: string; selector?: never }) & {
+  frame?: string | string[]
+  steps?: number
+  maxTimeout?: number
+}
+
+// With `frame`, x and y count from the innermost frame's content edge; otherwise they are viewport pixels.
+export interface SessionMouseRequest {
+  x: number
+  y: number
+  frame?: string | string[]
+  steps?: number
+  maxTimeout?: number
+}
+
+// Where the pointer rests after hover or mouse, in viewport CSS pixels.
+export interface SessionPointerResponse {
+  status: "ok"
+  x: number
+  y: number
+}
+
 export const CAPTCHA_TYPES = [
   "turnstile",
   "recaptcha",

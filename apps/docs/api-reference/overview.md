@@ -43,6 +43,8 @@ Content-Type: application/json
 | `GET`    | `/sessions/:id/cookies`  | Read the session cookie jar        |
 | `POST`   | `/sessions/:id/click`    | Click on a kept page               |
 | `POST`   | `/sessions/:id/type`     | Type into a field on a kept page   |
+| `POST`   | `/sessions/:id/hover`    | Move the mouse onto an element     |
+| `POST`   | `/sessions/:id/mouse`    | Move the mouse to a point          |
 | `POST`   | `/sessions/:id/solveCaptchas` | Solve CAPTCHAs on a kept page |
 | `DELETE` | `/sessions/:id`          | Close a browser session            |
 

@@ -90,10 +90,14 @@ try {
 The handle represents a remote [browser session](/api-reference/browser-sessions).
 Keep operations within one session sequential. Existing session IDs can be used
 through `trawl.sessions.scrape(id, options)`, `.eval(id, expression)`, `.cookies(id)`,
-`.click(id, target)`, `.type(id, input)`, `.solveCaptchas(id, options)` and `.destroy(id)`.
+`.click(id, target)`, `.type(id, input)`, `.hover(id, target)`, `.mouse(id, point)`,
+`.solveCaptchas(id, options)` and `.destroy(id)`.
 Selectors in these snippets are illustrative; derive them from a page you control.
 Click targets are one selector, exact text, or viewport CSS pixel coordinates.
 Typing clears the field first; both actions resolve without a return value.
+`hover({ selector | text, frame?, steps? })` and `mouse({ x, y, frame?, steps? })` move
+the real mouse along a human-paced path without clicking and resolve to
+`{ status, x, y }`, where the pointer rests in viewport CSS pixels.
 
 `solveCaptchas({ awaitTypes?, maxTimeout? })` returns separate `attempted` and
 `solved` lists. Use it with applications you maintain and provider-supported test
