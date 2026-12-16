@@ -19,6 +19,25 @@ function unusedBrowserDeps(overrides: Partial<OrchestratorDeps> = {}): Orchestra
 }
 
 describe("explicit proxy routing", () => {
+  test("normalizes a per-request SOCKS5 hostname proxy before browser routing", async () => {
+    const handle = {
+      id: 7,
+      lease: 11,
+      fingerprint: { userAgent: "fixture-agent", platform: "Linux x86_64", locale: "en-US", timezone: "UTC" },
+    } as BrowserHandle
+    const result = await scrape(
+      { url: "https://target.example", proxy: "socks5h://proxy.example:1080", maxTier: 3 },
+      unusedBrowserDeps({ acquireBrowser: async () => handle }),
+      {
+        tier3: async (_url, _handle, _ms, proxy) => {
+          expect(proxy).toBe("socks5://proxy.example:1080")
+          return { tier: 3, status: "success", durationMs: 1, html: "<html>Owned fixture</html>", statusCode: 200 }
+        },
+      },
+    )
+    expect(result.proxyUsed).toBeTrue()
+  })
+
   test("routes Tier 1 through an HTTP proxy without reaching the target directly", async () => {
     let targetRequests = 0
     let proxyRequests = 0

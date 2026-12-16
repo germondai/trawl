@@ -245,6 +245,11 @@ export const MITM_MAX_TIER = isTier(configuredMaxTier) ? configuredMaxTier : und
 export const MITM_ALWAYS_SCRAPE = /^(1|true|yes)$/i.test(process.env.MITM_ALWAYS_SCRAPE ?? "")
 // Opt in to scraping fallback for otherwise unrecognized HTTP 429 responses.
 export const MITM_ESCALATE_429 = /^(1|true|yes)$/i.test(process.env.MITM_ESCALATE_429 ?? "")
+// Re-encode browser-rendered HTML into the charset the upstream response
+// declares (single-byte encodings such as windows-1251) instead of UTF-8.
+// Needed by clients that decode with the indexer's own encoding rather than the
+// response Content-Type, e.g. Prowlarr with a windows-1251 indexer (#186, #193).
+export const MITM_PRESERVE_CHARSET = /^(1|true|yes)$/i.test(process.env.MITM_PRESERVE_CHARSET ?? "")
 // Log one line per proxied request (method, url, status, content-type, bytes). Off by
 // default - proxied clients can be chatty. Errors are always logged.
 export const MITM_DEBUG = /^(1|true|yes)$/i.test(process.env.MITM_DEBUG ?? "")

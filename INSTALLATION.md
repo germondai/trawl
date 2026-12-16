@@ -1,20 +1,20 @@
-# Install TRAWL 2.0.0
+# Install TRAWL 2.0.1
 
-Download packages from the official [TRAWL GitHub Releases](https://github.com/germondai/trawl/releases). The packages below belong to `v2.0.0`.
+Download packages from the official [TRAWL GitHub Releases](https://github.com/germondai/trawl/releases). The packages below belong to `v2.0.1`.
 
 ## Choose your package
 
 | System | Architecture | Installer |
 | --- | --- | --- |
-| macOS | Apple Silicon | `TRAWL_2.0.0_darwin-aarch64.dmg` |
-| macOS | Intel | `TRAWL_2.0.0_darwin-x86_64.dmg` |
-| Windows | x64 | `TRAWL_2.0.0_windows-x86_64.exe` |
-| Debian / Ubuntu | AMD64 | `TRAWL_2.0.0_linux-x86_64.deb` |
-| Debian / Ubuntu | ARM64 | `TRAWL_2.0.0_linux-aarch64.deb` |
-| Android | ARM64 | `TRAWL_2.0.0_android-aarch64.apk` |
-| Android | ARMv7 | `TRAWL_2.0.0_android-armv7.apk` |
+| macOS | Apple Silicon | `TRAWL_2.0.1_darwin-aarch64.dmg` |
+| macOS | Intel | `TRAWL_2.0.1_darwin-x86_64.dmg` |
+| Windows | x64 | `TRAWL_2.0.1_windows-x86_64.exe` |
+| Debian / Ubuntu | AMD64 | `TRAWL_2.0.1_linux-x86_64.deb` |
+| Debian / Ubuntu | ARM64 | `TRAWL_2.0.1_linux-aarch64.deb` |
+| Android | ARM64 | `TRAWL_2.0.1_android-aarch64.apk` |
+| Android | ARMv7 | `TRAWL_2.0.1_android-armv7.apk` |
 
-The Windows installer is an x64 build, also exercised under emulation on Windows 11 ARM64. There is no native Windows ARM64 installer in this release. Android requires Android 7.0 / API 24 or newer. This release has no AppImage or native Arch Linux package; other Linux distributions can use the [headless runtime and CLI](apps/docs/getting-started/cli.md) or [Docker](apps/docs/getting-started/quick-start.md).
+The Windows installer is an x64 build. There is no native Windows ARM64 installer in this release. Android requires Android 7.0 / API 24 or newer. This release has no AppImage or native Arch Linux package; other Linux distributions can use the [headless runtime and CLI](apps/docs/getting-started/cli.md) or [Docker](apps/docs/getting-started/quick-start.md).
 
 ## Check the download
 
@@ -23,19 +23,19 @@ Download `SHA256SUMS` from the same official release and compare the selected pa
 macOS shell, for example:
 
 ```sh
-shasum -a 256 ./TRAWL_2.0.0_darwin-aarch64.dmg
+shasum -a 256 ./TRAWL_2.0.1_darwin-aarch64.dmg
 ```
 
 Windows PowerShell:
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\TRAWL_2.0.0_windows-x86_64.exe
+Get-FileHash -Algorithm SHA256 .\TRAWL_2.0.1_windows-x86_64.exe
 ```
 
 Linux shell, for example:
 
 ```sh
-sha256sum ./TRAWL_2.0.0_linux-x86_64.deb
+sha256sum ./TRAWL_2.0.1_linux-x86_64.deb
 ```
 
 Use the filename matching your download. Stop if the checksum differs.
@@ -58,12 +58,12 @@ Install the package matching your CPU, using one of these commands from its down
 
 ```sh
 # AMD64
-sudo apt install ./TRAWL_2.0.0_linux-x86_64.deb
+sudo apt install ./TRAWL_2.0.1_linux-x86_64.deb
 ```
 
 ```sh
 # ARM64
-sudo apt install ./TRAWL_2.0.0_linux-aarch64.deb
+sudo apt install ./TRAWL_2.0.1_linux-aarch64.deb
 ```
 
 Use the same package-manager route for subsequent manual upgrades. Preserve the existing application profile and back it up before updating.

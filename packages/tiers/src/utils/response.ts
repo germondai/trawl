@@ -30,7 +30,7 @@ export const isHtmlContentType = (contentType: string | undefined): boolean => {
 
 const CHARSET_PATTERN = /^\s*charset\s*=\s*(?:"([^"]*)"|'([^']*)'|([^;\s]+))/i
 
-const responseCharset = (contentType: string): string | undefined => {
+export const responseCharset = (contentType: string): string | undefined => {
   const parameters = contentType.match(/(?:[^;"']|"[^"]*"|'[^']*')+/g) ?? []
   for (const parameter of parameters.slice(1)) {
     const charset = CHARSET_PATTERN.exec(parameter)

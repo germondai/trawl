@@ -946,6 +946,14 @@ export const settings: readonly Setting[] = [
     restart: true,
   },
   {
+    name: "MITM_PRESERVE_CHARSET",
+    default: "false",
+    kind: "boolean",
+    description: "Use the declared single-byte HTML charset when every character can be encoded. Otherwise keep UTF-8.",
+    group: "mitm",
+    restart: true,
+  },
+  {
     name: "MITM_DEBUG",
     default: "false",
     kind: "boolean",

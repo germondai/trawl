@@ -427,7 +427,7 @@ memory limit; configure those in Docker.
 
 **Default:** `2`
 
-Caps Firefox content processes per pooled browser via the `dom.ipc.processCount` Firefox pref. Firefox's default of 8 lets thread count climb when Tier 3 / Tier 4 churn disposable contexts (see #13). The cap bounds the leak at the source without paying the recycle cost. Raise if specific targets fail with empty content (rare).
+Sets Firefox content-process preferences for pooled browsers and the launcher's temporary GPU probe. Content-process prelaunch is disabled by default in both. This is a Firefox preference, not a limit on all OS processes or threads; use Docker CPU and memory limits to bound the container.
 
 ```ini
 BROWSER_MAX_CONTENT_PROCESSES=2   # default content-process preference
@@ -468,9 +468,26 @@ BROWSER_HEADFUL_POOL_SIZE=1   # required for DataDome targets, ~380 MB on first 
 | --------------------------- | -------: | ----------------------------------------------------------------------------------- |
 | `BROWSER_STALL_TIMEOUT_MS`  | `180000` | Grace period after a request's own timeout before its browser checkout is reclaimed |
 | `BROWSER_CLOSE_TIMEOUT_MS`  |  `10000` | Maximum wait for a wedged browser or context to close                               |
-| `BROWSER_LAUNCH_TIMEOUT_MS` |  `90000` | Maximum wait for Camoufox to launch                                                 |
+| `BROWSER_LAUNCH_TIMEOUT_MS` |  `90000` | Maximum wait for bundled cache preparation and, separately, each Camoufox launch attempt |
 
 These bounds keep an unresponsive Firefox process from permanently consuming a pool slot. The defaults are suitable for most installations.
+
+Bundled cache preparation runs before the browser launch timer starts. Preparation
+has its own wait limit using `BROWSER_LAUNCH_TIMEOUT_MS`; a slow copy does not consume
+the following launch attempt's budget. A preparation timeout or copy failure reports
+a cache-specific error and stops that attempt before Firefox starts. The cache copy
+is shared between pools, and a timed-out wait does not start another copy.
+
+Each browser's initial launch can be retried once, with a backoff of up to one second.
+After a timeout, the previous attempt must finish closing its browser before another
+launch starts. That cleanup wait is capped at the shorter of the close and launch
+timeouts. If cleanup remains pending or fails, startup fails instead of starting an
+overlapping attempt. Warm startup reports `starting` until a browser is available;
+individual scrape request deadlines are unchanged.
+
+Preparation and launch are separate phases, so total startup can exceed
+`BROWSER_LAUNCH_TIMEOUT_MS`. GeoIP lookup, GPU probing and other launcher work remain
+inside the browser launch budget. This separation does not make Firefox launch faster.
 
 ### `BROWSER_SHUTDOWN_DRAIN_MS`
 
@@ -994,10 +1011,10 @@ PROXY_URL=http://user:pass@dc-proxy.example.com:8080
 PROXY_URL=socks5://dc-proxy.example.com:1080
 ```
 
-SOCKS5 destination hostnames are resolved by the proxy rather than the TRAWL host. This avoids
-local DNS leaks and allows the proxy resolver to reach domains blocked or poisoned by the local
-network. Use the standard `socks5://` form shown above; `socks5h://` is a curl-specific spelling and
-is not accepted by the browser API.
+SOCKS5 destination hostnames are resolved by the proxy rather than the TRAWL host.
+TRAWL also accepts `socks5h://` as an alias for `socks5://`, including uppercase
+spellings. The alias works in proxy lists, per-request overrides and browser sessions;
+both forms retain proxy-side DNS resolution.
 
 HTTP credentials can be embedded in the URL. For multiple endpoints, use a comma-separated list:
 

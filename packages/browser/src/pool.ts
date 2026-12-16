@@ -22,6 +22,8 @@ const CLOSE_TIMEOUT_MS = 10_000
 // `geoip` before handing off to Playwright, which adds network time that Playwright's own
 // launch timeout does not cover. 90s is generous but finite.
 const LAUNCH_TIMEOUT_MS = 90_000
+const INITIAL_LAUNCH_ATTEMPTS = 2
+const INITIAL_LAUNCH_RETRY_DELAY_MS = 1_000
 
 /** Firefox must neither bypass a proxy nor resolve SOCKS destinations through host DNS. */
 export const PROXY_SAFETY_FIREFOX_PREFS = Object.freeze({
@@ -64,6 +66,19 @@ export class PoolExhaustedError extends Error {
   }
 }
 
+class BrowserLaunchFailure extends Error {
+  constructor(
+    message: string,
+    readonly cleanup: Promise<boolean>,
+    cause?: unknown,
+  ) {
+    super(message, cause === undefined ? undefined : { cause })
+    if (cause instanceof Error) this.name = cause.name
+  }
+}
+
+class BrowserPreparationFailure extends Error {}
+
 // BrowserHandle now lives in @trawl/types (shared cross-package); re-exported here
 // for backward compat so existing `import type { BrowserHandle } from "@trawl/browser"` keeps working.
 export type { BrowserHandle } from "@trawl/types"
@@ -97,12 +112,33 @@ let initialBrowserLaunch: Promise<void> | undefined
 let browserSetupComplete = false
 let browserCacheReady: Promise<void> | undefined
 
-export function prepareBundledCache(): Promise<void> {
+export async function prepareBundledCache(timeoutMs = LAUNCH_TIMEOUT_MS): Promise<void> {
   const seed = process.env.TRAWL_CAMOUFOX_CACHE_SEED_DIR
-  if (!seed) return Promise.resolve()
-  // Seed the launcher's writable cache from the image without replacing user data.
-  browserCacheReady ??= cp(seed, INSTALL_DIR, { recursive: true, force: false })
-  return browserCacheReady
+  if (!seed) return
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    // Keep an unfinished copy shared even when one caller stops waiting.
+    browserCacheReady ??= cp(seed, INSTALL_DIR, { recursive: true, force: false })
+    await Promise.race([
+      browserCacheReady,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(
+            new BrowserPreparationFailure(
+              `browser cache preparation exceeded ${timeoutMs}ms; check cache storage and permissions`,
+            ),
+          )
+        }, timeoutMs)
+      }),
+    ])
+  } catch (cause) {
+    if (cause instanceof BrowserPreparationFailure) throw cause
+    throw new BrowserPreparationFailure("browser cache preparation failed; check cache storage and permissions", {
+      cause,
+    })
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
 }
 
 export class BrowserPool {
@@ -271,7 +307,7 @@ export class BrowserPool {
       // forever with the HTTP listener already up, so the pod never becomes ready and
       // never fails either. Throwing lets the startup probe restart the container.
       const launchStartedAt = performance.now()
-      const { browser, context } = await this.launchWithin(fingerprint, this.launchTimeoutMs)
+      const { browser, context } = await this.launchInitial(fingerprint)
       const entry: PoolEntry = {
         id: i,
         busy: false,
@@ -317,7 +353,6 @@ export class BrowserPool {
   private async launchBrowser(
     fingerprint: (typeof FINGERPRINT_POOL)[number],
   ): Promise<{ browser: Browser; context: BrowserContext }> {
-    await prepareBundledCache()
     // Map our platform token → Camoufox's `os` token.
     const camoufoxOs =
       fingerprint.platform === "Win32" ? "windows" : fingerprint.platform === "MacIntel" ? "macos" : "linux"
@@ -422,6 +457,10 @@ export class BrowserPool {
         ...PROXY_SAFETY_FIREFOX_PREFS,
       },
     }).catch((error: unknown) => {
+      // The vendor patch marks failed probe cleanup so retry cannot orphan another Firefox.
+      if (error instanceof Error && error.name === "CamoufoxGpuCleanupError") {
+        throw new BrowserLaunchFailure(error.message, Promise.resolve(false), error)
+      }
       if (!this.geoipIp && error instanceof Error && error.message.startsWith("Failed to get IP address:")) {
         throw new Error(
           "Browser GeoIP lookup failed; check outbound HTTPS/DNS access or set BROWSER_GEOIP_IP to this container's actual public egress IP",
@@ -435,7 +474,20 @@ export class BrowserPool {
       const context = await this.createContext(browser)
       return { browser, context }
     } catch (error) {
-      await settleWithin(() => browser.close(), this.closeTimeoutMs)
+      const cleanup = Promise.resolve()
+        .then(() => browser.close())
+        .then(
+          () => true,
+          () => false,
+        )
+      let cleaned = false
+      void cleanup.then((success) => {
+        cleaned = success
+      })
+      await settleWithin(() => cleanup, this.closeTimeoutMs)
+      if (!cleaned) {
+        throw new BrowserLaunchFailure(error instanceof Error ? error.message : String(error), cleanup, error)
+      }
       throw error
     }
   }
@@ -841,6 +893,37 @@ export class BrowserPool {
     }
   }
 
+  private async launchInitial(
+    fingerprint: (typeof FINGERPRINT_POOL)[number],
+  ): Promise<{ browser: Browser; context: BrowserContext }> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.launchWithin(fingerprint, this.launchTimeoutMs)
+      } catch (error) {
+        if (attempt >= INITIAL_LAUNCH_ATTEMPTS || this.shuttingDown || error instanceof BrowserPreparationFailure)
+          throw error
+        if (error instanceof BrowserLaunchFailure) {
+          let cleaned = false
+          await settleWithin(
+            () =>
+              error.cleanup.then((success) => {
+                cleaned = success
+              }),
+            Math.min(this.closeTimeoutMs, this.launchTimeoutMs),
+          )
+          if (!cleaned || this.shuttingDown) throw error
+        }
+        console.warn(
+          `[${this.label}] initial browser launch failed; retrying (${attempt + 1}/${INITIAL_LAUNCH_ATTEMPTS})`,
+        )
+        await new Promise((resolve) =>
+          setTimeout(resolve, Math.min(INITIAL_LAUNCH_RETRY_DELAY_MS, this.launchTimeoutMs)),
+        )
+        if (this.shuttingDown) throw error
+      }
+    }
+  }
+
   // Runs `launchBrowser` under a hard deadline. Playwright's own launch timeout does not
   // cover Camoufox's pre-launch work (the `geoip` public-IP lookup), so a launch can
   // outlive it; and an unbounded launch here is unrecoverable - see restartEntry.
@@ -848,7 +931,9 @@ export class BrowserPool {
     fingerprint: (typeof FINGERPRINT_POOL)[number],
     ms: number,
   ): Promise<{ browser: Browser; context: BrowserContext }> {
+    if (!this.browserFactory) await prepareBundledCache(ms)
     let timedOut = false
+    let cleanupSucceeded = true
     // Playwright exposes no way to cancel an in-flight launch, so a timeout here can only
     // stop *waiting* - the attempt keeps running. Count the ones we abandon so a browser
     // that hangs on every launch can't have attempts piled on it forever.
@@ -865,18 +950,32 @@ export class BrowserPool {
         // silently, one per retry. Holding it means a doubly-wedged entry (launch hung,
         // then close hung) stays down and the pool reports reduced `live` - the readiness
         // gate surfaces that, which is the outcome we want over a quiet process leak.
-        void Promise.resolve(result.browser?.close()).then(
-          () => {
-            this.abandonedLaunches--
-          },
-          () => {
-            this.abandonedLaunches--
-          },
-        )
-        return null
+        return Promise.resolve()
+          .then(() => result.browser?.close())
+          .then(
+            () => {
+              this.abandonedLaunches--
+              return null
+            },
+            () => {
+              cleanupSucceeded = false
+              this.abandonedLaunches--
+              return null
+            },
+          )
       },
       (err) => {
-        this.abandonedLaunches--
+        if (err instanceof BrowserLaunchFailure) {
+          const cleanup = err.cleanup.then((success) => {
+            cleanupSucceeded = success
+            this.abandonedLaunches--
+            return null
+          })
+          if (timedOut) return cleanup
+          void cleanup
+        } else {
+          this.abandonedLaunches--
+        }
         if (timedOut) return null
         throw err
       },
@@ -894,7 +993,13 @@ export class BrowserPool {
       if (timer) clearTimeout(timer)
     })
     if (!result) {
-      throw new Error(`browser launch exceeded ${ms}ms; check outbound network and GeoIP access`)
+      throw new BrowserLaunchFailure(
+        `browser launch exceeded ${ms}ms; check CPU/memory limits, outbound network and GeoIP access`,
+        launch.then(
+          () => cleanupSucceeded,
+          () => cleanupSucceeded,
+        ),
+      )
     }
     return result
   }

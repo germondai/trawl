@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.1] - 2026-12-16
+
+### Fixed
+
+- Give bundled browser cache preparation a separate bounded wait before the browser launch timer starts. Report preparation failures separately and prevent a late launch after preparation times out or the pool shuts down (#339, #348).
+- Accept `socks5h://` proxy URLs across configured pools, per-request overrides and browser sessions while preserving proxy-side DNS (#341, #345).
+- Apply the pool's Firefox content-process preferences to Camoufox's temporary GPU probe during startup (#339, #344).
+- Retry a failed initial browser launch once after backoff and confirmed cleanup; include CPU and memory limits in launch-timeout diagnostics (#339, #344).
+- Add opt-in `MITM_PRESERVE_CHARSET` for clients with fixed legacy HTML encodings. Preserve a declared single-byte charset only when conversion is lossless; retain UTF-8 otherwise (#330, #346).
+
 ## [2.0.0] - 2026-12-08
 
 - Retain the verified native GeoIP snapshot as a pinned build resource instead of relying on expiring upstream release assets; preserve release PR runtime archives and installers for publication.
@@ -151,7 +161,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Tighten Requests pagination spacing, align the sidebar divider with the pane header, and use disabled cursors consistently. Unify request-tab styling, move editor help into a popover, and add editable Key/Value/Description rows with bulk/raw modes, URL-encoded/multipart file bodies, binary uploads, GraphQL, HTTP-only Basic/Bearer/API-key target authentication and isolated HTML response previews. Preserve exact target bytes, isolate target credentials, strip credential headers on cross-origin redirects and check older-instance capabilities. Add file-manager actions and confirmed cleanup for managed storage. Keep open macOS windows in the Dock and Command-Tab when menu-bar-only visibility is selected, restoring background visibility on close.
 - Center desktop pane titles over translucent headers, group shortcut settings into App and Tray with compact keycaps, and animate New request above the settings save bar. Add Command-Up/Down group navigation in the command palette and preserve its highlighted item through unchanged status polls.
-- Use Command-S for desktop Start/Stop, Command-B for the sidebar and Command-Shift-R for Restart; add editable Command-1–9 tray instance shortcuts. Migrate the previous sidebar default while preserving custom bindings. Keep the logo inside the collapsing sidebar, move its Search divider above the trigger, size shortcut recorders to their keycaps, fill stopped Requests like Overview, and show the palette sidebar icon.
+- Use Command-S for desktop Start/Stop, Command-B for the sidebar and Command-Shift-R for Restart; add editable Command-1 through Command-9 tray instance shortcuts. Migrate the previous sidebar default while preserving custom bindings. Keep the logo inside the collapsing sidebar, move its Search divider above the trigger, size shortcut recorders to their keycaps, fill stopped Requests like Overview, and show the palette sidebar icon.
 - Keep tray instance selection in the background when the window is closed, and gray the tray logo while the local server is stopped. Center the stopped Overview in a full-height card and move smooth scrolling to the end of Application behavior.
 
 ### Fixed
