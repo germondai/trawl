@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Require `serde_json` 1.0.157 or newer in the native application and mobile runtime to include upstream JSON parsing fixes (RUSTSEC-2026-0649, RUSTSEC-2026-0650, RUSTSEC-2026-0659).
+
 ## [2.0.1] - 2026-12-16
 
 ### Fixed
