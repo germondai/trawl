@@ -1,5 +1,12 @@
 import { describe, expect, test } from "bun:test"
-import { type CanvasSample, grabPoints, locatePieces, snapToBox, summarizeCanvas } from "../src/solvers/hcaptchaCanvas"
+import {
+  type CanvasSample,
+  canvasChange,
+  grabPoints,
+  locatePieces,
+  snapToBox,
+  summarizeCanvas,
+} from "../src/solvers/hcaptchaCanvas"
 
 // A 250x235 sample of a canvas drawn at (10, 130) and 500x470 CSS px in the frame
 // (scale 2): a muted, textured background with optional painted rectangles.
@@ -31,10 +38,10 @@ const inBox = (x: number, y: number, left: number, top: number, size: number) =>
   x >= left && x < left + size && y >= top && y < top + size
 
 describe("summarizeCanvas", () => {
-  test("a painted puzzle is not blank and has a stable signature", () => {
+  test("a painted puzzle is not blank and does not change between samples", () => {
     const first = summarizeCanvas(canvas())
     expect(first.blank).toBeFalse()
-    expect(summarizeCanvas(canvas()).signature).toBe(first.signature)
+    expect(canvasChange(summarizeCanvas(canvas()), first)).toBe(0)
   })
 
   test("a flat or transparent canvas is blank", () => {
@@ -43,11 +50,25 @@ describe("summarizeCanvas", () => {
     empty.pixels = new Uint8ClampedArray(empty.pixels.length)
     expect(summarizeCanvas(empty).blank).toBeTrue()
   })
+})
 
-  test("the signature changes when the image changes", () => {
-    const before = summarizeCanvas(canvas()).signature
-    const after = summarizeCanvas(canvas((x, y) => (inBox(x, y, 100, 100, 60) ? [200, 40, 40] : undefined))).signature
-    expect(after).not.toBe(before)
+describe("canvasChange", () => {
+  const still = summarizeCanvas(canvas())
+
+  test("a sprite fading on part of the puzzle is a small change", () => {
+    const fading = summarizeCanvas(canvas((x, y) => (inBox(x, y, 100, 100, 40) ? [150, 150, 210] : undefined)))
+    expect(canvasChange(fading, still)).toBeGreaterThan(0)
+    expect(canvasChange(fading, still)).toBeLessThan(0.05)
+  })
+
+  test("a new image changes most of the canvas", () => {
+    const next = summarizeCanvas(canvas((x, y) => [200 - (x + y) * 0.3, 90 + y * 0.2, 40 + x * 0.3]))
+    expect(canvasChange(next, still)).toBeGreaterThan(0.9)
+  })
+
+  test("colour noise below the threshold is not a change", () => {
+    const noisy = summarizeCanvas(canvas((x, y) => [62 + (x + y) * 0.4, 58 + (x + y) * 0.4, 66 + (x + y) * 0.4]))
+    expect(canvasChange(noisy, still)).toBe(0)
   })
 })
 
@@ -139,10 +160,10 @@ describe("grabPoints", () => {
 test("canvas analysis rejects excessive dimensions and truncated pixel data", () => {
   const sample = canvas()
   const oversized = { ...sample, width: 100_000, height: 100_000 }
-  expect(summarizeCanvas(oversized)).toEqual({ blank: true, signature: 0 })
+  expect(summarizeCanvas(oversized).blank).toBeTrue()
   expect(locatePieces(oversized, [{ x: 1, y: 1 }])).toEqual([null])
   const truncated = { ...sample, pixels: new Uint8Array(4) }
-  expect(summarizeCanvas(truncated)).toEqual({ blank: true, signature: 0 })
+  expect(summarizeCanvas(truncated).blank).toBeTrue()
   expect(locatePieces(truncated, [{ x: 1, y: 1 }])).toEqual([null])
 })
 

@@ -217,11 +217,11 @@ function interpret(parsed: unknown): VisionAnswer | undefined {
 }
 
 /**
- * Sends one screenshot with instructions and returns the parsed answer, or undefined when
- * the endpoint fails, times out or replies with something that is not a usable answer.
+ * Sends one or more screenshots with instructions and returns the parsed answer, or undefined
+ * when the endpoint fails, times out or replies with something that is not a usable answer.
  */
 export async function askVision(
-  image: Uint8Array,
+  image: Uint8Array | readonly Uint8Array[],
   mimeType: string,
   system: string,
   instruction: string,
@@ -229,7 +229,16 @@ export async function askVision(
   timeoutMs = 45_000,
 ): Promise<VisionAnswer | undefined> {
   const { url, key, model } = visionConfig()
-  if (!url || !model || signal?.aborted || timeoutMs <= 0 || image.byteLength > MAX_VISION_IMAGE_BYTES) return
+  const images = image instanceof Uint8Array ? [image] : image
+  if (
+    !url ||
+    !model ||
+    signal?.aborted ||
+    timeoutMs <= 0 ||
+    !images.length ||
+    images.some((one) => one.byteLength > MAX_VISION_IMAGE_BYTES)
+  )
+    return
   const headers: Record<string, string> = { "Content-Type": "application/json" }
   if (key) headers.Authorization = `Bearer ${key}`
   const deadline = Date.now() + timeoutMs
@@ -243,7 +252,10 @@ export async function askVision(
       {
         role: "user",
         content: [
-          { type: "image_url", image_url: { url: `data:${mimeType};base64,${Buffer.from(image).toString("base64")}` } },
+          ...images.map((one) => ({
+            type: "image_url",
+            image_url: { url: `data:${mimeType};base64,${Buffer.from(one).toString("base64")}` },
+          })),
           { type: "text", text: instruction },
         ],
       },
