@@ -10,6 +10,7 @@ export type ChallengeType =
   | "imperva"
   | "akamai"
   | "ddos-guard"
+  | "kasada"
   | "aws-waf"
   | "datadome"
   | "duckduckgo"
@@ -377,6 +378,12 @@ export function hasDdosGuardChallenge(html: string, _headers: Record<string, str
   return false
 }
 
+// Kasada's challenge page runs ips.js, which sets the clearance cookies and reloads the page.
+// Ordinary pages of a protected site also define KPSDK, but never load ips.js.
+export function hasKasadaChallenge(html: string): boolean {
+  return /<script\b[^>]*\bsrc=["'][^"']*\/ips\.js(?:[?#"'])/i.test(html) && /\bKPSDK\b/.test(html)
+}
+
 // DuckDuckGo's anomaly wall is an interactive image CAPTCHA. Require either its
 // provider-owned endpoint or all of the structural fallback markers: each generic
 // marker can occur independently in application pages and test fixtures.
@@ -479,6 +486,7 @@ export function detectChallengeType(
   if (hasDataDomeChallenge(html, headers, status)) return "datadome"
   if (hasTurnstile(html)) return "cloudflare-turnstile"
   if (hasDdosGuardChallenge(html, headers)) return "ddos-guard"
+  if (hasKasadaChallenge(html)) return "kasada"
   if (hasDuckDuckGoChallenge(html, headers)) return "duckduckgo"
   if (hasAnubisChallenge(html)) return "anubis"
   if (hasAltcha(html)) return "altcha"
@@ -501,6 +509,7 @@ export function isBlocked(status: number, html: string): boolean {
   if (hasImpervaChallenge(html)) return true
   if (hasAkamaiChallenge(html)) return true
   if (hasDdosGuardChallenge(html)) return true
+  if (hasKasadaChallenge(html)) return true
   if (hasDataDomeChallenge(html)) return true
   if (hasDuckDuckGoChallenge(html)) return true
   if (hasAnubisChallenge(html)) return true
@@ -513,6 +522,7 @@ export function needsJs(html: string, headers: Record<string, string>): boolean 
     hasImpervaChallenge(html, headers) ||
     hasAkamaiChallenge(html, headers) ||
     hasDdosGuardChallenge(html, headers) ||
+    hasKasadaChallenge(html) ||
     hasDataDomeChallenge(html, headers) ||
     hasDuckDuckGoChallenge(html, headers) ||
     hasAnubisChallenge(html) ||
@@ -532,6 +542,7 @@ const LEAN_BODY_THRESHOLDS: Partial<Record<ChallengeType, number>> = {
   "cloudflare-interstitial": 3000,
   imperva: 5000,
   "ddos-guard": 3000,
+  kasada: 3000,
 }
 
 export function hasChallengeWallMarkers(html: string): boolean {

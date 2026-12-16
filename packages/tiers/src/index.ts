@@ -35,6 +35,7 @@ export {
   hasFriendlyCaptcha,
   hasHcaptcha,
   hasImpervaChallenge,
+  hasKasadaChallenge,
   hasRecaptcha,
   hasShumei,
   hasTurnstile,
