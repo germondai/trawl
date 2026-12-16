@@ -232,9 +232,12 @@ async function clickCheckbox(page: Page, widget: FrameLocator, deadline: number,
   await checkbox.scrollIntoViewIfNeeded({ timeout: Math.max(1, Math.min(5000, deadline - Date.now())) })
   const measure = () =>
     attempt(() => checkbox.boundingBox({ timeout: Math.max(1, Math.min(5000, deadline - Date.now())) }))
-  // Never let the pause eat more than a quarter of what is left for the whole solve. The hand
-  // drifts around the widget meanwhile, rather than resting and then jumping onto the box.
-  const pause = Math.min(settle + jitter(600, 1400), Math.max(0, (deadline - Date.now()) / 4))
+  // Never let the pause and the reach onto the box eat more than a quarter of what is left for
+  // the whole solve. The hand drifts around the widget meanwhile, rather than resting and then
+  // jumping onto the box.
+  const share = Math.max(0, (deadline - Date.now()) / 4)
+  const reachMs = Math.min(REACH_MAX_MS, share / 3)
+  const pause = Math.min(settle + jitter(600, 1400), share - reachMs)
   const near = await measure()
   if (near && near.width > 0 && near.height > 0)
     await wander(
@@ -253,7 +256,7 @@ async function clickCheckbox(page: Page, widget: FrameLocator, deadline: number,
       box.x + box.width / 2 + centered() * box.width * CHECKBOX_AIM_X,
       box.y + box.height / 2 + centered() * box.height * CHECKBOX_AIM_Y,
       signal,
-      REACH_MAX_MS,
+      reachMs,
       [60, 120],
       40 + 220 * r * r,
     )
@@ -268,8 +271,10 @@ const MAX_VISION_SCREENS = 8
 // Kept back from the model call for the paced answer: looking the puzzle over, gliding to each
 // point, the submit and a first look at the outcome.
 const ANSWER_RESERVE_MS = 6000
+// The answer's pace shrinks with the time left, so a short solve can hold back less.
+const answerReserve = (leftMs: number) => Math.min(ANSWER_RESERVE_MS, Math.max(3000, leftMs / 2))
 // Leave room for the screenshot, one model call and the answer before starting a screen.
-const MIN_VISION_SCREEN_MS = 11_000
+const MIN_VISION_SCREEN_MS = 8000
 const VISION_CALL_MAX_MS = 45_000
 // How long a freshly shown puzzle may take to render before it is replaced.
 const PUZZLE_READY_MS = 6000
@@ -788,7 +793,7 @@ async function solveHcaptchaVision(
       VISION_SYSTEM,
       instruction ? `Instruction shown: "${instruction}". Solve it.` : "Solve this challenge.",
       signal,
-      Math.min(VISION_CALL_MAX_MS, left() - ANSWER_RESERVE_MS),
+      Math.min(VISION_CALL_MAX_MS, left() - answerReserve(left())),
     )
     if (!answer || answer.type === "unsupported") {
       console.log(`[hcaptcha] vision screen ${screen}: ${answer ? "unsupported" : "no answer"}, requesting another`)
