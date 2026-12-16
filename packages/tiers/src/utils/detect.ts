@@ -18,6 +18,7 @@ export type ChallengeType =
   | "friendly-captcha"
   | "shumei"
   | "baxia"
+  | "tcaptcha"
   | "none"
 
 export function isCloudflareErrorUrl(url: string): boolean {
@@ -294,6 +295,38 @@ export function hasShumei(html: string): boolean {
   )
 }
 
+// Tencent serves the TCaptcha SDK, its challenge frames and its verify endpoint from these
+// hosts (turing.captcha.qcloud.com, ssl.captcha.qq.com, t.captcha.qq.com, captcha.gtimg.com).
+export function isTcaptchaUrl(value: string): boolean {
+  try {
+    const url = new URL(value, "https://example.test/")
+    return /^https?:$/.test(url.protocol) && /(?:^|\.)captcha\.(?:qq|gtimg|qcloud)\.com$/i.test(url.hostname)
+  } catch {
+    return false
+  }
+}
+
+// Tencent TCaptcha (TJCaptcha) - slider/image/audio CAPTCHA used by QQ, WeChat and
+// many Chinese sites. Detect either the popup iframe or the embedded dynamic widget.
+// Only Tencent's own tokens count: a bare "tcaptcha" substring also occurs in getcaptcha,
+// textcaptcha, botcaptcha, smartcaptcha and MTCaptcha markup.
+export function hasTcaptcha(html: string): boolean {
+  if (!/tcaptcha_|tencent-captcha-dy|TencentCaptcha|captcha\.(?:qq|gtimg|qcloud)\.com/i.test(html)) return false
+  const { document } = parseHTML(html)
+  return (
+    [...document.querySelectorAll("[id^='tcaptcha_'], [class*='tencent-captcha-dy']")].some(isActiveElement) ||
+    [...document.querySelectorAll("script")].some(
+      (script) =>
+        isActiveScript(script) &&
+        (isTcaptchaUrl(htmlAttribute(script, "src") ?? "") ||
+          /\bnew\s+TencentCaptcha\s*\(/.test(script.textContent ?? "")),
+    ) ||
+    [...document.querySelectorAll("iframe")].some(
+      (iframe) => isActiveElement(iframe) && isTcaptchaUrl(htmlAttribute(iframe, "src") ?? ""),
+    )
+  )
+}
+
 // CDN identity and cookie names can appear on ordinary pages and in documentation.
 // Require an active resource frame, a sensor-only shell, or an Imperva error response.
 export function hasImpervaChallenge(html: string, headers: Record<string, string> = {}, status?: number): boolean {
@@ -490,6 +523,7 @@ export function detectChallengeType(
   if (hasRecaptcha(html)) return "recaptcha"
   if (hasCapChallenge(html)) return "cap"
   if (hasShumei(html)) return "shumei"
+  if (hasTcaptcha(html)) return "tcaptcha"
   if (hasBaxiaPunish(html, headers)) return "baxia"
   return "none"
 }
@@ -520,6 +554,7 @@ export function needsJs(html: string, headers: Record<string, string>): boolean 
     hasFriendlyCaptcha(html) ||
     hasCapChallenge(html) ||
     hasShumei(html) ||
+    hasTcaptcha(html) ||
     hasBaxiaPunish(html, headers)
   )
 }
