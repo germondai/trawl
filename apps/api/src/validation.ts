@@ -8,6 +8,7 @@ import {
   validateSessionId,
 } from "@trawl/tiers"
 import type { FlareSolverrRequest, ScrapeRequest } from "@trawl/types"
+import { RESPONSE_BODY_MODES } from "./responseBody"
 
 type RequestRecord = Record<string, unknown>
 
@@ -70,6 +71,9 @@ export function validateScrapeRequest(body: unknown): asserts body is ScrapeRequ
       `Unsupported method: ${String(req.method)} (allowed: ${SUPPORTED_METHODS.join(", ")})`,
       400,
     )
+  }
+  if (req.responseBody !== undefined && !RESPONSE_BODY_MODES.includes(req.responseBody)) {
+    throw new RequestValidationError(`responseBody must be one of: ${RESPONSE_BODY_MODES.join(", ")}`, 400)
   }
   if (req.screenshot !== undefined && typeof req.screenshot !== "boolean") {
     throw new RequestValidationError("screenshot must be a boolean", 400)

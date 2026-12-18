@@ -245,7 +245,9 @@ export const isScrapeResponse = (value: unknown): value is ScrapeResponse =>
         (item) => isRecord(item) && typeof item.kind === "string" && typeof item.status === "string",
       ))) &&
   (value.proxyUsed === undefined || typeof value.proxyUsed === "boolean") &&
-  (value.body === undefined || isNavigationBody(value.body)) &&
+  (value.body === undefined ||
+    (value.bodyEncoding === "base64" ? typeof value.body === "string" : isNavigationBody(value.body))) &&
+  (value.bodyEncoding === undefined || value.bodyEncoding === "base64") &&
   (value.responseHeaders === undefined || stringRecord(value.responseHeaders)) &&
   [value.contentType, value.screenshot, value.mhtml, value.certificateError].every(optionalString) &&
   (value.consoleLogs === undefined || (Array.isArray(value.consoleLogs) && value.consoleLogs.every(isConsoleLog))) &&
