@@ -90,6 +90,7 @@ services:
       STT_URL: ${STT_URL:-}
       STT_API_KEY: ${STT_API_KEY:-}
       STT_MODEL: ${STT_MODEL:-}
+      STT_FORMAT: ${STT_FORMAT:-}
       VISION_URL: ${VISION_URL:-}
       VISION_API_KEY: ${VISION_API_KEY:-}
       VISION_MODEL: ${VISION_MODEL:-}

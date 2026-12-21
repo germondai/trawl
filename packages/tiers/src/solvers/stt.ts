@@ -12,7 +12,7 @@
 //   faster-whisper-server:  STT_URL=http://localhost:8000/v1/audio/transcriptions
 
 import { randomUUID } from "node:crypto"
-import { unlink } from "node:fs/promises"
+import { mkdtemp, rm, stat, unlink } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { Page } from "patchright"
@@ -23,6 +23,10 @@ const STT_KEY = process.env.STT_API_KEY ?? ""
 // Model name sent to STT_URL. OpenAI-compatible servers that expose several recognisers
 // choose one by this field, so it must be configurable rather than fixed at whisper-1.
 const STT_MODEL = process.env.STT_MODEL?.trim() || "whisper-1"
+const STT_FORMAT = process.env.STT_FORMAT?.trim().replace(/^\.(wav|flac)$/, "$1") || ""
+if (!["", "wav", "flac"].includes(STT_FORMAT)) throw new Error("STT_FORMAT must be empty, wav or flac")
+const MAX_STT_INPUT_BYTES = 2 * 1024 * 1024
+const MAX_STT_OUTPUT_BYTES = 4 * 1024 * 1024
 // FFMPEG_PATH: full path to ffmpeg binary. Docker installs 'ffmpeg' via apt.
 // On macOS with Playwright's bundled binary it's named 'ffmpeg-mac'; set this
 // env var or create a symlink to make 'ffmpeg' resolve.
@@ -96,6 +100,53 @@ export async function transcribeAudioBytes(
 
 type AudioDownload = (headers: Record<string, string>) => Promise<Response>
 
+async function convertSttAudio(audio: Blob, signal?: AbortSignal): Promise<Blob> {
+  if (audio.size === 0 || audio.size > MAX_STT_INPUT_BYTES) throw new Error("STT audio exceeds conversion limits")
+  const conversionSignal = AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(15_000)])
+  conversionSignal.throwIfAborted()
+  const directory = await mkdtemp(join(tmpdir(), "trawl-stt-"))
+  try {
+    const input = join(directory, "input.audio")
+    const output = join(directory, `audio.${STT_FORMAT}`)
+    await Bun.write(input, audio)
+    const result = await runFfmpeg(
+      [
+        "-loglevel",
+        "error",
+        "-protocol_whitelist",
+        "file",
+        "-format_whitelist",
+        "aac,flac,matroska,webm,mov,mp3,ogg,wav",
+        "-i",
+        input,
+        "-map",
+        "0:a:0",
+        "-ar",
+        "16000",
+        "-ac",
+        "1",
+        "-c:a",
+        STT_FORMAT === "wav" ? "pcm_s16le" : "flac",
+        "-threads",
+        "1",
+        "-fs",
+        String(MAX_STT_OUTPUT_BYTES + 1),
+        "-f",
+        STT_FORMAT,
+        output,
+      ],
+      conversionSignal,
+    )
+    if (result.exitCode !== 0) throw new Error("STT audio conversion failed")
+    const size = (await stat(output)).size
+    if (size === 0 || size > MAX_STT_OUTPUT_BYTES) throw new Error("STT audio exceeds conversion limits")
+    conversionSignal.throwIfAborted()
+    return new Blob([await Bun.file(output).arrayBuffer()], { type: `audio/${STT_FORMAT}` })
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+}
+
 async function transcribeWhisper(
   download: AudioDownload,
   signal?: AbortSignal,
@@ -106,8 +157,11 @@ async function transcribeWhisper(
     const res = await download({ "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/149" })
     if (!res.ok) return
 
+    const audio = await res.blob()
+    const file = STT_FORMAT ? await convertSttAudio(audio, signal) : audio
+    signal?.throwIfAborted()
     const form = new FormData()
-    form.append("file", await res.blob(), filename)
+    form.append("file", file, STT_FORMAT ? `audio.${STT_FORMAT}` : filename)
     form.append("model", STT_MODEL)
     form.append("language", languageCode(language))
     form.append("response_format", "text")
@@ -215,4 +269,4 @@ function clean(text: string): string {
   return text.toLowerCase().trim().replace(/\s+/g, " ")
 }
 
-export const sttSettings = Object.freeze({ STT_MODEL })
+export const sttSettings = Object.freeze({ STT_MODEL, STT_FORMAT })
