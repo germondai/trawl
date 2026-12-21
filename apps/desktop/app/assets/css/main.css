@@ -9,7 +9,14 @@
   font-display: swap;
 }
 :root {
-  font-family: Urbanist, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-family:
+    Urbanist,
+    ui-sans-serif,
+    system-ui,
+    -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    sans-serif;
   font-synthesis: none;
   color-scheme: dark;
   --ui-primary: #48ce8a;

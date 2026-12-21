@@ -76,8 +76,7 @@ export async function solveFriendlyCaptcha(page: Page, timeoutMs = 30_000, signa
         invokedApi = await page
           .evaluate((widgetSelector) => {
             const mount = document.querySelector(widgetSelector) as
-              | (HTMLElement & { frcWidget?: { start?: () => void } })
-              | null
+              (HTMLElement & { frcWidget?: { start?: () => void } }) | null
             if (typeof mount?.frcWidget?.start !== "function") return false
             mount.frcWidget.start()
             return true

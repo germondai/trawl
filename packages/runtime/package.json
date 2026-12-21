@@ -7,7 +7,7 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "typecheck": "tsc --noEmit",
+    "typecheck": "bun check --no-script --threads 2",
     "build": "bun scripts/build.ts"
   },
   "dependencies": {
@@ -19,7 +19,7 @@
   },
   "devDependencies": {
     "@types/adm-zip": "^0.6.0",
-    "@types/bun": "^1.4.5",
+    "@types/bun": "^1.5.0",
     "@types/proper-lockfile": "^4.1.4",
     "@types/yauzl": "^3.4.0",
     "typescript": "^7.0.2"
