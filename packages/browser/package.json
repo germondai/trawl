@@ -5,7 +5,7 @@
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "scripts": {
-    "typecheck": "tsc --noEmit"
+    "typecheck": "bun check --no-script --threads 2"
   },
   "dependencies": {
     "@trawl/types": "workspace:*",
@@ -14,7 +14,7 @@
   },
   "devDependencies": {
     "typescript": "^7.0.2",
-    "@types/bun": "^1.4.5",
+    "@types/bun": "^1.5.0",
     "patchright": "^1.64.3"
   }
 }

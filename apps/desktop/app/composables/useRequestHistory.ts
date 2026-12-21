@@ -15,10 +15,10 @@ export function useRequestHistory(showHistory: () => boolean = () => true) {
   const filtered = computed(() =>
     Boolean(
       query.value.search ||
-        query.value.source ||
-        query.value.result ||
-        query.value.tier !== undefined ||
-        (query.value.sort && query.value.sort !== "newest"),
+      query.value.source ||
+      query.value.result ||
+      query.value.tier !== undefined ||
+      (query.value.sort && query.value.sort !== "newest"),
     ),
   )
   const total = shallowRef<number>()

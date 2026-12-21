@@ -560,7 +560,7 @@ async function checkEmbeddedSuccess(page: Page): Promise<boolean> {
 
 // Only rendered text counts; the frame keeps hidden result templates.
 async function renderedText(frame: Frame): Promise<string> {
-  // biome-ignore lint/performance/useDomNodeTextContent: textContent would include hidden result templates.
+  // textContent would include hidden result templates.
   return frame.evaluate(() => document.body?.innerText || "").catch(() => "")
 }
 
