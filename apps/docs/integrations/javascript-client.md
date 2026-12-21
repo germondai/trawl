@@ -98,6 +98,10 @@ Typing clears the field first; both actions resolve without a return value.
 `hover({ selector | text, frame?, steps? })` and `mouse({ x, y, frame?, steps? })` move
 the real mouse along a human-paced path without clicking and resolve to
 `{ status, x, y }`, where the pointer rests in viewport CSS pixels.
+Destinations use whole viewport pixels, so scaled iframe coordinates can be rounded.
+
+`hover()` and `mouse()` require the unreleased server and SDK changes. They are
+not available in the published `@trawltools/client@1.0.0` package.
 
 `solveCaptchas({ awaitTypes?, maxTimeout? })` returns separate `attempted` and
 `solved` lists. Use it with applications you maintain and provider-supported test

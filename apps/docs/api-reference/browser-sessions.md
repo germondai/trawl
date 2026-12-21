@@ -108,6 +108,8 @@ wait for (up to 15 seconds each) regardless of the HTML: `turnstile`, `recaptcha
 
 ### Hover and mouse
 
+These endpoints require the unreleased server changes.
+
 `POST /sessions/:id/hover` scrolls the element matched by `selector` or `text` into view and moves
 the mouse onto it, resting off-centre inside it. `POST /sessions/:id/mouse` moves the mouse to the
 viewport point `x`, `y`. Neither clicks. Both return `{ "status": "ok", "x": ..., "y": ... }` with
@@ -136,10 +138,15 @@ more than half of the remaining `maxTimeout`; when the browser is slow to take t
 cut short and finishes on the target. `steps` (1-500) sets how many points the path has; by default
 there is about one per frame. Hover waits for its element, and mouse for its frame, until shortly
 before `maxTimeout` runs out. A target that does not show up by then returns 422 and leaves the
-session usable.
+session usable. A frame whose content dimensions cannot be measured also returns 422;
+its border box is not used as a substitute for its content. Hover measures DOM clipping
+regions and containing frames, then confirms that the target receives the pointer.
+An obscured target returns 422. Mouse destinations are rounded to the nearest reachable
+whole viewport pixel, which can slightly change coordinates inside a scaled iframe.
 
-Each path starts where the previous click, type, hover or mouse call left the pointer. A pointer the
-page has not seen yet enters from a random point a short distance from the target. The hCaptcha
+Each path starts where the previous click, type, hover or mouse call left the pointer when that
+position is known. A click that moves or replaces its own target clears the recorded position.
+A pointer the page has not seen yet enters from a random point a short distance from the target. The hCaptcha
 solver moves the mouse the same way and keeps track of the pointer, so a warm-up with hover and
 mouse runs straight into its approach to the checkbox. A scrape solves embedded CAPTCHAs as soon as
 the page loads, so load the page with `"solveEmbeddedCaptchas": false`, warm up, then call

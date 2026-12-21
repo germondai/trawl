@@ -59,14 +59,40 @@ function app(runScrape?: typeof scrape) {
               scrollIntoViewIfNeeded: async () => {},
               // #frame is an iframe at (300, 100) with a 2px border around 396x296 of content.
               boundingBox: async () =>
-                selector === "#frame"
+                selector === "#frame" || selector === "#outer"
                   ? { x: 300, y: 100, width: 400, height: 300 }
                   : { x: 100, y: 200, width: 50, height: 20 },
-              evaluate: async () => ({ left: 2, top: 2, width: 396, height: 296, offsetWidth: 400, offsetHeight: 300 }),
+              evaluate: async (_fn?: unknown, pseudo?: unknown) => {
+                if (pseudo === ":hover") return true
+                const box =
+                  selector === "#frame" || selector === "#outer"
+                    ? { x: 300, y: 100, width: 400, height: 300 }
+                    : { x: 100, y: 200, width: 50, height: 20 }
+                return {
+                  left: 2,
+                  top: 2,
+                  width: 396,
+                  height: 296,
+                  offsetWidth: 400,
+                  offsetHeight: 300,
+                  rect: box,
+                  visible: box,
+                }
+              },
             }),
             frameLocator: (frame: string) => {
               const inside = (box: { x: number; y: number; width: number; height: number }) => ({
-                locator: () => ({ scrollIntoViewIfNeeded: async () => {}, boundingBox: async () => box }),
+                locator: (selector: string) => ({
+                  scrollIntoViewIfNeeded: async () => {},
+                  boundingBox: async () => (selector === "#inner" ? { x: 480, y: 280, width: 100, height: 100 } : box),
+                  evaluate: async (_fn?: unknown, pseudo?: unknown) =>
+                    pseudo === ":hover"
+                      ? true
+                      : {
+                          rect: selector === "#inner" ? { x: 480, y: 280, width: 100, height: 100 } : box,
+                          visible: selector === "#inner" ? { x: 480, y: 280, width: 100, height: 100 } : box,
+                        },
+                }),
               })
               return {
                 ...inside({ x: 320, y: 140, width: 30, height: 30 }),

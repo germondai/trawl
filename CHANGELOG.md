@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Keep session hover points inside clipped visible regions, reject unavailable frame geometry, and clear stale pointer state when a click moves its target (#331).
+
 ### Added
 
 - Add opt-in `STT_FORMAT=wav` or `flac` conversion for custom speech-to-text endpoints, preserving the original audio by default (#355).

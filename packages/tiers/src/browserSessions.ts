@@ -87,23 +87,126 @@ async function centerOf(element: Locator, budget: RequestBudget): Promise<Point 
   }
 }
 
+async function clickAndTrack(page: Page, element: Locator, budget: RequestBudget, click: () => Promise<void>) {
+  notePointer(page, undefined)
+  const before = await centerOf(element, budget)
+  await click()
+  if (!before) return
+  const after = await centerOf(element, budget)
+  // A click can move or replace its own target. Its new position is not the pointer position.
+  if (after && before.x === after.x && before.y === after.y) notePointer(page, before)
+}
+
+function locatorError(error: unknown, name: string): never {
+  if (error instanceof Error && /strict mode violation/i.test(error.message))
+    throw new RequestValidationError(`${name} matches more than one element; make it specific`, 422)
+  if (error instanceof Error && error.name === "TimeoutError")
+    throw new RequestValidationError(`${name} was not found or is not visible`, 422)
+  throw error
+}
+
 // Scrolls the element a hover or mouse targets into view and measures it. One that does not show
 // up fails with 422 before the deadline, leaving the session usable.
-async function shownBox(element: Locator, budget: RequestBudget, name: string): Promise<Box> {
+async function shownBox(element: Locator, budget: RequestBudget, name: string, scroll = true): Promise<Box> {
   const until = Date.now() + budget.remaining() - marginOf(budget)
   const timeout = () => Math.max(1, until - Date.now())
   try {
-    await element.scrollIntoViewIfNeeded({ timeout: timeout() })
+    if (scroll) await element.scrollIntoViewIfNeeded({ timeout: timeout() })
     const box = await element.boundingBox({ timeout: timeout() })
     if (box && box.width >= 1 && box.height >= 1) return box
   } catch (error) {
-    // Playwright locators are strict: a selector that matches several elements is a request
-    // error the caller can fix, not a server fault.
-    if (error instanceof Error && /strict mode violation/i.test(error.message))
-      throw new RequestValidationError(`${name} matches more than one element; make it specific`, 422)
-    if (!(error instanceof Error && error.name === "TimeoutError")) throw error
+    locatorError(error, name)
   }
   throw new RequestValidationError(`${name} was not found or is not visible`, 422)
+}
+
+async function hoverCandidateBox(
+  element: Locator,
+  budget: RequestBudget,
+  name = "Hover target",
+  scroll = true,
+): Promise<Box> {
+  const box = await shownBox(element, budget, name, scroll)
+  const timeout = Math.max(1, budget.remaining() - marginOf(budget))
+  let measured: { rect: Box; visible: Box } | null
+  try {
+    measured = await element.evaluate(
+      (target) => {
+        const document = target.ownerDocument
+        const view = document.defaultView
+        const viewport = document.compatMode === "BackCompat" ? document.body : document.documentElement
+        if (!view || !viewport || viewport.clientWidth <= 0 || viewport.clientHeight <= 0) return null
+        const rect = target.getBoundingClientRect()
+        let left = Math.max(0, rect.left)
+        let top = Math.max(0, rect.top)
+        let right = Math.min(viewport.clientWidth, rect.right)
+        let bottom = Math.min(viewport.clientHeight, rect.bottom)
+        const viewportIntersection = { left, top, right, bottom }
+        // Camoufox's IntersectionObserver ignores ancestor clipping, so measure the DOM boxes directly.
+        const parentOf = (element: Element): Element | null => {
+          const root = element.getRootNode()
+          return element.parentElement ?? (root instanceof ShadowRoot ? root.host : null)
+        }
+        let parent = parentOf(target)
+        while (parent) {
+          const style = view.getComputedStyle(parent)
+          const clipX = /^(auto|scroll|hidden|clip)$/.test(style.overflowX)
+          const clipY = /^(auto|scroll|hidden|clip)$/.test(style.overflowY)
+          if (clipX || clipY) {
+            const layout = parent as HTMLElement
+            const bounds = parent.getBoundingClientRect()
+            // SVG elements have no offset dimensions. Their rendered bounds still give a
+            // candidate region; the actual pointer hit is confirmed after moving.
+            const hasLayout = layout.offsetWidth > 0 && layout.offsetHeight > 0
+            const scaleX = hasLayout ? bounds.width / layout.offsetWidth : 1
+            const scaleY = hasLayout ? bounds.height / layout.offsetHeight : 1
+            if (clipX) {
+              left = Math.max(left, hasLayout ? bounds.left + parent.clientLeft * scaleX : bounds.left)
+              right = Math.min(
+                right,
+                hasLayout ? bounds.left + (parent.clientLeft + parent.clientWidth) * scaleX : bounds.right,
+              )
+            }
+            if (clipY) {
+              top = Math.max(top, hasLayout ? bounds.top + parent.clientTop * scaleY : bounds.top)
+              bottom = Math.min(
+                bottom,
+                hasLayout ? bounds.top + (parent.clientTop + parent.clientHeight) * scaleY : bounds.bottom,
+              )
+            }
+          }
+          parent = parentOf(parent)
+        }
+        // Fixed and absolute descendants can escape an ancestor's overflow clip. If those
+        // boxes do not overlap, try the measured target in the viewport and confirm the hit.
+        if (right <= left || bottom <= top) ({ left, top, right, bottom } = viewportIntersection)
+        return {
+          rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
+          visible: { x: left, y: top, width: Math.max(0, right - left), height: Math.max(0, bottom - top) },
+        }
+      },
+      undefined,
+      { timeout },
+    )
+  } catch (error) {
+    locatorError(error, name)
+  }
+  if (
+    !measured ||
+    measured.rect.width <= 0 ||
+    measured.rect.height <= 0 ||
+    measured.visible.width <= 0 ||
+    measured.visible.height <= 0
+  )
+    throw new RequestValidationError(`${name} was not found or is not visible`, 422)
+  const scaleX = box.width / measured.rect.width
+  const scaleY = box.height / measured.rect.height
+  return {
+    x: box.x + (measured.visible.x - measured.rect.x) * scaleX,
+    y: box.y + (measured.visible.y - measured.rect.y) * scaleY,
+    width: measured.visible.width * scaleX,
+    height: measured.visible.height * scaleY,
+  }
 }
 
 // Where a frame's own pixels lie in the viewport. `left`, `top`, `width` and `height` are its
@@ -112,7 +215,6 @@ async function shownBox(element: Locator, budget: RequestBudget, name: string): 
 // `scaleY` convert those to viewport pixels: a CSS transform on the frame or an ancestor scales
 // its bounding box, but not its layout sizes.
 async function frameLayout(frame: Locator, box: Size, timeout: number) {
-  const whole = { left: 0, top: 0, width: box.width, height: box.height, scaleX: 1, scaleY: 1 }
   try {
     const layout = await frame.evaluate(
       (element) => {
@@ -135,9 +237,15 @@ async function frameLayout(frame: Locator, box: Size, timeout: number) {
       undefined,
       { timeout },
     )
-    const sizes = [layout?.width, layout?.height, layout?.offsetWidth, layout?.offsetHeight]
-    if (!Number.isFinite(layout?.left) || !Number.isFinite(layout?.top) || !sizes.every((size) => (size as number) > 0))
-      return whole
+    const sizes = [layout?.left, layout?.top, layout?.width, layout?.height, layout?.offsetWidth, layout?.offsetHeight]
+    if (
+      !sizes.every(Number.isFinite) ||
+      layout.width < 0 ||
+      layout.height < 0 ||
+      layout.offsetWidth <= 0 ||
+      layout.offsetHeight <= 0
+    )
+      throw new Error("Unavailable frame dimensions")
     // Layout sizes are whole pixels; a difference under one is rounding, not scaling.
     const scale = (drawn: number, laid: number) => (Math.abs(drawn - laid) < 1 ? 1 : drawn / laid)
     return {
@@ -149,7 +257,7 @@ async function frameLayout(frame: Locator, box: Size, timeout: number) {
       scaleY: scale(box.height, layout.offsetHeight),
     }
   } catch {
-    return whole
+    throw new RequestValidationError("Frame content dimensions could not be measured; retry after navigation", 422)
   }
 }
 
@@ -320,14 +428,13 @@ export class BrowserSessions {
   ): Promise<void> {
     return this.onKeptPage(id, budget, async (page) => {
       if (options.selector) {
-        notePointer(page, undefined)
-        await page.click(options.selector, { timeout: budget.remaining() })
-        notePointer(page, await centerOf(page.locator(options.selector), budget))
+        const selector = options.selector
+        await clickAndTrack(page, page.locator(selector), budget, () =>
+          page.click(selector, { timeout: budget.remaining() }),
+        )
       } else if (options.text) {
         const element = page.getByText(options.text, { exact: true })
-        notePointer(page, undefined)
-        await element.click({ timeout: budget.remaining() })
-        notePointer(page, await centerOf(element, budget))
+        await clickAndTrack(page, element, budget, () => element.click({ timeout: budget.remaining() }))
       } else if (options.x !== undefined && options.y !== undefined) {
         await page.mouse.click(options.x, options.y)
         notePointer(page, { x: options.x, y: options.y })
@@ -338,9 +445,7 @@ export class BrowserSessions {
   async type(id: string, budget: RequestBudget, selector: string, text: string): Promise<void> {
     return this.onKeptPage(id, budget, async (page) => {
       const field = page.locator(selector)
-      notePointer(page, undefined)
-      await field.click({ timeout: budget.remaining() })
-      notePointer(page, await centerOf(field, budget))
+      await clickAndTrack(page, field, budget, () => field.click({ timeout: budget.remaining() }))
       await field.fill("", { timeout: budget.remaining() })
       // Real key events, one character at a time; a field filled in one step fires none.
       const characters = [...text]
@@ -366,18 +471,41 @@ export class BrowserSessions {
       const element = target.selector
         ? scope.locator(target.selector)
         : scope.getByText(target.text as string, { exact: true })
-      const box = await shownBox(element, budget, "Hover target")
+      const box = await hoverCandidateBox(element, budget)
       const viewport = await viewportOf(page)
       // Rest somewhere inside the visible part of the element, not dead centre.
-      const left = Math.max(0, box.x)
-      const top = Math.max(0, box.y)
-      const right = Math.min(viewport.width - 1, box.x + box.width)
-      const bottom = Math.min(viewport.height - 1, box.y + box.height)
+      let left = Math.max(0, Math.ceil(box.x))
+      let top = Math.max(0, Math.ceil(box.y))
+      let right = Math.min(viewport.width - 1, Math.ceil(box.x + box.width) - 1)
+      let bottom = Math.min(viewport.height - 1, Math.ceil(box.y + box.height) - 1)
+      const frames = options.frame ?? []
+      for (let index = 0; index < frames.length; index++) {
+        const frame = scopeOf(page, frames.slice(0, index)).locator(frames[index])
+        // Scrolling a containing frame now would invalidate the target's measured position.
+        const visible = await hoverCandidateBox(frame, budget, "Frame", false)
+        left = Math.max(left, Math.ceil(visible.x))
+        top = Math.max(top, Math.ceil(visible.y))
+        right = Math.min(right, Math.ceil(visible.x + visible.width) - 1)
+        bottom = Math.min(bottom, Math.ceil(visible.y + visible.height) - 1)
+      }
+      if (right < left || bottom < top)
+        throw new RequestValidationError("Hover target was not found or is not visible", 422)
       const to = {
         x: Math.round(left + Math.max(0, right - left) * (0.3 + Math.random() * 0.4)),
         y: Math.round(top + Math.max(0, bottom - top) * (0.3 + Math.random() * 0.4)),
       }
       await moveMouse(page, to, { signal: budget.signal, maxMs: budget.remaining() / 2, steps: options.steps })
+      try {
+        // A bare :hover selector only matches links in quirks mode; :scope keeps other targets eligible.
+        if (
+          !(await element.evaluate((target, selector) => target.matches(selector), ":scope:hover", {
+            timeout: Math.max(1, budget.remaining() - marginOf(budget)),
+          }))
+        )
+          throw new RequestValidationError("Hover target does not receive pointer events", 422)
+      } catch (error) {
+        locatorError(error, "Hover target")
+      }
       return to
     })
   }
@@ -393,6 +521,7 @@ export class BrowserSessions {
   ): Promise<Point> {
     return this.onKeptPage(id, budget, async (page) => {
       let to = point
+      let frameContent: Box | undefined
       const frames = options.frame ?? []
       if (frames.length) {
         const frame = scopeOf(page, frames.slice(0, -1)).locator(frames[frames.length - 1])
@@ -407,6 +536,12 @@ export class BrowserSessions {
           x: box.x + (layout.left + point.x) * layout.scaleX,
           y: box.y + (layout.top + point.y) * layout.scaleY,
         }
+        frameContent = {
+          x: box.x + layout.left * layout.scaleX,
+          y: box.y + layout.top * layout.scaleY,
+          width: layout.width * layout.scaleX,
+          height: layout.height * layout.scaleY,
+        }
       }
       const viewport = await viewportOf(page)
       if (to.x < 0 || to.y < 0 || to.x >= viewport.width || to.y >= viewport.height)
@@ -414,6 +549,23 @@ export class BrowserSessions {
           `x and y must fall inside the ${viewport.width}x${viewport.height} viewport`,
           400,
         )
+      // Firefox dispatches whole viewport pixels, including points derived from scaled frames.
+      const left = Math.max(0, Math.ceil(frameContent?.x ?? 0))
+      const top = Math.max(0, Math.ceil(frameContent?.y ?? 0))
+      const right = Math.min(
+        viewport.width - 1,
+        frameContent ? Math.ceil(frameContent.x + frameContent.width) - 1 : viewport.width - 1,
+      )
+      const bottom = Math.min(
+        viewport.height - 1,
+        frameContent ? Math.ceil(frameContent.y + frameContent.height) - 1 : viewport.height - 1,
+      )
+      if (right < left || bottom < top)
+        throw new RequestValidationError("Frame has no reachable whole viewport pixel", 422)
+      to = {
+        x: Math.max(left, Math.min(right, Math.round(to.x))),
+        y: Math.max(top, Math.min(bottom, Math.round(to.y))),
+      }
       await moveMouse(page, to, { signal: budget.signal, maxMs: budget.remaining() / 2, steps: options.steps })
       return to
     })

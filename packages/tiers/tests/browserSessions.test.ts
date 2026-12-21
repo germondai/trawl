@@ -661,7 +661,10 @@ type Rect = { x: number; y: number; width: number; height: number }
 // Gives a retained page what the pointer actions use: an 800x600 viewport, a mouse that records
 // its moves, a click that always lands, and the elements in `elements`, which iframes resolve in
 // too. An element that is not there runs out each wait's timeout the way Playwright does.
-function pointerPage(page: KeptFakePage, elements: Record<string, { box: Rect; sizes?: unknown }>) {
+function pointerPage(
+  page: KeptFakePage,
+  elements: Record<string, { box: Rect; sizes?: unknown; visible?: Rect; evaluateError?: Error; hovered?: boolean }>,
+) {
   const moves: { x: number; y: number }[] = []
   const waits: number[] = []
   const missing = async (ms: number): Promise<never> => {
@@ -678,7 +681,11 @@ function pointerPage(page: KeptFakePage, elements: Record<string, { box: Rect; s
     return {
       scrollIntoViewIfNeeded: async (options: { timeout: number }) => (element ? undefined : missing(options.timeout)),
       boundingBox: async (options: { timeout: number }) => (element ? element.box : missing(options.timeout)),
-      evaluate: async () => element?.sizes,
+      evaluate: async (_fn?: unknown, selector?: unknown) => {
+        if (element?.evaluateError) throw element.evaluateError
+        if (selector === ":scope:hover") return element?.hovered !== false
+        return { ...(element?.sizes as object), rect: element?.box, visible: element?.visible ?? element?.box }
+      },
     }
   }
   const frame = { locator, frameLocator: () => frame }
@@ -697,6 +704,83 @@ function pointerPage(page: KeptFakePage, elements: Record<string, { box: Rect; s
 }
 
 describe("pointer actions", () => {
+  test("hover stays in the visible clipped area and rejects an offscreen target", async () => {
+    const f = fixture()
+    await f.sessions.create({ id: "visible", keepPage: true })
+    const { moves } = pointerPage(f.contexts[0].pageList[0], {
+      "#clipped": { box: { x: 20, y: 20, width: 1000, height: 40 }, visible: { x: 20, y: 20, width: 120, height: 40 } },
+      "#outside": { box: { x: 1000, y: 100, width: 50, height: 40 }, visible: { x: 0, y: 0, width: 0, height: 0 } },
+      "#covered": { box: { x: 20, y: 20, width: 80, height: 40 }, hovered: false },
+    })
+    const point = await f.sessions.hover("visible", budget(400), { selector: "#clipped" }, { steps: 1 })
+    expect(point.x).toBeGreaterThanOrEqual(20)
+    expect(point.x).toBeLessThan(140)
+    moves.length = 0
+    await expect(f.sessions.hover("visible", budget(400), { selector: "#outside" })).rejects.toMatchObject({
+      statusCode: 422,
+    })
+    expect(moves).toEqual([])
+    await expect(
+      f.sessions.hover("visible", budget(400), { selector: "#covered" }, { steps: 1 }),
+    ).rejects.toMatchObject({ statusCode: 422 })
+    expect((await f.sessions.list()).map(({ id }) => id)).toEqual(["visible"])
+  })
+
+  test("hover returns 422 if the visible target disappears or becomes ambiguous during measurement", async () => {
+    const f = fixture()
+    await f.sessions.create({ id: "changed", keepPage: true })
+    const { moves } = pointerPage(f.contexts[0].pageList[0], {
+      "#gone": {
+        box: { x: 20, y: 20, width: 80, height: 40 },
+        evaluateError: Object.assign(new Error("Target detached"), { name: "TimeoutError" }),
+      },
+      "#ambiguous": {
+        box: { x: 20, y: 20, width: 80, height: 40 },
+        evaluateError: new Error("strict mode violation: target became ambiguous"),
+      },
+    })
+    for (const selector of ["#gone", "#ambiguous"])
+      await expect(f.sessions.hover("changed", budget(400), { selector })).rejects.toMatchObject({ statusCode: 422 })
+    expect(moves).toEqual([])
+    expect((await f.sessions.list()).map(({ id }) => id)).toEqual(["changed"])
+  })
+
+  test("does not remember a click target's new position as the pointer position", async () => {
+    const f = fixture()
+    await f.sessions.create({ id: "moving", keepPage: true })
+    const elements = { "#button": { box: { x: 20, y: 20, width: 80, height: 40 } } }
+    const { page, moves } = pointerPage(f.contexts[0].pageList[0], elements)
+    Object.assign(page, {
+      click: async () => {
+        elements["#button"].box.x = 400
+      },
+    })
+    await f.sessions.click("moving", budget(400), { selector: "#button" })
+    expect(pointerAt(page)).toBeUndefined()
+    await f.sessions.mouse("moving", budget(400), { x: 440, y: 40 }, { steps: 1 })
+    expect(moves).toEqual([{ x: 440, y: 40 }])
+  })
+
+  test("refuses unavailable frame measurements and preserves an empty content box", async () => {
+    const f = fixture()
+    await f.sessions.create({ id: "unmeasured", keepPage: true })
+    const { moves } = pointerPage(f.contexts[0].pageList[0], {
+      "#unknown": { box: { x: 20, y: 30, width: 100, height: 80 } },
+      "#empty": {
+        box: { x: 20, y: 30, width: 100, height: 80 },
+        sizes: { left: 50, top: 0, width: 0, height: 80, offsetWidth: 100, offsetHeight: 80 },
+      },
+    })
+    await expect(
+      f.sessions.mouse("unmeasured", budget(400), { x: 5, y: 5 }, { frame: ["#unknown"] }),
+    ).rejects.toMatchObject({ statusCode: 422 })
+    await expect(
+      f.sessions.mouse("unmeasured", budget(400), { x: 0, y: 5 }, { frame: ["#empty"] }),
+    ).rejects.toMatchObject({ statusCode: 400 })
+    expect(moves).toEqual([])
+    expect((await f.sessions.list()).map(({ id }) => id)).toEqual(["unmeasured"])
+  })
+
   test("a hover or mouse target that never shows fails with 422 before the deadline and keeps the session", async () => {
     const f = fixture()
     await f.sessions.create({ id: "pointer", keepPage: true })
@@ -749,13 +833,13 @@ describe("pointer actions", () => {
       f.sessions.mouse("frames", budget(400), point, { frame, steps: 1 })
     // The content is 580x280 of the frame's own pixels from (10, 10), each half a viewport pixel.
     expect(await mouse({ x: 100, y: 40 }, ["#scaled"])).toEqual({ x: 155, y: 75 })
-    expect(await mouse({ x: 579, y: 279 }, ["#scaled"])).toEqual({ x: 394.5, y: 194.5 })
+    expect(await mouse({ x: 579, y: 279 }, ["#scaled"])).toEqual({ x: 394, y: 194 })
     await expect(mouse({ x: 580, y: 10 }, ["#scaled"])).rejects.toMatchObject({ statusCode: 400 })
     await expect(mouse({ x: 10, y: 280 }, ["#scaled"])).rejects.toMatchObject({ statusCode: 400 })
     // Nested frames resolve the last selector inside the ones before it.
     expect(await mouse({ x: 0, y: 0 }, ["#outer", "#scaled"])).toEqual({ x: 105, y: 55 })
-    expect(await mouse({ x: 10, y: 20 }, ["#plain"])).toEqual({ x: 411.4, y: 321 })
-    expect(await mouse({ x: 10, y: 20 }, ["#opaque"])).toEqual({ x: 30, y: 50 })
+    expect(await mouse({ x: 10, y: 20 }, ["#plain"])).toEqual({ x: 411, y: 321 })
+    await expect(mouse({ x: 10, y: 20 }, ["#opaque"])).rejects.toMatchObject({ statusCode: 422 })
   })
 
   test("measuring where a click left the pointer neither waits long nor runs into the deadline", async () => {

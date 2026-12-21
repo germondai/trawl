@@ -165,6 +165,10 @@ the real mouse along a human-paced path without clicking. `frame` is an iframe s
 or a list from the outermost frame to the innermost; with it, mouse coordinates count
 from that frame's content edge. Both resolve to `{ status: "ok", x, y }`, where the
 pointer rests in viewport CSS pixels.
+Destinations use whole viewport pixels, so scaled iframe coordinates can be rounded.
+
+These two methods require the unreleased server and SDK changes. The published
+`@trawltools/client@1.0.0` does not provide `hover()` or `mouse()`.
 
 `solveCaptchas({ awaitTypes?, maxTimeout? })` returns `{ attempted: string[],
 solved: string[] }`. An empty result means no widget was attempted; an attempted
