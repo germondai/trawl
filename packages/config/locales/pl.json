@@ -1121,7 +1121,7 @@
   "settings.RESIDENTIAL_PROXY_LIST_FILE.label": "Plik listy proxy rezydencyjnych",
   "settings.RESIDENTIAL_PROXY_LIST_FILE.description": "Opcjonalny plik z jednym URL proxy rezydencjalnego na wiersz.",
   "settings.RESIDENTIAL_PROXY_RECONNECTS.label": "Ponowne połączenia proxy rezydencyjnego",
-  "settings.RESIDENTIAL_PROXY_RECONNECTS.description": "Dodatkowe próby ostatniego poziomu przez to samo proxy rezydencyjne po zablokowaniu, zanim zostanie tymczasowo wyłączone. Dla bram rotujących, które każdemu połączeniu przydzielają nowy wyjściowy adres IP; 0 wyłącza.",
+  "settings.RESIDENTIAL_PROXY_RECONNECTS.description": "Dodatkowe próby GET/HEAD w ramach jednego żądania przez proxy rezydencyjne z puli po zablokowaniu. 0 wyłącza; zmiana wyjściowego adresu IP zależy od dostawcy.",
   "settings.MITM_ENABLED.label": "Włącz proxy z obsługą zabezpieczeń",
   "settings.MITM_ENABLED.description": "Włącza lokalne proxy HTTP/HTTPS obsługujące zabezpieczenia. Ustaw jego adres i port w kliencie.",
   "settings.MITM_HOST.label": "Adres nasłuchiwania proxy",

@@ -1114,14 +1114,17 @@ two-attempt limit prevents a large list from exhausting the request's `maxTimeou
 
 **Default:** `0`
 
-Some residential providers expose a single rotating gateway that assigns a new exit IP to each new
-connection. Pool rotation does not help there: with one endpoint, a blocked Tier 4 attempt puts the
-gateway into cooldown and the request fails. Set `RESIDENTIAL_PROXY_RECONNECTS` to retry a blocked
-Tier 4 attempt through the same pooled proxy up to that many extra times before the cooldown
-applies. Each retry opens a fresh browser context, so the gateway assigns a new exit IP. Retries do
-not count toward the two-attempt pool limit and share the request's `maxTimeout`. Credentials that
-pin a sticky session keep the same exit IP, so leave the setting at `0` for them. A per-request
-`proxy` is never retried.
+Some residential providers expose a single rotating gateway that can assign a different exit IP
+to a new connection. `RESIDENTIAL_PROXY_RECONNECTS` allows up to that many additional GET/HEAD
+attempts through endpoints selected from the residential pool before the existing cooldown and
+failover logic runs. This allowance belongs to the whole request and is not reset when another
+endpoint is selected. Extra attempts do not count toward the two-endpoint pool limit, and all
+attempts share the original `maxTimeout`.
+
+This setting adds no reconnects for POST or other methods, caller-supplied proxies, or datacenter
+fallbacks. Each retry opens a fresh browser context. Whether the provider assigns a different
+exit IP depends on its rotation policy and credentials; TRAWL does not verify a change of exit IP.
+Leave the setting at `0` for sticky sessions.
 
 ```ini
 RESIDENTIAL_PROXY_URL=http://user:pass@rotating-gateway.example.com:8080

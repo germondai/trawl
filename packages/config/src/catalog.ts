@@ -891,7 +891,7 @@ export const settings: readonly Setting[] = [
     default: "0",
     kind: "integer",
     description:
-      "Extra final-tier attempts through the same residential proxy after a block, before it enters cooldown. For rotating gateways that assign a new exit IP to each connection; 0 disables.",
+      "Extra GET/HEAD attempts per request through pooled residential proxies after a block. 0 disables; exit IP rotation depends on the provider.",
     group: "residential",
     restart: true,
     min: 0,

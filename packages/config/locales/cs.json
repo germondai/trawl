@@ -1121,7 +1121,7 @@
   "settings.RESIDENTIAL_PROXY_LIST_FILE.label": "Soubor se seznamem rezidenčních proxy",
   "settings.RESIDENTIAL_PROXY_LIST_FILE.description": "Volitelný soubor s jednou URL rezidenční proxy na řádek.",
   "settings.RESIDENTIAL_PROXY_RECONNECTS.label": "Opakovaná připojení rezidenční proxy",
-  "settings.RESIDENTIAL_PROXY_RECONNECTS.description": "Další pokusy poslední úrovně přes stejnou rezidenční proxy po zablokování, než se dočasně vyřadí. Pro rotující brány, které každému připojení přidělí novou výstupní IP; 0 vypíná.",
+  "settings.RESIDENTIAL_PROXY_RECONNECTS.description": "Další pokusy GET/HEAD na požadavek přes rezidenční proxy z poolu po zablokování. 0 vypíná; změna výstupní IP závisí na poskytovateli.",
   "settings.MITM_ENABLED.label": "Povolit proxy s detekcí ochrany",
   "settings.MITM_ENABLED.description": "Zapne místní HTTP/HTTPS proxy s řešením ochran. V klientovi nastavte její adresu a port.",
   "settings.MITM_HOST.label": "Adresa naslouchání proxy",

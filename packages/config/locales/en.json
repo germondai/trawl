@@ -1121,7 +1121,7 @@
   "settings.RESIDENTIAL_PROXY_LIST_FILE.label": "Residential proxy list file",
   "settings.RESIDENTIAL_PROXY_LIST_FILE.description": "Optional file with one residential proxy URL per line.",
   "settings.RESIDENTIAL_PROXY_RECONNECTS.label": "Residential proxy reconnects",
-  "settings.RESIDENTIAL_PROXY_RECONNECTS.description": "Extra final-tier attempts through the same residential proxy after a block, before it enters cooldown. For rotating gateways that assign a new exit IP to each connection; 0 disables.",
+  "settings.RESIDENTIAL_PROXY_RECONNECTS.description": "Extra GET/HEAD attempts per request through pooled residential proxies after a block. 0 disables; exit IP rotation depends on the provider.",
   "settings.MITM_ENABLED.label": "Enable challenge-aware proxy",
   "settings.MITM_ENABLED.description": "Enable the local challenge-aware HTTP/HTTPS proxy listener. Configure your client to use its address and port.",
   "settings.MITM_HOST.label": "Proxy listen address",
