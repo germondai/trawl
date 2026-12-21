@@ -431,6 +431,7 @@ export const CAPTCHA_TYPES = [
   "shumei",
   "baxia-nc",
   "captchafox",
+  "tcaptcha",
 ] as const
 export type CaptchaType = (typeof CAPTCHA_TYPES)[number]
 
