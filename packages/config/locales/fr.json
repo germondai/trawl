@@ -1120,6 +1120,8 @@
   "settings.RESIDENTIAL_PROXY_URL.description": "URL des proxys résidentiels pour le dernier niveau. HTTP et SOCKS5 avec authentification sont pris en charge ; séparez les endpoints par des virgules.",
   "settings.RESIDENTIAL_PROXY_LIST_FILE.label": "Fichier de liste des proxys résidentiels",
   "settings.RESIDENTIAL_PROXY_LIST_FILE.description": "Fichier facultatif avec une URL de proxy résidentiel par ligne.",
+  "settings.RESIDENTIAL_PROXY_RECONNECTS.label": "Reconnexions du proxy résidentiel",
+  "settings.RESIDENTIAL_PROXY_RECONNECTS.description": "Tentatives GET/HEAD supplémentaires par requête via les proxys résidentiels du pool après un blocage. 0 désactive ; le changement d’IP de sortie dépend du fournisseur.",
   "settings.MITM_ENABLED.label": "Activer le proxy avec détection des protections",
   "settings.MITM_ENABLED.description": "Active le proxy local HTTP/HTTPS prenant en charge les protections. Configurez son adresse et son port dans le client.",
   "settings.MITM_HOST.label": "Adresse d’écoute du proxy",

@@ -1120,6 +1120,8 @@
   "settings.RESIDENTIAL_PROXY_URL.description": "URLs von Wohnanschluss-Proxys für die letzte Stufe. Unterstützt HTTP und SOCKS5 einschließlich Authentifizierung; Endpunkte durch Kommas trennen.",
   "settings.RESIDENTIAL_PROXY_LIST_FILE.label": "Listendatei der Wohnanschluss-Proxys",
   "settings.RESIDENTIAL_PROXY_LIST_FILE.description": "Optionale Datei mit einer Wohnanschluss-Proxy-URL pro Zeile.",
+  "settings.RESIDENTIAL_PROXY_RECONNECTS.label": "Neuverbindungen des Wohnanschluss-Proxys",
+  "settings.RESIDENTIAL_PROXY_RECONNECTS.description": "Zusätzliche GET/HEAD-Versuche pro Anfrage über den Pool der Wohnanschluss-Proxys nach einer Blockierung. 0 deaktiviert; der Wechsel der Ausgangs-IP hängt vom Anbieter ab.",
   "settings.MITM_ENABLED.label": "Proxy mit Challenge-Erkennung aktivieren",
   "settings.MITM_ENABLED.description": "Aktiviert den lokalen HTTP/HTTPS-Proxy mit Schutzprüfung. Adresse und Port im Client eintragen.",
   "settings.MITM_HOST.label": "Listen-Adresse des Proxys",

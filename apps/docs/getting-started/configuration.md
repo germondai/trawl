@@ -1110,6 +1110,27 @@ comes back `"blocked"`, the endpoint enters a 5-minute cooldown and that request
 the next available proxy before falling through (Tier 3 → Tier 4, or Tier 4 failing outright). The
 two-attempt limit prevents a large list from exhausting the request's `maxTimeout`.
 
+### `RESIDENTIAL_PROXY_RECONNECTS`
+
+**Default:** `0`
+
+Some residential providers expose a single rotating gateway that can assign a different exit IP
+to a new connection. `RESIDENTIAL_PROXY_RECONNECTS` allows up to that many additional GET/HEAD
+attempts through endpoints selected from the residential pool before the existing cooldown and
+failover logic runs. This allowance belongs to the whole request and is not reset when another
+endpoint is selected. Extra attempts do not count toward the two-endpoint pool limit, and all
+attempts share the original `maxTimeout`.
+
+This setting adds no reconnects for POST or other methods, caller-supplied proxies, or datacenter
+fallbacks. Each retry opens a fresh browser context. Whether the provider assigns a different
+exit IP depends on its rotation policy and credentials; TRAWL does not verify a change of exit IP.
+Leave the setting at `0` for sticky sessions.
+
+```ini
+RESIDENTIAL_PROXY_URL=http://user:pass@rotating-gateway.example.com:8080
+RESIDENTIAL_PROXY_RECONNECTS=3
+```
+
 ### Per-request override
 
 Both `POST /scrape` and `POST /v1` accept an optional `proxy` field in the request body - when present, it's used directly for that request's Tier 3/4 attempts instead of the configured pool (and isn't retried against other pool proxies on failure, since it's caller-supplied):
