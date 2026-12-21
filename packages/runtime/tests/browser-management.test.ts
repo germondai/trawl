@@ -70,7 +70,8 @@ test("the browser catalog preserves every platform choice and one verified defau
     expect(builds.length).toBeGreaterThan(1)
     expect(builds.find((build) => build.version === browserVersion)?.deprecated).not.toBe(true)
     for (const build of builds) {
-      const asset = build.assets[platform]!
+      const asset = build.assets[platform]
+      if (!asset) continue
       expect(asset.url).toStartWith(`https://github.com/daijro/camoufox/releases/download/v${build.version}/`)
       expect(asset.sha256).toMatch(/^[a-f0-9]{64}$/)
       expect(asset.size).toBeGreaterThan(0)

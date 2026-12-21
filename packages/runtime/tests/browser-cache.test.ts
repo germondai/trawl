@@ -10,7 +10,8 @@ import { runtimePaths } from "../src/paths"
 test("manual cancellation discards its cached archive while pruning respects live jobs and other files", async () => {
   const home = await mkdtemp(join(tmpdir(), "trawl-browser-cache-")),
     paths = runtimePaths(home)
-  const asset = browserAssets[`${process.platform}-${process.arch}`]!
+  const asset = browserAssets[`${process.platform}-${process.arch}`]
+  if (!asset) throw new Error(`no bundled asset for ${process.platform}-${process.arch}`)
   const downloads = join(home, "downloads"),
     archive = `${asset.sha256}.zip`
   const stage = join(home, "browser.stage-11111111-1111-1111-1111-111111111111")
