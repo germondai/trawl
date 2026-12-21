@@ -27,6 +27,7 @@ export interface InputCookie {
 // Single source of truth for the request-method union - @trawl/tiers derives its
 // runtime SUPPORTED_METHODS array from this same literal set (see sanitize.ts).
 export type SupportedMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" | "OPTIONS" | "TRACE" | "QUERY"
+export type ResponseBodyMode = "auto" | "raw" | "base64"
 export type TargetAuth =
   | { type: "basic"; username: string; password: string }
   | { type: "bearer"; token: string }
@@ -47,6 +48,9 @@ export interface ScrapeRequest {
   method?: SupportedMethod
   body?: string
   bodyEncoding?: "base64"
+  // How the native API returns the target's response bytes as `body`. Defaults to
+  // "auto": omitted when `html` already carries the content, byte array otherwise.
+  responseBody?: ResponseBodyMode
   /** Explicit target credentials; requires HTTP-only maxTier: 1. Instance authentication is separate. */
   targetAuth?: TargetAuth
   httpReplay?: boolean
@@ -236,8 +240,11 @@ export interface ScrapeResponse {
   captchasSolved?: string[] // captcha types solved during this request (e.g. ['turnstile', 'recaptcha-v2'])
   captchaDiagnostics?: { kind: string; status: string }[]
   proxyUsed?: boolean // true if the winning tier routed through a proxy
-  // Bun Uint8Array JSON uses numeric keys; browser Buffer JSON uses type/data.
-  body?: Record<string, number> | { type: "Buffer"; data: number[] }
+  // Target response bytes, shaped by the request's `responseBody`. Byte arrays: Bun
+  // Uint8Array JSON uses numeric keys; browser Buffer JSON uses type/data. A string is
+  // base64 and comes with `bodyEncoding: "base64"`. Omitted by default when `html` is set.
+  body?: Record<string, number> | { type: "Buffer"; data: number[] } | string
+  bodyEncoding?: "base64"
   // Upstream response headers (lowercased keys), preserved verbatim so the proxy
   // can forward Set-Cookie, Content-Disposition, Content-Range, cache validators, etc.
   responseHeaders?: Record<string, string>
