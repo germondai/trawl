@@ -2,6 +2,7 @@ import type { BrowserHandle } from "@trawl/browser"
 import { closeTemporaryContext, newFreshContext } from "@trawl/browser"
 import type { Cookie, SessionData } from "@trawl/types"
 import { capturePageFavicons } from "../favicons"
+import { solveAnubis } from "../solvers/anubis"
 import { solvePageCaptchas } from "../solvers"
 import { isAnubisVerificationUrl } from "../utils/anubis"
 import { waitForAnubisResolution } from "../utils/anubisWait"
@@ -155,6 +156,12 @@ async function runTier2Task(
           budget.remaining(),
         )
       return { tier: 2, ...terminal, durationMs: Date.now() - start }
+    }
+    // A challenge still on screen is solved here in the request process; the site's worker is
+    // only waited on when the native pass does not land.
+    if (capture.anubisDetected && hasAnubisChallenge(html) && (await solveAnubis(page, budget.remaining()))) {
+      await page.reload().catch(() => {})
+      html = await page.content()
     }
     const anubis = hasAnubisChallenge(html)
     if (!anubis && !isBlocked(mainResponse.status, html)) {
