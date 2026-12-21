@@ -12,6 +12,7 @@ import {
 import { runTier1 } from "../src/tiers/1"
 import { routeChallengeWait } from "../src/utils/challengeRouter"
 import { detectChallengeType, hasFunCaptcha, needsJs } from "../src/utils/detect"
+import { notePointer, pointerAt } from "../src/utils/pointer"
 import { withFetch } from "./helpers/fetch"
 
 const ARKOSE_SHELL = '<form id="signup"><script src="https://client-api.arkoselabs.com/v2/KEY/api.js"></script></form>'
@@ -19,6 +20,16 @@ const ARKOSE_ORIGIN = "https://client-api.arkoselabs.com"
 const COMPLETED = JSON.stringify({ eventId: "challenge-complete", payload: { sessionToken: "123.456|r=eu-west-1" } })
 
 describe("funcaptcha detection", () => {
+  test.each([
+    '<script src="https://notarkoselabs.com/api.js"></script>',
+    '<script src="https://arkoselabs.com.example.test/api.js"></script>',
+    '<script src="https://assets.example.test/js/arkoselabs.com-helper.js"></script>',
+    '<iframe src="https://example.test/?next=https://funcaptcha.com"></iframe>',
+    '<iframe src="https://funcaptcha.com@example.test/widget"></iframe>',
+  ])("ignores provider text outside the hostname: %s", (html) => {
+    expect(hasFunCaptcha(html)).toBe(false)
+  })
+
   test("detects Arkose and FunCaptcha frames", () => {
     expect(hasFunCaptcha('<iframe src="https://iframe.arkoselabs.com/KEY/index.html"></iframe>')).toBe(true)
     expect(hasFunCaptcha('<iframe src="https://funcaptcha.com/fc/api/"></iframe>')).toBe(true)
@@ -116,10 +127,10 @@ describe("funcaptcha carousel", () => {
   })
 })
 
-type MessageListener = (event: { origin: string; data: unknown }) => void
+type MessageListener = (event: { origin: string; data: unknown; source?: unknown }) => void
 
 // A host page with one Arkose frame. Page functions run against stand-ins for the browser globals.
-function arkosePage(frame: { width: number; height: number; visibility?: string }) {
+function arkosePage(frame: { width: number; height: number; visibility?: string; src?: string }) {
   const listeners: MessageListener[] = []
   const host: Record<string, unknown> = {
     addEventListener: (type: string, listener: MessageListener) => {
@@ -127,6 +138,8 @@ function arkosePage(frame: { width: number; height: number; visibility?: string 
     },
   }
   const iframe = {
+    src: frame.src ?? `${ARKOSE_ORIGIN}/KEY/index.html`,
+    contentWindow: {},
     getBoundingClientRect: () => ({
       width: frame.width,
       height: frame.height,
@@ -140,19 +153,27 @@ function arkosePage(frame: { width: number; height: number; visibility?: string 
   const globals = {
     window: host,
     document: {
+      baseURI: "https://example.test/signup",
       querySelectorAll: (selector: string) => (selector.includes("fc-token") ? [tokenField] : [iframe]),
     },
     getComputedStyle: () => ({ visibility: frame.visibility ?? "visible" }),
   }
   const mainFrame = { url: () => "https://example.test/signup" }
+  const inPage = <T>(run: () => T): T => {
+    const saved = new Map(Object.keys(globals).map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]))
+    Object.assign(globalThis, globals)
+    try {
+      return run()
+    } finally {
+      for (const [name, descriptor] of saved) {
+        if (descriptor) Object.defineProperty(globalThis, name, descriptor)
+        else delete (globalThis as Record<string, unknown>)[name]
+      }
+    }
+  }
   const page = {
     evaluate: async (run: (arg: unknown) => unknown, arg?: unknown) => {
-      Object.assign(globalThis, globals)
-      try {
-        return run(arg)
-      } finally {
-        for (const name of Object.keys(globals)) delete (globalThis as Record<string, unknown>)[name]
-      }
+      return inPage(() => run(arg))
     },
     waitForSelector: async () => null,
     frames: () => [mainFrame],
@@ -162,8 +183,10 @@ function arkosePage(frame: { width: number; height: number; visibility?: string 
   }
   return {
     page: page as unknown as Page,
-    post: (origin: string, data: unknown) => {
-      for (const listener of listeners) listener({ origin, data })
+    post: (origin: string, data: unknown, source = iframe.contentWindow) => {
+      inPage(() => {
+        for (const listener of listeners) listener({ origin, data, source })
+      })
     },
   }
 }
@@ -190,6 +213,155 @@ describe("funcaptcha solver", () => {
     )
     expect(await hasFunCaptchaWidget(arkosePage({ width: 300, height: 300 }).page, 50)).toBe(true)
   })
+
+  test("rejects a visible frame on a lookalike host", async () => {
+    const { page } = arkosePage({ width: 300, height: 300, src: "https://arkoselabs.com.example.test/widget" })
+    expect(await hasFunCaptchaWidget(page, 30)).toBe(false)
+  })
+
+  test("ignores completion from another provider frame", async () => {
+    const { page, post } = arkosePage({ width: 300, height: 300 })
+    expect(await hasFunCaptchaWidget(page, 50)).toBe(true)
+    post(ARKOSE_ORIGIN, COMPLETED, {})
+    expect(await solveFunCaptcha(page, 80)).toBe(false)
+  })
+
+  test("does not reuse a completion in a second direct call", async () => {
+    const { page, post } = arkosePage({ width: 300, height: 300 })
+    expect(await hasFunCaptchaWidget(page, 50)).toBe(true)
+    post(ARKOSE_ORIGIN, COMPLETED)
+    expect(await solveFunCaptcha(page, 200)).toBe(true)
+    expect(await solveFunCaptcha(page, 80)).toBe(false)
+  })
+
+  test("navigation after the final submission is not a confirmed pass", async () => {
+    const { page } = arkosePage({ width: 300, height: 300 })
+    const previousFetch = globalThis.fetch
+    const previousNow = Date.now
+    let navigate: ((frame: unknown) => void) | undefined
+    let submitted = 0
+    let modelCalls = 0
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const control = {
+      count: async () => 1,
+      click: async () => {
+        submitted++
+        timer = setTimeout(() => {
+          Date.now = () => previousNow() + 20_000
+          navigate?.(page.mainFrame())
+        }, 0)
+      },
+    }
+    const game = {
+      url: () => `${ARKOSE_ORIGIN}/game-core/index.html`,
+      frameElement: async () => ({
+        boundingBox: async () => ({ x: 0, y: 0, width: 300, height: 300 }),
+        dispose: async () => {},
+      }),
+      evaluate: async (_run: unknown, arg: unknown) => {
+        if (typeof arg === "number" || (arg && typeof arg === "object" && "total" in arg))
+          return "data:image/jpeg;base64,AA=="
+        return { kind: "round", instruction: "Fixture (1/1)", caption: "Fixture", current: 1, total: 2, key: "fixture" }
+      },
+      locator: () => ({ first: () => control }),
+    }
+    page.frames = (() => [page.mainFrame(), game]) as Page["frames"]
+    page.on = ((_event: string, listener: (frame: unknown) => void) => {
+      navigate = listener
+      return page
+    }) as Page["on"]
+    try {
+      globalThis.fetch = (async () => {
+        modelCalls++
+        return Response.json({ choices: [{ message: { content: '{"type":"grid","tiles":[1]}' } }] })
+      }) as unknown as typeof fetch
+      expect(await solveFunCaptcha(page, 7000)).toBe(false)
+      expect(modelCalls).toBe(1)
+      expect(submitted).toBe(1)
+    } finally {
+      clearTimeout(timer)
+      globalThis.fetch = previousFetch
+      Date.now = previousNow
+    }
+  })
+
+  test("the dispatcher invalidates cached pointer state for its adapter", async () => {
+    const { page } = arkosePage({ width: 300, height: 300 })
+    notePointer(page, { x: 10, y: 20 })
+    const result = await solvePageCaptchas(page, 80, undefined, undefined, undefined, 0, ["funcaptcha"])
+    expect(result.attempted).toEqual(["funcaptcha"])
+    expect(pointerAt(page)).toBeUndefined()
+  })
+
+  test("does not read a hidden game frame left by another widget", async () => {
+    const { page } = arkosePage({ width: 300, height: 300 })
+    let reads = 0
+    let disposed = 0
+    const hidden = {
+      url: () => `${ARKOSE_ORIGIN}/game-core/index.html`,
+      frameElement: async () => ({
+        boundingBox: async () => null,
+        dispose: async () => {
+          disposed++
+        },
+      }),
+      evaluate: async () => {
+        reads++
+        return { kind: "other" }
+      },
+    }
+    page.frames = (() => [page.mainFrame(), hidden]) as Page["frames"]
+    expect(await solveFunCaptcha(page, 80)).toBe(false)
+    expect(reads).toBe(0)
+    expect(disposed).toBeGreaterThan(0)
+  })
+
+  for (const operation of ["detect", "handle"] as const) {
+    for (const end of ["cancel", "deadline"] as const) {
+      test(`${operation} bounds a pending browser read on ${end}`, async () => {
+        let finish!: () => void
+        let reads = 0
+        const listeners = new Set<unknown>()
+        const pending = new Promise<void>((resolve) => {
+          finish = resolve
+        })
+        const page = {
+          evaluate: () => {
+            reads++
+            return pending
+          },
+          waitForSelector: () => pending,
+          on: (_name: string, listener: unknown) => listeners.add(listener),
+          off: (_name: string, listener: unknown) => listeners.delete(listener),
+        } as unknown as Page
+        const controller = new AbortController()
+        const result =
+          operation === "detect"
+            ? hasFunCaptchaWidget(page, 80, controller.signal)
+            : solveFunCaptcha(page, 80, controller.signal)
+        if (end === "cancel") controller.abort()
+        let timer: ReturnType<typeof setTimeout> | undefined
+        try {
+          expect(
+            await Promise.race([
+              result,
+              new Promise<string>((resolve) => {
+                timer = setTimeout(() => resolve("still pending"), 250)
+              }),
+            ]),
+          ).toBe(false)
+          expect(listeners.size).toBe(0)
+        } finally {
+          clearTimeout(timer)
+          const before = reads
+          finish()
+          await result
+          await Bun.sleep(0)
+          expect(reads).toBe(before)
+        }
+      })
+    }
+  }
 
   test("does not take the session token in the page for a result", async () => {
     const { page } = arkosePage({ width: 300, height: 300 })
@@ -231,5 +403,24 @@ describe("funcaptcha solver", () => {
     })
     expect(await solveFunCaptcha(untouched, 1000)).toBe(false)
     expect(await solvePageCaptchas(untouched, 1000)).toEqual({ attempted: [], solved: [] })
+  })
+
+  test("an explicitly awaited disabled adapter leaves the page untouched", async () => {
+    delete process.env.VISION_URL
+    const touched: string[] = []
+    const page = {
+      evaluate: async () => {
+        touched.push("evaluate")
+      },
+      frames: () => {
+        touched.push("frames")
+        return []
+      },
+    } as unknown as Page
+    expect(await solvePageCaptchas(page, 1000, undefined, undefined, undefined, 0, ["funcaptcha"])).toEqual({
+      attempted: [],
+      solved: [],
+    })
+    expect(touched).toEqual([])
   })
 })

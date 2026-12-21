@@ -20,6 +20,8 @@ export type ChallengeType =
   | "shumei"
   | "funcaptcha"
   | "baxia"
+  | "captchafox"
+  | "tcaptcha"
   | "none"
 
 export function isCloudflareErrorUrl(url: string): boolean {
@@ -296,7 +298,79 @@ export function hasShumei(html: string): boolean {
   )
 }
 
-// Arkose Labs FunCaptcha - 3D puzzles, rotation, tiles used by Twitter, Roblox, LinkedIn, etc.
+// CaptchaFox: behavior and proof-of-work check. Detect the widget container by its class
+// (the documented embed also carries a data-sitekey), the loader script from any
+// captchafox.com host (cdn.captchafox.com/api.js), an explicit render call, or its frame.
+export function hasCaptchaFox(html: string): boolean {
+  if (!/captchafox/i.test(html)) return false
+  const { document } = parseHTML(html)
+  const isProviderUrl = (value: string | undefined) => {
+    try {
+      const url = new URL(value ?? "", "https://example.test/")
+      return (
+        /^https?:$/.test(url.protocol) &&
+        (url.hostname === "captchafox.com" || url.hostname.endsWith(".captchafox.com"))
+      )
+    } catch {
+      return false
+    }
+  }
+  return (
+    [...document.querySelectorAll(".captchafox")].some(isActiveElement) ||
+    [...document.querySelectorAll("script")].some(
+      (script) =>
+        isActiveScript(script) &&
+        (isProviderUrl(htmlAttribute(script, "src")) ||
+          /\bcaptchafox\s*\.\s*render\s*\(/i.test(script.textContent ?? "")),
+    ) ||
+    [...document.querySelectorAll("iframe")].some(
+      (iframe) => isActiveElement(iframe) && isProviderUrl(htmlAttribute(iframe, "src")),
+    )
+  )
+}
+
+// Tencent serves the TCaptcha SDK, its challenge frames and its verify endpoint from these
+// hosts (turing.captcha.qcloud.com, ssl.captcha.qq.com, t.captcha.qq.com, captcha.gtimg.com).
+export function isTcaptchaUrl(value: string): boolean {
+  try {
+    const url = new URL(value, "https://example.test/")
+    return /^https?:$/.test(url.protocol) && /(?:^|\.)captcha\.(?:qq|gtimg|qcloud)\.com$/i.test(url.hostname)
+  } catch {
+    return false
+  }
+}
+
+// Tencent TCaptcha (TJCaptcha) - slider/image/audio CAPTCHA used by QQ, WeChat and
+// many Chinese sites. Detect either the popup iframe or the embedded dynamic widget.
+// Only Tencent's own tokens count: a bare "tcaptcha" substring also occurs in getcaptcha,
+// textcaptcha, botcaptcha, smartcaptcha and MTCaptcha markup.
+export function hasTcaptcha(html: string): boolean {
+  if (!/tcaptcha_|tencent-captcha-dy|TencentCaptcha|captcha\.(?:qq|gtimg|qcloud)\.com/i.test(html)) return false
+  const { document } = parseHTML(html)
+  return (
+    [...document.querySelectorAll("[id^='tcaptcha_'], [class*='tencent-captcha-dy']")].some(isActiveElement) ||
+    [...document.querySelectorAll("script")].some(
+      (script) =>
+        isActiveScript(script) &&
+        (isTcaptchaUrl(htmlAttribute(script, "src") ?? "") ||
+          /\bnew\s+TencentCaptcha\s*\(/.test(script.textContent ?? "")),
+    ) ||
+    [...document.querySelectorAll("iframe")].some(
+      (iframe) => isActiveElement(iframe) && isTcaptchaUrl(htmlAttribute(iframe, "src") ?? ""),
+    )
+  )
+}
+
+export function isArkoseUrl(value: string): boolean {
+  try {
+    const url = new URL(value, "https://example.test/")
+    return /^https?:$/.test(url.protocol) && /(?:^|\.)(?:arkoselabs|funcaptcha)\.com$/i.test(url.hostname)
+  } catch {
+    return false
+  }
+}
+
+// Arkose Labs FunCaptcha widgets and their active resources.
 export function hasFunCaptcha(html: string): boolean {
   if (!/arkoselabs|funcaptcha|ArkoseEnforcement/i.test(html)) return false
   const { document } = parseHTML(html)
@@ -305,11 +379,10 @@ export function hasFunCaptcha(html: string): boolean {
       isActiveElement,
     ) ||
     [...document.querySelectorAll("script")].some(
-      (script) => isActiveScript(script) && /arkoselabs\.com|funcaptcha\.com/i.test(htmlAttribute(script, "src") ?? ""),
+      (script) => isActiveScript(script) && isArkoseUrl(htmlAttribute(script, "src") ?? ""),
     ) ||
     [...document.querySelectorAll("iframe")].some(
-      (iframe) =>
-        isActiveElement(iframe) && /arkoselabs\.com|funcaptcha\.com/i.test(htmlAttribute(iframe, "src") ?? ""),
+      (iframe) => isActiveElement(iframe) && isArkoseUrl(htmlAttribute(iframe, "src") ?? ""),
     )
   )
 }
@@ -522,6 +595,8 @@ export function detectChallengeType(
   if (hasRecaptcha(html)) return "recaptcha"
   if (hasCapChallenge(html)) return "cap"
   if (hasShumei(html)) return "shumei"
+  if (hasCaptchaFox(html)) return "captchafox"
+  if (hasTcaptcha(html)) return "tcaptcha"
   if (hasFunCaptcha(html)) return "funcaptcha"
   if (hasBaxiaPunish(html, headers)) return "baxia"
   return "none"
@@ -555,6 +630,8 @@ export function needsJs(html: string, headers: Record<string, string>): boolean 
     hasFriendlyCaptcha(html) ||
     hasCapChallenge(html) ||
     hasShumei(html) ||
+    hasCaptchaFox(html) ||
+    hasTcaptcha(html) ||
     hasFunCaptcha(html) ||
     hasBaxiaPunish(html, headers)
   )

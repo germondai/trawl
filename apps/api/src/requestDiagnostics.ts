@@ -29,6 +29,8 @@ const reasons = new Set([
   "altcha-shell",
   "friendly-captcha-shell",
   "shumei-shell",
+  "captchafox-shell",
+  "tcaptcha-shell",
   "funcaptcha-shell",
   "akamai-interstitial",
   "aws-waf-captcha-required",
