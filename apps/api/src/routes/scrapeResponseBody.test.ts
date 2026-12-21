@@ -1,6 +1,6 @@
-import { afterAll, describe, expect, test } from "bun:test"
+import { afterAll, describe, expect, spyOn, test } from "bun:test"
 import { gzipSync } from "node:zlib"
-import type { OrchestratorDeps } from "@trawl/tiers"
+import { BrowserSessions, type OrchestratorDeps } from "@trawl/tiers"
 import { MetricsStore } from "../metrics"
 import { serializeResponseBody } from "../responseBody"
 import { scrapeRoute } from "./scrape"
@@ -10,6 +10,7 @@ const html = `<html><head><title>Listing</title></head><body>${"<p>ad row</p>".r
 const pdf = Uint8Array.from([...Buffer.from("%PDF-1.7\n"), 0x00, 0xff, 0xfe, 0x80, ...Array(4_000).fill(0x9c)])
 
 const origin = Bun.serve({
+  hostname: "127.0.0.1",
   port: 0,
   fetch(request) {
     const path = new URL(request.url).pathname
@@ -104,6 +105,59 @@ describe("POST /scrape response body", () => {
     expect(status).toBe(400)
     expect(json.error).toContain("responseBody must be one of")
   })
+})
+
+test("POST /sessions/:id/scrape applies the body modes to a session result", async () => {
+  const sessions = new BrowserSessions(deps)
+  const options = spyOn(sessions, "options").mockReturnValue({})
+  const proxy = spyOn(sessions, "publicNetworkProxy").mockReturnValue(undefined)
+  // The session result is controlled here; browser execution is covered by the session suite.
+  const use = spyOn(sessions, "use").mockResolvedValue({
+    url: "https://example.test/",
+    html,
+    body: Buffer.from(html),
+    cookies: [],
+    userAgent: "fixture-agent",
+    statusCode: 200,
+    tier: 3,
+    sessionCached: false,
+    timings: [],
+    totalMs: 1,
+    proxyUsed: false,
+  })
+  const sessionApp = scrapeRoute(
+    () => ({ ...deps, sessions }),
+    () => true,
+    store,
+  )
+  try {
+    for (const responseBody of [undefined, "raw", "base64"]) {
+      const response = await sessionApp.handle(
+        new Request("http://localhost/sessions/account/scrape", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ url: "https://example.test/", responseBody, detectWaf: false }),
+        }),
+      )
+      expect(response.status).toBe(200)
+      const json = await response.json()
+      expect(json.html).toBe(html)
+      if (responseBody === "base64") {
+        expect(json.bodyEncoding).toBe("base64")
+        expect(Buffer.from(json.body, "base64").toString()).toBe(html)
+      } else {
+        expect(json.bodyEncoding).toBeUndefined()
+        if (responseBody === "raw") expect(bytesOf(json.body)).toEqual(Buffer.from(html))
+        else expect(json.body).toBeUndefined()
+      }
+    }
+    expect(use.mock.calls.map(([id]) => id)).toEqual(["account", "account", "account"])
+  } finally {
+    use.mockRestore()
+    proxy.mockRestore()
+    options.mockRestore()
+    await sessions.shutdown()
+  }
 })
 
 describe("serializeResponseBody", () => {
