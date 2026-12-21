@@ -46,17 +46,20 @@ export async function readAnubisChallenge(page: Page): Promise<AnubisChallenge |
 export function anubisProof(randomData: string, difficulty: number): { nonce: number; response: string } | undefined {
   if (difficulty < 1 || difficulty > MAX_DIFFICULTY) return undefined
   const prefix = "0".repeat(difficulty)
-  for (let nonce = 0; ; nonce++) {
+  // The search space is 16^difficulty; stop a little past it instead of at a fixed count that
+  // would bail out on difficulty 5 and 6 before their space is exhausted.
+  const limit = 16 ** difficulty * 4
+  for (let nonce = 0; nonce < limit; nonce++) {
     const response = createHash("sha256").update(randomData).update(String(nonce)).digest("hex")
     if (response.startsWith(prefix)) return { nonce, response }
-    if (nonce > 1_000_000) return undefined
   }
+  return undefined
 }
 
 // Posts the answer and proves it: the next fetch of the same URL must no longer carry a
 // challenge. The request client shares the context's cookie jar, so the pass cookie sticks.
-export async function solveAnubis(page: Page, timeoutMs: number): Promise<boolean> {
-  if (timeoutMs <= 0 || page.isClosed()) return false
+export async function solveAnubis(page: Page, timeoutMs: number, signal?: AbortSignal): Promise<boolean> {
+  if (timeoutMs <= 0 || page.isClosed() || signal?.aborted) return false
   const started = Date.now()
   const challenge = await readAnubisChallenge(page)
   if (!challenge) return false
@@ -72,11 +75,11 @@ export async function solveAnubis(page: Page, timeoutMs: number): Promise<boolea
   const pass = await page.request.get(answer.toString(), { timeout: Math.max(1, timeoutMs) }).catch(() => undefined)
   if (!pass?.ok()) return false
   const deadline = Date.now() + Math.max(0, timeoutMs - (Date.now() - started))
-  while (Date.now() < deadline) {
+  while (Date.now() < deadline && !signal?.aborted) {
     const body = await page.request.get(page.url(), { timeout: Math.max(1, deadline - Date.now()) }).catch(() => undefined)
     const html = body?.ok() ? await body.text().catch(() => "") : ""
     if (html && !detectAnubisPage(html)) return true
-    await sleep(Math.min(300, Math.max(1, deadline - Date.now())))
+    await sleep(Math.min(300, Math.max(1, deadline - Date.now())), signal)
   }
   return false
 }

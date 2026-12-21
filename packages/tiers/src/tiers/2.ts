@@ -159,8 +159,12 @@ async function runTier2Task(
     }
     // A challenge still on screen is solved here in the request process; the site's worker is
     // only waited on when the native pass does not land.
-    if (capture.anubisDetected && hasAnubisChallenge(html) && (await solveAnubis(page, budget.remaining()))) {
-      await page.reload().catch(() => {})
+    if (
+      capture.anubisDetected &&
+      hasAnubisChallenge(html) &&
+      (await solveAnubis(page, budget.remaining(), budget.signal)) &&
+      (await page.reload().then(() => true).catch(() => false))
+    ) {
       html = await page.content()
     }
     const anubis = hasAnubisChallenge(html)
