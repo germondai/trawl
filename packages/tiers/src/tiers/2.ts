@@ -2,8 +2,8 @@ import type { BrowserHandle } from "@trawl/browser"
 import { closeTemporaryContext, newFreshContext } from "@trawl/browser"
 import type { Cookie, SessionData } from "@trawl/types"
 import { capturePageFavicons } from "../favicons"
-import { solveAnubis } from "../solvers/anubis"
 import { solvePageCaptchas } from "../solvers"
+import { solveAnubis } from "../solvers/anubis"
 import { isAnubisVerificationUrl } from "../utils/anubis"
 import { waitForAnubisResolution } from "../utils/anubisWait"
 import { waitForBaxiaNavigation } from "../utils/baxiaWait"
@@ -163,7 +163,10 @@ async function runTier2Task(
       capture.anubisDetected &&
       hasAnubisChallenge(html) &&
       (await solveAnubis(page, budget.remaining(), budget.signal)) &&
-      (await page.reload().then(() => true).catch(() => false))
+      (await page
+        .reload()
+        .then(() => true)
+        .catch(() => false))
     ) {
       html = await page.content()
     }

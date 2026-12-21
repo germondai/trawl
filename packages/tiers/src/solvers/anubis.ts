@@ -85,7 +85,9 @@ export async function solveAnubis(page: Page, timeoutMs: number, signal?: AbortS
   }
   const deadline = Date.now() + Math.max(0, timeoutMs - (Date.now() - started))
   while (Date.now() < deadline && !signal?.aborted) {
-    const body = await page.request.get(page.url(), { timeout: Math.max(1, deadline - Date.now()) }).catch(() => undefined)
+    const body = await page.request
+      .get(page.url(), { timeout: Math.max(1, deadline - Date.now()) })
+      .catch(() => undefined)
     const html = body?.ok() ? await body.text().catch(() => "") : ""
     if (html && !detectAnubisPage(html)) {
       console.log("[anubis] solved, the challenge is gone")

@@ -58,7 +58,11 @@
   },
   "overrides": [
     {
-      "includes": ["**/*.svelte", "**/*.astro", "**/*.vue"],
+      "includes": [
+        "**/*.svelte",
+        "**/*.astro",
+        "**/*.vue"
+      ],
       "linter": {
         "rules": {
           "style": {
@@ -78,7 +82,11 @@
       }
     },
     {
-      "includes": ["**/tests/**", "**/*.test.ts", "**/*.spec.ts"],
+      "includes": [
+        "**/tests/**",
+        "**/*.test.ts",
+        "**/*.spec.ts"
+      ],
       "linter": {
         "rules": {
           "suspicious": {
@@ -88,11 +96,30 @@
       }
     },
     {
-      "includes": ["packages/tiers/src/solvers/recaptcha.ts", "packages/tiers/src/utils/anubis.ts"],
+      "includes": [
+        "packages/tiers/src/solvers/recaptcha.ts",
+        "packages/tiers/src/utils/anubis.ts"
+      ],
       "linter": {
         "rules": {
           "performance": {
             "useDomNodeTextContent": "off"
+          }
+        }
+      }
+    },
+    {
+      "includes": [
+        "**/apps/desktop/app/assets/css/main.css",
+        "**/apps/desktop/app/components/RequestFields.vue"
+      ],
+      "linter": {
+        "rules": {
+          "style": {
+            "noDescendingSpecificity": "off"
+          },
+          "complexity": {
+            "noImportantStyles": "off"
           }
         }
       }

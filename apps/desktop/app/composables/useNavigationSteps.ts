@@ -32,7 +32,7 @@ export function createNavigationSteps(page: Page = "overview") {
     entries: [{ id: sequence, page, selections: {}, modals: [] } as NavigationStep],
     index: 0,
   })
-  const current = computed(() => state.value.entries[state.value.index]!)
+  const current = computed(() => state.value.entries[state.value.index] ?? state.value.entries[0])
   const listeners = new Set<(change: Change) => void>()
   const modals = new Map<
     number,
@@ -80,13 +80,17 @@ export function createNavigationSteps(page: Page = "overview") {
     let index = 0
     state.value.entries.forEach((entry, i) => {
       const next = map(entry)
-      if (!entries.length || !same(entries[entries.length - 1]!, next)) entries.push(next)
+      const last = entries[entries.length - 1]
+      if (!last || !same(last, next)) entries.push(next)
       if (i === state.value.index) index = entries.length - 1
     })
     if (
       index === state.value.index &&
       entries.length === state.value.entries.length &&
-      entries.every((entry, i) => entry.id === state.value.entries[i]!.id && same(entry, state.value.entries[i]!))
+      entries.every((entry, i) => {
+        const previous = state.value.entries[i]
+        return previous !== undefined && entry.id === previous.id && same(entry, previous)
+      })
     )
       return
     apply(entries, index, "replace")
@@ -264,9 +268,10 @@ export const confirmationContent = {
       return
     const target = event.target as HTMLElement
     const footer = target.closest('[data-slot="footer"]')
-    if (!footer || !target.closest("button")) return
+    const button = target.closest("button")
+    if (!footer || !button) return
     const buttons = [...footer.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")]
-    const index = buttons.indexOf(target.closest("button")!)
+    const index = buttons.indexOf(button)
     event.preventDefault()
     buttons[
       (index + (event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 1) + buttons.length) % buttons.length
@@ -291,7 +296,8 @@ export function useBrowserNavigation(navigation: Navigation, request: (id: numbe
     const drain = () => {
       if (expected !== undefined || restoring) return
       while (queue.length) {
-        const action = queue.shift()!
+        const action = queue.shift()
+        if (!action) break
         if (action.change === "move") {
           const candidates = [...positions].filter(([, id]) => id === action.id).map(([offset]) => offset)
           const target = candidates.sort((a, b) => Math.abs(a - position) - Math.abs(b - position))[0]

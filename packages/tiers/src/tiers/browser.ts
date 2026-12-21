@@ -2,8 +2,8 @@ import type { BrowserHandle } from "@trawl/browser"
 import { closeTemporaryContext, FINGERPRINT, newFreshContext } from "@trawl/browser"
 import type { Cookie } from "@trawl/types"
 import { capturePageFavicons } from "../favicons"
-import { solveAnubis } from "../solvers/anubis"
 import { solvePageCaptchas } from "../solvers"
+import { solveAnubis } from "../solvers/anubis"
 import { hasBaxiaNcWidget, solveBaxiaNc } from "../solvers/baxiaNc"
 import { waitForBaxiaNavigation } from "../utils/baxiaWait"
 import { reportBlocked } from "../utils/blockedEvidence"
@@ -212,7 +212,13 @@ async function runBrowserTierTask<T extends 3 | 4>(
     // The browser tier reaches anubis pages too; solve the PoW here so the router below never
     // sees a challenge it does not know.
     if (capture.anubisDetected && hasAnubisChallenge(peekHtml) && (await solveAnubis(page, remaining, budget.signal))) {
-      if (await page.reload().then(() => true).catch(() => false)) peekHtml = await page.content().catch(() => "")
+      if (
+        await page
+          .reload()
+          .then(() => true)
+          .catch(() => false)
+      )
+        peekHtml = await page.content().catch(() => "")
     }
     const terminal = terminalResponseFailure(peekHtml, mainResponse.headers)
     if (terminal) {

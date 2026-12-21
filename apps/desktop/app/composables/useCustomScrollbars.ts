@@ -20,7 +20,8 @@ export function useCustomScrollbars() {
   function animate(now: number) {
     frame = 0
     for (const element of moving) {
-      const thumb = thumbs.get(element)!
+      const thumb = thumbs.get(element)
+      if (!thumb) continue
       let done = true
       for (const value of [thumb.inset, thumb.alpha]) {
         const progress = reducedMotion.value === "reduce" ? 1 : Math.max(0, Math.min(1, (now - value.start) / 160))
