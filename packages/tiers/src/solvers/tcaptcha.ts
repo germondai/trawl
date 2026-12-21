@@ -1,4 +1,4 @@
-import { sleep } from "../utils/deadline"
+import { RequestBudget, sleep } from "../utils/deadline"
 import { isTcaptchaUrl } from "../utils/detect"
 import { transcribeAudioBytes } from "./stt"
 import {
@@ -109,38 +109,51 @@ interface Verdict {
 function watchVerdict(page: Page): Verdict {
   // The listener sets this while the solver awaits, so it lives on an object.
   const state = { passed: false }
+  let stopped = false
   const onResponse = async (response: Response) => {
     try {
+      if (stopped) return
       const url = response.url()
       if (!/\/cap_union_new_verify\b/.test(url) || !isTcaptchaUrl(url)) return
       if (Number(response.headers()["content-length"]) > MAX_VERIFY_BYTES) return
       const body = await response.text()
-      if (body.length <= MAX_VERIFY_BYTES && isPassingVerifyBody(body)) state.passed = true
+      if (!stopped && body.length <= MAX_VERIFY_BYTES && isPassingVerifyBody(body)) state.passed = true
     } catch {}
   }
   page.on?.("response", onResponse)
-  return { passed: () => state.passed, stop: () => page.off?.("response", onResponse) }
+  return {
+    passed: () => state.passed,
+    stop: () => {
+      stopped = true
+      page.off?.("response", onResponse)
+    },
+  }
 }
 
 // The popup's challenge frame: on Tencent's host, or carrying the slider background. A frame
 // that is not displayed (the SDK can load one ahead of time) is not a challenge yet.
-async function findChallengeFrame(page: Page): Promise<Frame | undefined> {
+async function findChallengeFrame(page: Page, signal?: AbortSignal): Promise<Frame | undefined> {
+  signal?.throwIfAborted()
   for (const frame of page.frames()) {
+    signal?.throwIfAborted()
     if (frame === page.mainFrame() || frame.isDetached()) continue
     const ours =
       isTcaptchaUrl(frame.url()) ||
       (await frame.evaluate((sel) => Boolean(document.querySelector(sel)), POPUP_SLIDE_BG).catch(() => false))
+    signal?.throwIfAborted()
     if (!ours) continue
     const box = await frame
       .frameElement()
       .then(async (element) => {
         try {
+          signal?.throwIfAborted()
           return await element.boundingBox()
         } finally {
           await element.dispose().catch(() => {})
         }
       })
       .catch(() => null)
+    signal?.throwIfAborted()
     if (box && box.width >= 20 && box.height >= 20) return frame
   }
   return undefined
@@ -149,7 +162,8 @@ async function findChallengeFrame(page: Page): Promise<Frame | undefined> {
 // One detector for hasTcaptchaWidget and solveTcaptcha. A visible popup wrapper or a visible
 // challenge frame is the popup; the inline widget or its robot checkbox is the embedded format.
 // A navigation that destroys the context reads as no widget.
-async function locateWidget(page: Page): Promise<{ format: TcaptchaFormat; frame?: Frame }> {
+async function locateWidget(page: Page, signal?: AbortSignal): Promise<{ format: TcaptchaFormat; frame?: Frame }> {
+  signal?.throwIfAborted()
   const marked = await page
     .evaluate(
       ([popupSel, embeddedSel, robotBoxSel]) => {
@@ -171,8 +185,9 @@ async function locateWidget(page: Page): Promise<{ format: TcaptchaFormat; frame
       [POPUP_WRAPPER, EMBEDDED_CONTENT, EMBEDDED_ROBOT_BOX] as const,
     )
     .catch(() => "none" as const)
+  signal?.throwIfAborted()
   if (marked === "embedded") return { format: marked }
-  const frame = await findChallengeFrame(page)
+  const frame = await findChallengeFrame(page, signal)
   if (frame) return { format: "popup", frame }
   return { format: marked }
 }
@@ -225,19 +240,25 @@ async function fetchImagePixels(
   scope: Scope,
   imageUrl: string,
   maxPixels: number,
+  deadline: number,
+  signal: AbortSignal,
 ): Promise<{ width: number; height: number; pixels?: number[] } | undefined> {
+  signal.throwIfAborted()
+  const timeoutMs = Math.max(0, Math.min(10_000, deadline - Date.now()))
+  if (!timeoutMs) return undefined
   return scope
     .evaluate(
-      async ({ url, maxPixels }) => {
+      async ({ url, maxPixels, timeoutMs }) => {
         return new Promise<{ width: number; height: number; pixels?: number[] } | undefined>((resolve) => {
           const img = new Image()
           const finish = (value?: { width: number; height: number; pixels?: number[] }) => {
             clearTimeout(timer)
             img.onload = null
             img.onerror = null
+            img.src = ""
             resolve(value)
           }
-          const timer = setTimeout(() => finish(), 10000)
+          const timer = setTimeout(() => finish(), timeoutMs)
           img.crossOrigin = "anonymous"
           img.onerror = () => finish()
           img.onload = () => {
@@ -265,7 +286,7 @@ async function fetchImagePixels(
           img.src = url
         })
       },
-      { url: imageUrl, maxPixels },
+      { url: imageUrl, maxPixels, timeoutMs },
     )
     .catch(() => undefined)
 }
@@ -332,7 +353,13 @@ async function readSlider(
 }
 
 // Calculate drag distance using image matching
-async function calculateDragDistance(scope: Scope, info: SliderInfo): Promise<number | undefined> {
+async function calculateDragDistance(
+  scope: Scope,
+  info: SliderInfo,
+  deadline: number,
+  signal: AbortSignal,
+): Promise<number | undefined> {
+  signal.throwIfAborted()
   const { bgRect, pieceRect } = info
   if (!info.bgUrl || !info.pieceUrl) {
     console.log(
@@ -342,7 +369,8 @@ async function calculateDragDistance(scope: Scope, info: SliderInfo): Promise<nu
   }
 
   // Fetch background image
-  const bgImage = await fetchImagePixels(scope, info.bgUrl, MAX_TCAPTCHA_PIXELS)
+  const bgImage = await fetchImagePixels(scope, info.bgUrl, MAX_TCAPTCHA_PIXELS, deadline, signal)
+  signal.throwIfAborted()
   if (!bgImage?.pixels) {
     console.log(
       bgImage
@@ -353,7 +381,8 @@ async function calculateDragDistance(scope: Scope, info: SliderInfo): Promise<nu
   }
 
   // Fetch piece sprite atlas
-  const atlasImage = await fetchImagePixels(scope, info.pieceUrl, MAX_ATLAS_PIXELS)
+  const atlasImage = await fetchImagePixels(scope, info.pieceUrl, MAX_ATLAS_PIXELS, deadline, signal)
+  signal.throwIfAborted()
   if (!atlasImage?.pixels) {
     console.log(
       atlasImage
@@ -464,6 +493,7 @@ function resizeImage(
 // Human-like drag: smoothstep acceleration, overshoot, then correction. `handle` is in page
 // coordinates, which is what page.mouse takes.
 async function humanDrag(page: Page, handle: Box, distance: number, signal: AbortSignal): Promise<void> {
+  signal.throwIfAborted()
   const startX = handle.x + handle.width / 2
   const startY = handle.y + handle.height / 2
 
@@ -561,12 +591,16 @@ async function waitForPass(
 // Ask for a new challenge so the next attempt does not repeat the same image.
 async function refreshChallenge(page: Page, frame: Frame | undefined, signal: AbortSignal): Promise<void> {
   const control = (frame ?? page).locator(frame ? POPUP_REFRESH : EMBEDDED_REFRESH).first()
-  if (await control.count().catch(() => 0)) await control.click({ timeout: 2000 }).catch(() => {})
+  signal.throwIfAborted()
+  const present = await control.count().catch(() => 0)
+  signal.throwIfAborted()
+  if (present) await control.click({ timeout: 2000 }).catch(() => {})
   await sleep(1500, signal)
 }
 
 // Click the embedded robot checkbox. Returns whether there was one to click.
-async function clickRobotCheckbox(page: Page): Promise<boolean> {
+async function clickRobotCheckbox(page: Page, signal: AbortSignal): Promise<boolean> {
+  signal.throwIfAborted()
   const checkbox = await page
     .evaluate((sel) => {
       const el = document.querySelector(sel)
@@ -576,6 +610,7 @@ async function clickRobotCheckbox(page: Page): Promise<boolean> {
     }, EMBEDDED_ROBOT_BOX)
     .catch(() => undefined)
 
+  signal.throwIfAborted()
   if (!checkbox) return false
   await page.mouse.click(checkbox.x + checkbox.width / 2, checkbox.y + checkbox.height / 2)
   return true
@@ -589,11 +624,14 @@ async function openEmbedded(
   verdict: Verdict,
   signal: AbortSignal,
 ): Promise<TcaptchaChallengeType | "passed"> {
-  if (click && !(await clickRobotCheckbox(page))) return "unknown"
+  signal.throwIfAborted()
+  if (click && !(await clickRobotCheckbox(page, signal))) return "unknown"
   const until = Date.now() + 3000
   while (!signal.aborted) {
     if (verdict.passed() || (await checkEmbeddedSuccess(page))) return "passed"
+    signal.throwIfAborted()
     if (await hasEmbeddedSlider(page)) return "slider"
+    signal.throwIfAborted()
     const type = await detectChallengeType(page)
     if (type === "graphic" || type === "audio") return type
     // Slider markup that never became visible is not an open challenge.
@@ -614,8 +652,11 @@ async function solveEmbedded(page: Page, deadline: number, signal: AbortSignal, 
     }
 
     // The robot checkbox comes first; it passes or opens a slider, graphic or audio challenge.
+    signal.throwIfAborted()
     if (!(await hasEmbeddedSlider(page))) {
+      signal.throwIfAborted()
       let state: TcaptchaChallengeType | "passed" = await detectChallengeType(page)
+      signal.throwIfAborted()
       if (state !== "graphic" && state !== "audio") {
         const click: boolean = !clicked && state === "one-click"
         clicked ||= click
@@ -640,6 +681,7 @@ async function solveEmbedded(page: Page, deadline: number, signal: AbortSignal, 
       handle: EMBEDDED_HANDLE,
       sizedPiece: false,
     })
+    signal.throwIfAborted()
     if (!info) {
       console.log("[tcaptcha] embedded: could not get challenge info, refreshing")
       await refreshChallenge(page, undefined, signal)
@@ -647,7 +689,7 @@ async function solveEmbedded(page: Page, deadline: number, signal: AbortSignal, 
     }
 
     // Calculate drag distance
-    const distance = await calculateDragDistance(page, info)
+    const distance = await calculateDragDistance(page, info, deadline, signal)
     if (distance === undefined || distance <= 3) {
       console.log(`[tcaptcha] embedded: invalid distance ${distance?.toFixed(1)}, refreshing`)
       await refreshChallenge(page, undefined, signal)
@@ -689,7 +731,7 @@ async function waitForChallengeFrame(page: Page, ms: number, signal: AbortSignal
   const until = Date.now() + ms
   let closedSince: number | undefined
   while (!signal.aborted) {
-    const widget = await locateWidget(page)
+    const widget = await locateWidget(page, signal)
     if (widget.frame) return widget.frame
     if (widget.format === "none") closedSince ??= Date.now()
     else closedSince = undefined
@@ -703,7 +745,7 @@ async function waitForChallengeFrame(page: Page, ms: number, signal: AbortSignal
 // the context, or the solve budget running out, ends the wait without undoing the pass.
 async function waitForPopupClose(page: Page, signal: AbortSignal): Promise<void> {
   for (let j = 0; j < 20 && !signal.aborted; j++) {
-    if ((await locateWidget(page)).format !== "popup") return
+    if ((await locateWidget(page, signal)).format !== "popup") return
     await sleep(400, signal).catch(() => {})
   }
 }
@@ -727,6 +769,7 @@ async function solvePopup(page: Page, deadline: number, signal: AbortSignal, ver
     }
 
     const type = await detectChallengeType(page, frame)
+    signal.throwIfAborted()
     if (type === "graphic" || type === "audio") return solvePictureOrAudio(page, frame, type, deadline, signal, verdict)
 
     // Get challenge info
@@ -736,6 +779,7 @@ async function solvePopup(page: Page, deadline: number, signal: AbortSignal, ver
       handle: POPUP_HANDLE,
       sizedPiece: true,
     })
+    signal.throwIfAborted()
     if (!info) {
       console.log("[tcaptcha] popup: could not get challenge info, refreshing")
       await refreshChallenge(page, frame, signal)
@@ -743,7 +787,7 @@ async function solvePopup(page: Page, deadline: number, signal: AbortSignal, ver
     }
 
     // Calculate drag distance
-    const distance = await calculateDragDistance(frame, info)
+    const distance = await calculateDragDistance(frame, info, deadline, signal)
     if (distance === undefined || distance <= 3) {
       console.log(`[tcaptcha] popup: invalid distance ${distance?.toFixed(1)}, refreshing`)
       await refreshChallenge(page, frame, signal)
@@ -769,7 +813,7 @@ async function solvePopup(page: Page, deadline: number, signal: AbortSignal, ver
 
     // Check result
     for (let i = 0; i < 16 && !signal.aborted; i++) {
-      const current = await findChallengeFrame(page)
+      const current = await findChallengeFrame(page, signal)
       if (verdict.passed() || (current && (await checkPopupSuccess(current)))) {
         console.log(`[tcaptcha] popup: ✓ solved on attempt ${attempt}`)
         await waitForPopupClose(page, signal)
@@ -831,6 +875,7 @@ async function solveGraphic(
       .evaluate((sel) => document.querySelector(sel)?.textContent?.trim() || "", GRAPHIC_PROMPT)
       .catch(() => "")
 
+    signal.throwIfAborted()
     if (!instruction) {
       console.log("[tcaptcha] graphic: no instruction found")
       return false
@@ -843,6 +888,7 @@ async function solveGraphic(
       .boundingBox({ timeout: 2000 })
       .catch(() => null)
 
+    signal.throwIfAborted()
     if (!gridBox || gridBox.width < 50 || gridBox.height < 50) {
       console.log("[tcaptcha] graphic: image grid not found")
       return false
@@ -859,6 +905,7 @@ async function solveGraphic(
       })
       .catch(() => null)
 
+    signal.throwIfAborted()
     if (!screenshot || screenshot.byteLength > MAX_VISION_IMAGE_BYTES) {
       console.log("[tcaptcha] graphic: could not capture screenshot")
       return false
@@ -874,6 +921,7 @@ async function solveGraphic(
       Math.max(1, deadline - Date.now()),
     )
 
+    signal.throwIfAborted()
     if (answer?.type !== "grid" || !answer.tiles.length) {
       console.log("[tcaptcha] graphic: vision model did not return grid tiles")
       await sleep(1000, signal)
@@ -891,6 +939,7 @@ async function solveGraphic(
         .nth(tile - 1)
         .boundingBox({ timeout: 1000 })
         .catch(() => null)
+      signal.throwIfAborted()
       if (!box) continue
       const x = box.x + box.width / 2
       const y = box.y + box.height / 2
@@ -902,7 +951,9 @@ async function solveGraphic(
 
     // Look for and click submit button
     const submit = scope.locator(GRAPHIC_SUBMIT).first()
-    if (await submit.count().catch(() => 0)) await submit.click({ timeout: 2000 }).catch(() => {})
+    const present = await submit.count().catch(() => 0)
+    signal.throwIfAborted()
+    if (present) await submit.click({ timeout: 2000 }).catch(() => {})
 
     // Check if solved
     if (await waitForPass(page, frame, verdict, 4000, signal)) {
@@ -917,27 +968,57 @@ async function solveGraphic(
   return false
 }
 
-// Download the challenge audio through the browser context's request client, which keeps the
-// context's proxy and cookies. The status and size are checked before the bytes are used.
+// Read decoded audio incrementally in its document so proxy, cookies and browser access
+// rules still apply. The request client buffers whole responses before exposing them.
 async function downloadAudio(
-  page: Page,
+  scope: Scope,
   url: string,
   timeoutMs: number,
   signal: AbortSignal,
 ): Promise<Uint8Array | undefined> {
+  signal.throwIfAborted()
   if (!/^https?:\/\//i.test(url) || timeoutMs <= 0) return undefined
-  const response = await page.request.get(url, { timeout: timeoutMs }).catch(() => undefined)
-  if (!response) return undefined
-  try {
-    if (signal.aborted || !response.ok()) return undefined
-    if (Number(response.headers()["content-length"]) > MAX_AUDIO_BYTES) return undefined
-    const body = await response.body()
-    return body.byteLength > 0 && body.byteLength <= MAX_AUDIO_BYTES ? new Uint8Array(body) : undefined
-  } catch {
-    return undefined
-  } finally {
-    await response.dispose().catch(() => {})
-  }
+  const bytes = await scope
+    .evaluate(
+      async ({ url, maxBytes, timeoutMs }) => {
+        const controller = new AbortController()
+        const timer = setTimeout(() => controller.abort(), timeoutMs)
+        let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
+        try {
+          const response = await fetch(url, { credentials: "include", signal: controller.signal })
+          if (!response.ok || !response.body || Number(response.headers.get("content-length")) > maxBytes) return
+          reader = response.body.getReader()
+          const chunks: Uint8Array[] = []
+          let size = 0
+          while (true) {
+            const next = await reader.read()
+            if (next.done) break
+            size += next.value.byteLength
+            if (size > maxBytes) return
+            chunks.push(next.value)
+          }
+          if (!size) return
+          const bytes = new Uint8Array(size)
+          let offset = 0
+          for (const chunk of chunks) {
+            bytes.set(chunk, offset)
+            offset += chunk.byteLength
+          }
+          return Array.from(bytes)
+        } catch {
+          return
+        } finally {
+          controller.abort()
+          clearTimeout(timer)
+          await reader?.cancel().catch(() => {})
+          reader?.releaseLock()
+        }
+      },
+      { url, maxBytes: MAX_AUDIO_BYTES, timeoutMs },
+    )
+    .catch(() => undefined)
+  signal.throwIfAborted()
+  return bytes ? new Uint8Array(bytes) : undefined
 }
 
 // Solve audio challenge using speech-to-text
@@ -971,6 +1052,7 @@ async function solveAudio(
       )
       .catch(() => ({ hasPlayBtn: false, hasInput: false, audioUrl: "" }))
 
+    signal.throwIfAborted()
     if (!audioData.hasPlayBtn || !audioData.hasInput) {
       // Try to switch to audio mode
       const switched = await scope
@@ -991,7 +1073,7 @@ async function solveAudio(
 
     // If we have an audio URL, transcribe it
     if (audioData.audioUrl) {
-      const audioBytes = await downloadAudio(page, audioData.audioUrl, Math.min(10_000, deadline - Date.now()), signal)
+      const audioBytes = await downloadAudio(scope, audioData.audioUrl, Math.min(10_000, deadline - Date.now()), signal)
 
       if (!audioBytes) {
         console.log("[tcaptcha] audio: could not fetch audio")
@@ -1007,6 +1089,7 @@ async function solveAudio(
         "zh", // TCaptcha audio is usually in Chinese
       )
 
+      signal.throwIfAborted()
       if (!transcript) {
         console.log("[tcaptcha] audio: transcription failed")
         await sleep(1000, signal)
@@ -1028,6 +1111,7 @@ async function solveAudio(
         .then(() => true)
         .catch(() => false)
 
+      signal.throwIfAborted()
       if (!submitted) {
         // Try pressing Enter
         await input.press("Enter", { timeout: 2000 }).catch(() => {})
@@ -1058,45 +1142,48 @@ async function solveAudio(
 
 export async function solveTcaptcha(page: Page, timeoutMs = 30_000, signal?: AbortSignal): Promise<boolean> {
   if (timeoutMs <= 0 || signal?.aborted) return false
-
-  const abort = signal
-    ? AbortSignal.any([signal, AbortSignal.timeout(Math.max(1, timeoutMs))])
-    : AbortSignal.timeout(Math.max(1, timeoutMs))
-
-  const deadline = Date.now() + timeoutMs
+  const budget = new RequestBudget(timeoutMs, signal)
+  const abort = budget.signal
   const verdict = watchVerdict(page)
-
   try {
-    const widget = await locateWidget(page)
-    console.log(`[tcaptcha] detected format: ${widget.format}`)
-
-    if (widget.format === "none") {
-      console.log("[tcaptcha] no widget detected")
-      return false
-    }
-
-    // Each format detects its challenge type in the document that renders it.
-    return widget.format === "embedded"
-      ? await solveEmbedded(page, deadline, abort, verdict)
-      : await solvePopup(page, deadline, abort, verdict)
+    return await budget.run(async () => {
+      budget.check()
+      const widget = await locateWidget(page, abort)
+      budget.check()
+      console.log(`[tcaptcha] detected format: ${widget.format}`)
+      if (widget.format === "none") return false
+      return widget.format === "embedded"
+        ? await solveEmbedded(page, budget.deadline, abort, verdict)
+        : await solvePopup(page, budget.deadline, abort, verdict)
+    })
   } catch (err) {
-    // Accepting the CAPTCHA can navigate and destroy the context mid-check; the pass still counts.
-    if (verdict.passed()) return true
+    // A confirmed pass can survive navigation, but not request cancellation or expiry.
+    if (!abort.aborted && budget.remaining() > 0 && verdict.passed()) return true
     if (!abort.aborted) console.log("[tcaptcha] error:", err instanceof Error ? err.message : err)
     return false
   } finally {
     verdict.stop()
+    budget.dispose()
   }
 }
 
-export async function hasTcaptchaWidget(page: Page, timeout = 2000): Promise<boolean> {
-  const deadline = Date.now() + timeout
-  const POLL_INTERVAL = 200
-
-  while (Date.now() < deadline) {
-    if ((await locateWidget(page)).format !== "none") return true
-    await sleep(POLL_INTERVAL)
+export async function hasTcaptchaWidget(page: Page, timeout = 2000, signal?: AbortSignal): Promise<boolean> {
+  if (timeout <= 0 || signal?.aborted) return false
+  const budget = new RequestBudget(timeout, signal)
+  try {
+    return await budget.run(async () => {
+      budget.check()
+      while (budget.remaining() > 0) {
+        const widget = await locateWidget(page, budget.signal)
+        budget.check()
+        if (widget.format !== "none") return true
+        await sleep(Math.min(200, budget.remaining()), budget.signal)
+      }
+      return false
+    })
+  } catch {
+    return false
+  } finally {
+    budget.dispose()
   }
-
-  return false
 }

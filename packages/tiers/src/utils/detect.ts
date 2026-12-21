@@ -19,6 +19,7 @@ export type ChallengeType =
   | "friendly-captcha"
   | "shumei"
   | "baxia"
+  | "captchafox"
   | "tcaptcha"
   | "none"
 
@@ -296,6 +297,37 @@ export function hasShumei(html: string): boolean {
   )
 }
 
+// CaptchaFox: behavior and proof-of-work check. Detect the widget container by its class
+// (the documented embed also carries a data-sitekey), the loader script from any
+// captchafox.com host (cdn.captchafox.com/api.js), an explicit render call, or its frame.
+export function hasCaptchaFox(html: string): boolean {
+  if (!/captchafox/i.test(html)) return false
+  const { document } = parseHTML(html)
+  const isProviderUrl = (value: string | undefined) => {
+    try {
+      const url = new URL(value ?? "", "https://example.test/")
+      return (
+        /^https?:$/.test(url.protocol) &&
+        (url.hostname === "captchafox.com" || url.hostname.endsWith(".captchafox.com"))
+      )
+    } catch {
+      return false
+    }
+  }
+  return (
+    [...document.querySelectorAll(".captchafox")].some(isActiveElement) ||
+    [...document.querySelectorAll("script")].some(
+      (script) =>
+        isActiveScript(script) &&
+        (isProviderUrl(htmlAttribute(script, "src")) ||
+          /\bcaptchafox\s*\.\s*render\s*\(/i.test(script.textContent ?? "")),
+    ) ||
+    [...document.querySelectorAll("iframe")].some(
+      (iframe) => isActiveElement(iframe) && isProviderUrl(htmlAttribute(iframe, "src")),
+    )
+  )
+}
+
 // Tencent serves the TCaptcha SDK, its challenge frames and its verify endpoint from these
 // hosts (turing.captcha.qcloud.com, ssl.captcha.qq.com, t.captcha.qq.com, captcha.gtimg.com).
 export function isTcaptchaUrl(value: string): boolean {
@@ -536,6 +568,7 @@ export function detectChallengeType(
   if (hasRecaptcha(html)) return "recaptcha"
   if (hasCapChallenge(html)) return "cap"
   if (hasShumei(html)) return "shumei"
+  if (hasCaptchaFox(html)) return "captchafox"
   if (hasTcaptcha(html)) return "tcaptcha"
   if (hasBaxiaPunish(html, headers)) return "baxia"
   return "none"
@@ -569,6 +602,7 @@ export function needsJs(html: string, headers: Record<string, string>): boolean 
     hasFriendlyCaptcha(html) ||
     hasCapChallenge(html) ||
     hasShumei(html) ||
+    hasCaptchaFox(html) ||
     hasTcaptcha(html) ||
     hasBaxiaPunish(html, headers)
   )

@@ -104,7 +104,21 @@ selector must match a single element. It returns `{ "status": "ok" }`.
 returns `{ "attempted": [...], "solved": [...] }`. Detection normally starts from markers in the
 page HTML. A widget injected after a click may not be there yet, so `awaitTypes` names the types to
 wait for (up to 15 seconds each) regardless of the HTML: `turnstile`, `recaptcha`, `hcaptcha`,
-`geetest`, `altcha`, `friendly-captcha`, `cap`, `shumei`, `baxia-nc`.
+`geetest`, `altcha`, `friendly-captcha`, `cap`, `shumei`, `baxia-nc`, `captchafox`, `tcaptcha`.
+
+Local CaptchaFox handling requires one unambiguous widget. Pages with multiple widgets
+are left unsolved. A response field records client state; this method does not check
+whether the target server accepts it.
+
+TCaptcha handling uses the request's remaining time and cancellation signal. Audio is read
+incrementally in the widget's document and rejected above 2,000,000 decoded bytes. Browser
+access rules, including CORS and CSP, can prevent that read; it does not fall back to a
+server-side download. Configured external profiles retain their own readiness checks, so a
+local pass does not suppress another widget's profile.
+
+Ordered-character graphic challenges and the demo's audio screen remain unsupported. The
+popup path has not been verified end to end. A client-side pass signal does not establish
+that the target server accepted it.
 
 ### Hover and mouse
 

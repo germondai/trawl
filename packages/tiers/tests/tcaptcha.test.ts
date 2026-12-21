@@ -3,7 +3,7 @@ import type { Page } from "patchright"
 import { solvePageCaptchas } from "../src/solvers"
 import type { CaptchaProfile } from "../src/solvers/captchaProfiles"
 import { ExternalCaptchaSession } from "../src/solvers/externalCaptcha"
-import { isPassingVerifyBody } from "../src/solvers/tcaptcha"
+import { hasTcaptchaWidget, isPassingVerifyBody, solveTcaptcha } from "../src/solvers/tcaptcha"
 import {
   chooseTcaptchaGap,
   cropSpriteAtlas,
@@ -15,10 +15,73 @@ import {
 import { runTier1 } from "../src/tiers/1"
 import { routeChallengeWait } from "../src/utils/challengeRouter"
 import { detectChallengeType, hasTcaptcha, isTcaptchaUrl, needsJs } from "../src/utils/detect"
+import { notePointer, pointerAt } from "../src/utils/pointer"
 import { withFetch } from "./helpers/fetch"
 
 const SDK_SHELL =
   '<form id="login"></form><script src="https://turing.captcha.qcloud.com/TJNCaptcha-global.js"></script>'
+
+describe("TCaptcha request lifecycle", () => {
+  test("does not probe after cancellation or without a time budget", async () => {
+    let probes = 0
+    const page = {
+      evaluate: async () => {
+        probes++
+        return "embedded"
+      },
+    } as unknown as Page
+    const controller = new AbortController()
+    controller.abort()
+    expect(await hasTcaptchaWidget(page, 100, controller.signal)).toBe(false)
+    expect(await hasTcaptchaWidget(page, 0)).toBe(false)
+    expect(probes).toBe(0)
+  })
+
+  for (const operation of ["detect", "handle"] as const) {
+    for (const end of ["cancel", "deadline"] as const) {
+      test(`${operation} bounds a pending read on ${end} and ignores its late result`, async () => {
+        let finish!: (value: string) => void
+        let laterProbes = 0
+        const listeners = new Set<unknown>()
+        const pending = new Promise<string>((resolve) => {
+          finish = resolve
+        })
+        const page = {
+          evaluate: () => pending,
+          frames: () => {
+            laterProbes++
+            return []
+          },
+          on: (_event: string, listener: unknown) => listeners.add(listener),
+          off: (_event: string, listener: unknown) => listeners.delete(listener),
+        } as unknown as Page
+        const controller = new AbortController()
+        const result =
+          operation === "detect"
+            ? hasTcaptchaWidget(page, 80, controller.signal)
+            : solveTcaptcha(page, 80, controller.signal)
+        if (end === "cancel") controller.abort()
+        let timer: ReturnType<typeof setTimeout> | undefined
+        try {
+          const outcome = await Promise.race([
+            result,
+            new Promise<string>((resolve) => {
+              timer = setTimeout(() => resolve("still pending"), 250)
+            }),
+          ])
+          expect(outcome).toBe(false)
+          expect(listeners.size).toBe(0)
+        } finally {
+          clearTimeout(timer)
+          finish("none")
+          await result
+          await Bun.sleep(0)
+        }
+        expect(laterProbes).toBe(0)
+      })
+    }
+  }
+})
 
 describe("TCaptcha detection", () => {
   test.each([
@@ -111,7 +174,7 @@ describe("Tencent external profile", () => {
   }
 
   // An embedded widget whose robot checkbox is already checked, or never opens a challenge.
-  function widget(verified: boolean) {
+  function widget(verified: boolean, profileVerified = verified) {
     return {
       url: () => "https://example.com/login",
       content: async () => `<div id="owned-captcha"></div><div class="tencent-captcha-dy__content"></div>${SDK_SHELL}`,
@@ -119,7 +182,7 @@ describe("Tencent external profile", () => {
       evaluate: async (_fn: unknown, arg: unknown) => {
         if (typeof arg === "string") return arg === profile.selector || verified
         if (Array.isArray(arg)) return arg.length === 3 ? "embedded" : "unknown"
-        if (arg && typeof arg === "object") return { appId: "190000000" }
+        if (arg && typeof arg === "object") return profileVerified ? null : { appId: "190000000" }
         return undefined
       },
     } as unknown as Page
@@ -148,6 +211,16 @@ describe("Tencent external profile", () => {
     expect(calls).toHaveLength(0)
   })
 
+  test("the dispatcher invalidates cached pointer state for its adapter", async () => {
+    const page = widget(true)
+    notePointer(page, { x: 10, y: 20 })
+    expect(await solvePageCaptchas(page, 1000, undefined, undefined, undefined, 0, ["tcaptcha"])).toEqual({
+      attempted: ["tcaptcha"],
+      solved: ["tcaptcha"],
+    })
+    expect(pointerAt(page)).toBeUndefined()
+  })
+
   test("still backs up a local failure", async () => {
     const { calls, external } = session({ errorId: 1, errorCode: "ERROR_ZERO_BALANCE" })
     const result = await solvePageCaptchas(widget(false), 20_000, undefined, external)
@@ -155,6 +228,98 @@ describe("Tencent external profile", () => {
     expect(result.solved).toEqual([])
     expect(calls.length).toBeGreaterThan(0)
   }, 15_000)
+
+  test("a local pass does not suppress a different unsatisfied profile", async () => {
+    const { calls, external } = session({ errorId: 1, errorCode: "ERROR_ZERO_BALANCE" })
+    const result = await solvePageCaptchas(widget(true, false), 20_000, undefined, external)
+    expect(result.attempted).toEqual(["tcaptcha", "tencent:2captcha"])
+    expect(result.solved).toEqual(["tcaptcha"])
+    expect(calls).toHaveLength(1)
+  })
+})
+
+describe("TCaptcha audio resource limit", () => {
+  test("preserves a small decoded body before caller cancellation", async () => {
+    const controller = new AbortController()
+    const expected = [0, 1, 128, 255]
+    let captured: unknown
+    const page = {
+      frames: () => [],
+      on: () => {},
+      off: () => {},
+      evaluate: async (fn: (value: unknown) => unknown, arg: unknown) => {
+        if (Array.isArray(arg)) {
+          if (arg.length === 3) return "embedded"
+          if (arg.length === 4) return "audio"
+          return { hasPlayBtn: true, hasInput: true, audioUrl: "https://example.test/fixture.audio" }
+        }
+        if (typeof arg === "string") return false
+        const previousFetch = globalThis.fetch
+        try {
+          globalThis.fetch = (async () => new Response(new Uint8Array(expected))) as unknown as typeof fetch
+          captured = await fn(arg)
+          controller.abort()
+          return captured
+        } finally {
+          globalThis.fetch = previousFetch
+        }
+      },
+    } as unknown as Page
+    expect(await solveTcaptcha(page, 500, controller.signal)).toBe(false)
+    expect(captured).toEqual(expected)
+  })
+
+  const headersCases: Record<string, string>[] = [{}, { "content-length": "32", "content-encoding": "gzip" }]
+  test.each(headersCases)("cancels a decoded body over the cap regardless of declared size: %j", async (headers) => {
+    let chunks = 0
+    let cancelled = false
+    let buffered = 0
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.enqueue(new Uint8Array(1_048_576))
+        if (++chunks === 4) controller.close()
+      },
+      cancel() {
+        cancelled = true
+      },
+    })
+    const response = new Response(body, { headers })
+    const page = {
+      frames: () => [],
+      on: () => {},
+      off: () => {},
+      evaluate: async (fn: (value: unknown) => unknown, arg: unknown) => {
+        if (Array.isArray(arg)) {
+          if (arg.length === 3) return "embedded"
+          if (arg.length === 4) return "audio"
+          return { hasPlayBtn: true, hasInput: true, audioUrl: "https://example.test/fixture.audio" }
+        }
+        if (typeof arg === "string") return false
+        const previousFetch = globalThis.fetch
+        try {
+          globalThis.fetch = (async () => response) as unknown as typeof fetch
+          return await fn(arg)
+        } finally {
+          globalThis.fetch = previousFetch
+        }
+      },
+      request: {
+        get: async () => ({
+          ok: () => true,
+          headers: () => headers,
+          body: async () => {
+            buffered++
+            return new Uint8Array(await response.arrayBuffer())
+          },
+          dispose: async () => {},
+        }),
+      },
+    } as unknown as Page
+    expect(await solveTcaptcha(page, 150)).toBe(false)
+    expect(buffered).toBe(0)
+    expect(cancelled).toBe(true)
+    expect(chunks).toBeLessThanOrEqual(3)
+  })
 })
 
 describe("piece sprite geometry", () => {

@@ -15,12 +15,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Solve CaptchaFox widgets in the browser tiers. Detection follows the documented embed (a `.captchafox` container or any captchafox.com script), and pages that load it leave the HTTP tier for the browser. The solver presses the widget's own checkbox with a human-paced click, starts hidden widgets through the page's `captchafox.execute()`, and counts a solve only once the `cf-captcha-response` token is filled. Local handling stops on cancellation and leaves pages with multiple widgets unsolved.
 - Handle Kasada's challenge page, the `ips.js` page that sites such as costco.com and realestate.com.au serve with HTTP 429. The browser tier waits for the challenge to reload the page instead of returning the first 429 as a block, and the MITM proxy hands the page to the browser without `MITM_ESCALATE_429` (#340).
 - Add opt-in `RESIDENTIAL_PROXY_RECONNECTS` for bounded extra GET/HEAD attempts through selected residential pool endpoints within the original request deadline. Default to `0` and exclude POST, caller-supplied proxies and datacenter fallbacks (#349).
 - Add opt-in `STT_FORMAT=wav` or `flac` conversion for custom speech-to-text endpoints, preserving the original audio by default (#355).
 
 - Add `POST /sessions/:id/hover` and `POST /sessions/:id/mouse` for kept-page sessions. They move the browser's real mouse onto an element or point along a human-paced path, so the page records trusted pointer movement before an interaction such as a CAPTCHA. `frame` reaches into iframes, nested ones included. A target that does not show up returns 422 and keeps the session. Each path continues from where the last click, type, move or hCaptcha action left the pointer. The JavaScript client adds `hover()` and `mouse()` to sessions.
-- Solve Tencent TCaptcha in the browser tiers, in its popup and embedded formats: the slider by matching the piece against its gap, image selection through the configured vision model and audio through speech-to-text. Pages that load the TCaptcha SDK leave the HTTP tier for the browser. A solve only counts on Tencent's own pass (a verify ticket, the popup's success text or the checked robot box), never because the popup closed. A configured Tencent external profile backs up a failed local solve and is skipped after a local pass.
+- Add Tencent TCaptcha detection and browser-tier handling for embedded and popup widgets (#336). Keep request cancellation, deadlines and per-profile readiness checks. Read audio incrementally with a decoded size limit. Ordered-character graphics and the demo's audio screen remain unsupported; the popup path is not yet verified end to end.
 
 ### Changed
 
