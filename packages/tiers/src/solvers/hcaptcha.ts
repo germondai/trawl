@@ -17,7 +17,9 @@ import { moveMouse, notePointer, wander } from "../utils/pointer"
 import type { FrameLocator, Locator, Page } from "patchright"
 import {
   type CanvasSample,
+  type CanvasSummary,
   type ClientRect,
+  canvasChange,
   grabPoints,
   locatePieces,
   MAX_HCAPTCHA_PIXELS,
@@ -278,6 +280,12 @@ const MIN_VISION_SCREEN_MS = 8000
 const VISION_CALL_MAX_MS = 45_000
 // How long a freshly shown puzzle may take to render before it is replaced.
 const PUZZLE_READY_MS = 6000
+// Some canvas puzzles keep sprites fading in and out, so they never stop changing entirely.
+const SETTLED_CHANGE = 0.12
+const NEW_IMAGE_CHANGE = 0.2
+const MOVING_PUZZLE_MS = 2000
+// An animated puzzle is sent as three frames this far apart, so items faded out in one show in another.
+const ANIMATION_FRAME_MS = 900
 const PROMPT_TEXT = ".prompt-text, .challenge-prompt"
 const SUBMIT_BUTTON = ".button-submit"
 const REFRESH_CHALLENGE = ".refresh.button"
@@ -290,6 +298,7 @@ Hints for common puzzles:
 - "piece in the missing spot" or "complete the image": drag the loose piece onto the hole of the same shape.
 - "drag the correct item into the empty space": several candidate items are offered but only ONE fits the pattern. Return exactly one move, from that item to the empty space; never move the others.
 - "shape/object that is different": click the centre of the single odd one out.
+- "find/select the item related to/used in ...": cartoon stickers of everyday objects with faces, arms and legs sit on a photo, and some fade in and out. Identify each sticker carefully before choosing: a grey or silver body with a round ring or loop on top is a whistle (sports); a white oval head with strings and a handle is a racket (sports). Click the centre of the one sticker that matches the instruction.
 Reply with ONLY one JSON object, no prose, in one of these shapes:
 {"type":"click","points":[{"x":0,"y":0}]} - click exactly the spots the instruction asks for, one point per required click
 {"type":"drag","moves":[{"from":{"x":0,"y":0},"to":{"x":0,"y":0}}]} - drag each movable piece from its center to where its center belongs
@@ -378,20 +387,23 @@ async function readCanvasSample(
 }
 
 // Waits until the puzzle has rendered and stopped changing: a grid when every tile has its
-// image, a canvas when it is not blank and its content is unchanged for half a second.
-// Returns false when it never got there; a canvas that cannot be read gets the plain pause.
+// image, a canvas when it is not blank and barely changes for half a second. "animated" is a
+// canvas whose parts keep changing. A canvas that cannot be read gets the plain pause.
 async function waitForPuzzle(
   page: Page,
   challenge: FrameLocator,
   deadline: number,
   signal: AbortSignal,
-): Promise<boolean> {
+): Promise<"still" | "animated" | "blank"> {
   const until = Math.min(deadline, Date.now() + PUZZLE_READY_MS)
   const grid = ((await attempt(() => challenge.locator(".task-image").count())) ?? 0) > 1
-  let last: string | number | undefined
+  let last: string | CanvasSummary | undefined
   let since = 0
+  let shown: number | undefined
+  let moved = false
+  const counts = { visibleSamples: 0, blankSamples: 0, unavailableSamples: 0 }
   while (Date.now() < until && !signal.aborted) {
-    let current: string | number | undefined
+    let current: string | CanvasSummary | undefined
     if (grid) {
       current = await attempt(() =>
         challenge.locator(".task-image .image").evaluateAll(
@@ -433,24 +445,46 @@ async function waitForPuzzle(
     } else {
       const sample = await readCanvasSample(page, challenge, 8, until)
       if (!sample) {
+        counts.unavailableSamples++
         if (last === undefined && since === 0) {
+          console.log("[hcaptcha] canvas pixels unavailable, using screenshot fallback")
           await sleep(1200, signal)
-          return true
+          return "still"
         }
       } else {
         const summary = summarizeCanvas(sample)
-        current = summary.blank ? undefined : summary.signature
+        if (summary.blank) counts.blankSamples++
+        else counts.visibleSamples++
+        current = summary.blank ? undefined : summary
       }
+      shown = current === undefined ? undefined : (shown ?? Date.now())
     }
-    if (current !== undefined && current === last) {
-      if (Date.now() - since >= (grid ? 300 : 500)) return true
+    const change =
+      current === undefined || last === undefined
+        ? 1
+        : typeof current === "string" || typeof last === "string"
+          ? Number(current !== last)
+          : canvasChange(current, last)
+    if (current !== undefined && change <= SETTLED_CHANGE) {
+      moved ||= change > 0
+      if (Date.now() - since >= (grid ? 300 : 500)) return moved ? "animated" : "still"
     } else {
       last = current
       since = Date.now()
+      moved = false
     }
+    if (shown !== undefined && Date.now() - shown >= MOVING_PUZZLE_MS) return "animated"
     await sleep(150, signal)
   }
-  return false
+  if (!grid && !signal.aborted) {
+    const reason = counts.visibleSamples
+      ? "visible canvas did not settle"
+      : counts.unavailableSamples
+        ? "canvas pixels unavailable"
+        : "canvas remained blank"
+    console.log("[hcaptcha] canvas readiness timed out", { reason, ...counts })
+  }
+  return "blank"
 }
 
 // The submit button reads "Skip" (or turns grey in other languages) until the widget has
@@ -740,7 +774,8 @@ async function solveHcaptchaVision(
     }
     await attempt(() => frame.scrollIntoViewIfNeeded({ timeout: Math.max(1, Math.min(2000, left())) }))
     // Images fade in after the canvas appears; a puzzle that stays blank is replaced.
-    if (!(await waitForPuzzle(page, challenge, deadline, signal))) {
+    const puzzle = await waitForPuzzle(page, challenge, deadline, signal)
+    if (puzzle === "blank") {
       if (await solved()) {
         console.log("[hcaptcha] solved via vision ✓")
         return true
@@ -774,24 +809,36 @@ async function solveHcaptchaVision(
       frameBox.width * frameBox.height > MAX_HCAPTCHA_PIXELS
     )
       return false
-    const image = await attempt(() =>
-      page.screenshot({
-        clip: frameBox,
-        type: "jpeg",
-        quality: 85,
-        scale: "css",
-        timeout: Math.max(1, Math.min(5000, left())),
-      }),
-    )
+    const shoot = () =>
+      attempt(() =>
+        page.screenshot({
+          clip: frameBox,
+          type: "jpeg",
+          quality: 85,
+          scale: "css",
+          timeout: Math.max(1, Math.min(5000, left())),
+        }),
+      )
+    const image = await shoot()
     if (!image || image.byteLength > MAX_VISION_IMAGE_BYTES) {
       console.log("[hcaptcha] vision: challenge window could not be captured")
       return false
     }
+    const images = [image]
+    while (puzzle === "animated" && images.length < 3 && left() > MIN_VISION_SCREEN_MS) {
+      await sleep(ANIMATION_FRAME_MS, signal)
+      const frameShot = await shoot()
+      if (!frameShot || frameShot.byteLength > MAX_VISION_IMAGE_BYTES) break
+      images.push(frameShot)
+    }
     const answer = await askVision(
-      image,
+      images,
       "image/jpeg",
       VISION_SYSTEM,
-      instruction ? `Instruction shown: "${instruction}". Solve it.` : "Solve this challenge.",
+      (instruction ? `Instruction shown: "${instruction}". Solve it.` : "Solve this challenge.") +
+        (images.length > 1
+          ? ` These ${images.length} screenshots of the same puzzle were taken about a second apart. Items fade in and out, so an item can be clear in one screenshot and faint or missing in another; nothing moves. Consider the items of every screenshot and give coordinates that are valid for all of them.`
+          : ""),
       signal,
       Math.min(VISION_CALL_MAX_MS, left() - answerReserve(left())),
     )
@@ -814,7 +861,7 @@ async function solveHcaptchaVision(
       continue
     }
     const lastPage = await onLastPage(challenge)
-    const answered = await canvasSignature(page, challenge, left())
+    const answered = await canvasSnapshot(page, challenge, left())
     await pressControl(page, challenge.locator(SUBMIT_BUTTON).first(), signal, Math.min(3000, left()))
 
     // Verification is a server round trip; an earlier page only swaps the image.
@@ -842,9 +889,13 @@ async function isChecked(checkbox: FrameLocator, waitMs = 0): Promise<boolean> {
 }
 
 // Notice a new rendered puzzle without depending on canvas readback permissions.
-async function canvasSignature(page: Page, challenge: FrameLocator, timeoutMs: number): Promise<string | undefined> {
+async function canvasSnapshot(
+  page: Page,
+  challenge: FrameLocator,
+  timeoutMs: number,
+): Promise<CanvasSummary | undefined> {
   const sample = await readCanvasSample(page, challenge, 8, Date.now() + Math.max(0, timeoutMs))
-  return sample ? `px:${summarizeCanvas(sample).signature}` : undefined
+  return sample ? summarizeCanvas(sample) : undefined
 }
 
 // After a submit, waits until the widget is checked (true), or the challenge shows a
@@ -853,7 +904,7 @@ async function awaitOutcome(
   page: Page,
   challenge: FrameLocator,
   solved: SolvedProbe,
-  answered: string | undefined,
+  answered: CanvasSummary | undefined,
   waitMs: number,
   signal: AbortSignal,
 ): Promise<boolean> {
@@ -868,8 +919,8 @@ async function awaitOutcome(
       .isVisible()
       .catch(() => false)
     if (!open) return solved(Math.max(1, Math.min(1500, until - Date.now())))
-    const current = answered ? await canvasSignature(page, challenge, until - Date.now()) : undefined
-    if (current && current !== answered) {
+    const current = answered ? await canvasSnapshot(page, challenge, until - Date.now()) : undefined
+    if (current && answered && canvasChange(current, answered) >= NEW_IMAGE_CHANGE) {
       // A new image can also be the success animation; give the checkbox a moment.
       return solved(Math.max(1, Math.min(800, until - Date.now())))
     }
