@@ -33,23 +33,6 @@ The HTTP tier can clear supported ALTCHA and Friendly Captcha v1 access forms wi
   <table>
     <tr>
       <td width="30%" align="center" valign="middle">
-        <a href="https://get.brightdata.com/trawl" target="_blank">
-          <img width="1254" height="1254" alt="Birght Data" src="https://github.com/user-attachments/assets/f23cfc4a-160d-4576-b27f-5d5bb4738530" />
-        </a>
-      </td>
-      <td valign="middle">
-        <b><a href="https://get.brightdata.com/trawl" target="_blank">Bright Data</a></b> - The most powerful platform for Web Unlocker, SERP API and web scraping tools.<br><br>
-        <b>Why <a href="https://get.brightdata.com/trawl" target="_blank">Bright Data</a>?</b><br>
-        <a href="https://get.brightdata.com/trawl-web-unlocker" target="_blank">Web Unlocker</a> - bypass any anti-bot protection<br>
-        <a href="https://get.brightdata.com/trawl-serp-api" target="_blank">SERP API</a> - real-time Google, Bing & more results<br>
-        Scraping Browser & dedicated scrapers<br>
-        Massive residential proxy network<br>
-        Built for scale and reliability<br><br>
-        <b>Get started for free with <a href="https://get.brightdata.com/trawl" target="_blank">Bright Data</a>!</b>
-      </td>
-    </tr>
-    <tr>
-      <td width="30%" align="center" valign="middle">
         <a href="https://go.nodemaven.com/germondaioctoberGH" target="_blank">
           <img width="4096" height="1024" alt="NodeMaven" src="https://github.com/user-attachments/assets/6382e10d-1b73-48ef-bb29-c2d38225f9d7" />
         </a>
@@ -102,9 +85,27 @@ Measured **2026-10-17** on a development build after v1.8.0. These are verified 
 
 [Full comparison, medians and CPU/RAM](benchmarks/RESULTS.md), [Method](benchmarks/README.md), [Performance guide](apps/docs/getting-started/performance.md), [Low-resource setup](apps/docs/getting-started/low-resource.md)
 
-## Native apps, CLI and SDK
+## Installation
 
-TRAWL 2.0 adds apps for macOS, Windows, Linux and Android, alongside the existing Docker deployment. See the [installation guide](INSTALLATION.md) for exact packages, platform requirements, upgrade instructions and publisher-signing limitations. The [CLI](packages/cli/README.md) and [TypeScript SDK](packages/client/README.md) use independent `1.0.0` versions.
+Use a native app for a managed local instance or a remote connection. For a server deployment, use the [Docker quick start](#quick-start) or a headless runtime.
+
+Packages below are from [v2.0.1](https://github.com/germondai/trawl/releases/tag/v2.0.1).
+
+| System | Architecture | App installer | Runtime ZIP |
+| --- | --- | --- | --- |
+| macOS | ARM64 (Apple Silicon) | [DMG](https://github.com/germondai/trawl/releases/download/v2.0.1/TRAWL_2.0.1_darwin-aarch64.dmg) | [ZIP](https://github.com/germondai/trawl/releases/download/v2.0.1/trawl-runtime-darwin-arm64.zip) |
+| macOS | x64 (Intel) | [DMG](https://github.com/germondai/trawl/releases/download/v2.0.1/TRAWL_2.0.1_darwin-x86_64.dmg) | [ZIP](https://github.com/germondai/trawl/releases/download/v2.0.1/trawl-runtime-darwin-x64.zip) |
+| Windows | x64 (AMD64) | [EXE](https://github.com/germondai/trawl/releases/download/v2.0.1/TRAWL_2.0.1_windows-x86_64.exe) | [ZIP](https://github.com/germondai/trawl/releases/download/v2.0.1/trawl-runtime-win32-x64.zip) |
+| Linux | AMD64 (x86_64) | [DEB](https://github.com/germondai/trawl/releases/download/v2.0.1/TRAWL_2.0.1_linux-x86_64.deb) | [ZIP](https://github.com/germondai/trawl/releases/download/v2.0.1/trawl-runtime-linux-x64.zip) |
+| Linux | ARM64 (aarch64) | [DEB](https://github.com/germondai/trawl/releases/download/v2.0.1/TRAWL_2.0.1_linux-aarch64.deb) | [ZIP](https://github.com/germondai/trawl/releases/download/v2.0.1/trawl-runtime-linux-arm64.zip) |
+| Android | ARM64 | [APK](https://github.com/germondai/trawl/releases/download/v2.0.1/TRAWL_2.0.1_android-aarch64.apk) | Not published |
+| Android | ARMv7 (32-bit) | [APK](https://github.com/germondai/trawl/releases/download/v2.0.1/TRAWL_2.0.1_android-armv7.apk) | Not published |
+
+Linux app installers are DEB packages for Debian and Ubuntu. Android's on-device runtime is included in the APK.
+
+See the [installation guide](INSTALLATION.md) for platform requirements, upgrade instructions and publisher-signing limitations, and the [CLI and runtime guide](apps/docs/getting-started/cli.md) for headless setup. The headless x64 bundles use the standard Bun runtime; Linux hosts needing the compatibility build can use the [baseline Docker image](#docker-images).
+
+The [CLI](packages/cli/README.md) and [TypeScript SDK](packages/client/README.md) use independent `1.0.0` versions.
 
 ## Quick start
 
@@ -215,11 +216,11 @@ Enable `MITM_ENABLED=true` and point your HTTP-compatible client at port `8192`.
 
 ## Docker images
 
-| Tags                             | Use case                             |
-| -------------------------------- | ------------------------------------ |
-| `:latest`, `:2.0.1`             | Standard release for modern hardware |
-| `:baseline`, `:2.0.1-baseline`   | Older x86 CPUs and NAS kernels       |
-| `:nightly`, `:nightly-<dev-sha>`  | Development builds from `dev`        |
+| Tags | Architectures | Use case |
+| --- | --- | --- |
+| `:latest`, `:2.0.1` | AMD64, ARM64 | Standard release for modern hardware |
+| `:baseline`, `:2.0.1-baseline` | AMD64, ARM64 | Older x86 CPUs and NAS kernels |
+| `:nightly`, `:nightly-<dev-sha>` | AMD64, ARM64 | Development builds from `dev` |
 
 All tags use `ghcr.io/germondai/trawl`. Both release variants are published for Linux AMD64 and ARM64. [Standalone containers and source builds](apps/docs/deployment/standalone.md).
 

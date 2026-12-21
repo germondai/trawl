@@ -116,6 +116,7 @@ describe("browser challenge routing", () => {
   })
 
   test("routes the Kasada challenge page to its waiter instead of the Cloudflare one", async () => {
+    const controller = new AbortController()
     const calls: string[] = []
     const waiter = (name: string) => async () => {
       calls.push(name)
@@ -130,13 +131,21 @@ describe("browser challenge routing", () => {
       {
         cloudflare: waiter("cloudflare"),
         ddosGuard: waiter("ddos-guard"),
-        kasada: waiter("kasada"),
+        kasada: async (_page, _timeout, _url, signal) => {
+          expect(signal).toBe(controller.signal)
+          return waiter("kasada")()
+        },
         imperva: waiter("imperva"),
         akamai: waiter("akamai"),
         awsWaf: waiter("aws-waf"),
         dataDome: waiter("datadome"),
       },
       429,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      controller.signal,
     )
 
     expect(result.challengeType).toBe("kasada")

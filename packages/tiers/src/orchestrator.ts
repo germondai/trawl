@@ -96,6 +96,8 @@ export interface OrchestratorDeps {
   // The caller pinned req.proxy to a configured pool endpoint for this request.
   proxyFromPool?: boolean
   residentialProxyPool?: ProxyPool
+  // Extra GET/HEAD attempts across selected residential pool endpoints for one request.
+  residentialProxyReconnects?: number
   // Deployment-wide lower bound for the escalation ladder. API request flags may
   // raise this floor, but never lower it.
   minTier?: TierResult["tier"]
@@ -948,7 +950,10 @@ async function scrapeWithinBudget(
 
     // Tier 4: residential proxy escalation - requires at least one residential proxy,
     // supplied either per-request (req.proxy) or via the configured residential pool.
-    let proxy4 = forcedTier4Proxy ?? callerProxy ?? deps.residentialProxyPool?.next(domain) ?? explicitProxy
+    const selectedResidential =
+      callerProxy !== undefined ? undefined : (forcedTier4Proxy ?? deps.residentialProxyPool?.next(domain))
+    let proxy4 = callerProxy ?? selectedResidential ?? explicitProxy
+    let fromResidentialPool = selectedResidential !== undefined
     if (!proxy4) {
       throw failure(
         tier3Failure
@@ -959,6 +964,8 @@ async function scrapeWithinBudget(
 
     let t4: Awaited<ReturnType<typeof runTier4>>
     const runTier4Lazy = runners.tier4 ?? (await import("./tiers/4")).runTier4
+    // Reconnects have their own budget: a blocked exit does not use up MAX_PROXY_ATTEMPTS.
+    let reconnectsLeft = Math.max(deps.residentialProxyReconnects ?? 0, 0)
     for (let attempt = 0; ; attempt++) {
       console.log(`[orchestrator] Tier 4 via residential proxy: ${proxy4.replace(/\/\/[^@]*@/, "//**@")}`)
       budget.check()
@@ -1001,12 +1008,27 @@ async function scrapeWithinBudget(
         continue
       }
       const pool = deps.residentialProxyPool
-      if (t4.status !== "blocked" || callerProxy || !pool || attempt + 1 >= MAX_PROXY_ATTEMPTS) break
+      if (t4.status !== "blocked" || callerProxy || !pool) break
+      if (
+        reconnectsLeft > 0 &&
+        fromResidentialPool &&
+        (req.method === undefined || req.method === "GET" || req.method === "HEAD")
+      ) {
+        await checkPostReplay(t4)
+        reconnectsLeft--
+        attempt--
+        console.log(
+          `[orchestrator] Tier 4 blocked, reconnecting residential proxy ${proxy4.replace(/\/\/[^@]*@/, "//**@")}`,
+        )
+        continue
+      }
+      if (attempt + 1 >= MAX_PROXY_ATTEMPTS) break
       await checkPostReplay(t4)
       pool.markBad(proxy4)
       const next = pool.next(domain)
       if (!next || next === proxy4) break
       proxy4 = next
+      fromResidentialPool = true
     }
     const crossed4 = hasUsablePayload(t4) ? await refuseCrossed(t4.effectiveUrl, t4.userAgent, proxy4) : undefined
     emit(crossed4 ? crossedTiming(t4, crossed4) : t4)

@@ -381,7 +381,12 @@ export function hasDdosGuardChallenge(html: string, _headers: Record<string, str
 // Kasada's challenge page runs ips.js, which sets the clearance cookies and reloads the page.
 // Ordinary pages of a protected site also define KPSDK, but never load ips.js.
 export function hasKasadaChallenge(html: string): boolean {
-  return /<script\b[^>]*\bsrc=["'][^"']*\/ips\.js(?:[?#"'])/i.test(html) && /\bKPSDK\b/.test(html)
+  if (!/\bKPSDK\b/.test(html) || !/\/ips\.js\b/i.test(html)) return false
+  const scripts = [...parseHTML(html).document.querySelectorAll("script")].filter(isActiveScript)
+  return (
+    scripts.some((script) => /\bKPSDK\b/.test(script.textContent ?? "")) &&
+    scripts.some((script) => /\/ips\.js(?:[?#]|$)/i.test(htmlAttribute(script, "src") ?? ""))
+  )
 }
 
 // DuckDuckGo's anomaly wall is an interactive image CAPTCHA. Require either its

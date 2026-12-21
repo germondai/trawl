@@ -21,6 +21,7 @@ interface ScrapeRequest {
   method?: string                       // target HTTP method, default GET
   body?: string                         // text, or canonical base64 with bodyEncoding
   bodyEncoding?: "base64"               // decode bytes before contacting the target
+  responseBody?: "auto" | "raw" | "base64" // how the response returns target bytes, default "auto"
   targetAuth?: TargetAuth               // explicit HTTP-only target credentials, see below
   detectWaf?: boolean                    // identify WAF providers offline, default true
   maxTimeout?: number                    // ms, default SCRAPE_MAX_TIMEOUT_MS (60000)
@@ -82,6 +83,7 @@ when a known JSON endpoint provides that data directly.
 | `url`                       | string   | -        | The URL to scrape                                                                                                                                                                                                                                                                                                                                         |
 | `maxTimeout`                | number   | `SCRAPE_MAX_TIMEOUT_MS` (60000)    | Max total time in milliseconds; an explicit value overrides the deployment default                                                                                                                                                                                                                                                                                                                            |
 | `skipHttp`                  | boolean  | false    | Skip Tier 1 (go straight to browser)                                                                                                                                                                                                                                                                                                                      |
+| `responseBody`              | string   | `auto`   | How the response returns the target's bytes as `body`. `auto` omits `body` when `html` already carries the content and returns binary content (where `html` is `""`) as a byte array. `raw` always returns the byte array. `base64` returns a base64 string with `bodyEncoding: "base64"`, about a tenth of the byte-array size - see [Response body bytes](#response-body-bytes) |
 | `httpReplay`                | boolean  | false    | Let a `POST` reuse browser-verified Cloudflare or Anubis clearance from the shared HTTP jar in Tier 1 (the generic document proof does not qualify), including cookies set by earlier replayed requests of that origin. The replay uses the request's own deadline; a timeout, disconnect or other ambiguous outcome returns an error without resending the POST, and only an explicit challenge rejection of the submitted request itself (Cloudflare header or 403/503 interstitial, Anubis or AWS WAF header) falls back to the browser tiers within the remaining deadline; replies that merely resemble a challenge, widget or script-only shell are errors - see [Session Cache](/architecture/session-cache#automatic-http-clearance-reuse) |
 | `maxTier`                   | 1-4      | 4        | Never escalate beyond this tier                                                                                                                                                                                                                                                                                                                           |
 | `sessionId`                 | string   | hostname | Override the Redis session key                                                                                                                                                                                                                                                                                                                            |
@@ -104,6 +106,17 @@ when a known JSON endpoint provides that data directly.
 | `followMetaRefresh`         | boolean  | false    | Follow HTTP(S) meta refresh redirects with delays up to 10 seconds, allowing at most 3 browser-followed hops. Tier 1 escalates eligible HTML forwarders to a browser; Tiers 2-4 follow in the existing context. Reload-only refreshes are ignored. Navigation failures, loops, and exhausted budgets fail the attempt instead of returning the forwarder. |
 | `allowShortContent`         | boolean  | false    | Return a browser-tier (3-4) document under 100 characters as a success instead of failing it with `page returned empty content`, for callers that judge a tiny page themselves. Browser network-error pages and challenge walls are still rejected. |
 | `favicons`                  | boolean  | false    | Fetch the apex `/favicon.ico` and every declared link whose `rel` contains `icon` from inside the page on the browser tiers (2-4) and return them as `favicons`. Tier 1 never produces them; use `skipHttp: true` to force a browser attempt - see the note below                                                                                         |
+
+### Response body bytes
+
+`html` is the text view of the page. `body` holds the target's response bytes as the winning
+tier received them, so a Tier 1 body may still be compressed; check
+`responseHeaders['content-encoding']`. By default (`responseBody: "auto"`), `body` is left out
+whenever `html` is non-empty, because a byte array costs 4-14 JSON bytes per source byte and
+would send the page twice. Binary responses such as PDFs or images have `html: ""` and keep
+`body` as a byte array: Tier 1 returns an object keyed by byte index (`{"0":37,"1":80,...}`),
+the browser tiers return `{ "type": "Buffer", "data": [...] }`. Ask for `responseBody: "base64"`
+to get a base64 string instead, or `responseBody: "raw"` to keep `body` on text pages too.
 
 ### Binary bodies and target authentication
 
@@ -179,6 +192,10 @@ interface ScrapeResult {
   mhtml?: string               // bounded multipart/related archive, only for requested successful HTML browser results
   certificateError?: string    // why the certificate failed verification, only when ignoreCertificateErrors was set and a verified attempt observed it
   favicons?: FaviconEntry[]    // the page's icons, only when requested and a browser tier served the page
+  body?: Record<string, number> | { type: 'Buffer'; data: number[] } | string  // target bytes, see responseBody
+  bodyEncoding?: 'base64'      // set when body is a base64 string
+  responseHeaders?: Record<string, string>  // upstream response headers, lowercased keys
+  contentType?: string         // same as responseHeaders['content-type']
 }
 
 interface ConsoleLogEntry {

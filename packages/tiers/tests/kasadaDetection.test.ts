@@ -35,6 +35,16 @@ describe("Kasada detection", () => {
     expect(detectChallengeType("<p>KPSDK loads ips.js before the page</p>")).toBe("none")
   })
 
+  test.each([
+    '<!-- <script>window.KPSDK={}</script><script src="/example/ips.js"></script> -->',
+    '<template><script>window.KPSDK={}</script><script src="/example/ips.js"></script></template>',
+    '<script type="text/plain">window.KPSDK={}</script><script type="text/plain" src="/example/ips.js"></script>',
+    '<p>KPSDK integration</p><script src="/example/ips.js"></script>',
+  ])("does not classify inactive or unrelated markers: %s", (html) => {
+    expect(hasKasadaChallenge(html)).toBe(false)
+    expect(isBlocked(200, html)).toBe(false)
+  })
+
   test("reports a challenge page that is still shown after the wait", () => {
     expect(persistentBrowserWall(KASADA_INTERSTITIAL, "https://shop.example/", {}, 429, "kasada")).toEqual({
       reason: "kasada-persistent",
