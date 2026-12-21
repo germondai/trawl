@@ -8,8 +8,8 @@ import { sleep } from "../utils/deadline"
 // memory limit can kill. The oracle accepts hex(sha256(randomData + nonce)) with `difficulty`
 // leading hex zeros, posted to the pass-challenge endpoint as query parameters.
 
-// 16^6 trials at the measured throughput stays under a second; above this the worker path is
-// cheaper than fighting a 64-bit wall.
+// Six hex zeros is ~16.7M sha256 trials, seconds at this process's throughput; above it the
+// site's own worker is cheaper than fighting a 64-bit wall.
 const MAX_DIFFICULTY = 6
 const VERIFY_PATH = "/.within.website/x/cmd/anubis/api/pass-challenge"
 
