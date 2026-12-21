@@ -32,7 +32,7 @@ export function createNavigationSteps(page: Page = "overview") {
     entries: [{ id: sequence, page, selections: {}, modals: [] } as NavigationStep],
     index: 0,
   })
-  const current = computed(() => state.value.entries[state.value.index] ?? state.value.entries[0])
+  const current = computed(() => state.value.entries[state.value.index]!)
   const listeners = new Set<(change: Change) => void>()
   const modals = new Map<
     number,
