@@ -15,6 +15,15 @@ describe("anubisProof", () => {
     expect(anubisProof("x", 0)).toBeUndefined()
     expect(anubisProof("x", 7)).toBeUndefined()
   })
+
+  test("still finds a proof at the difficulties the cap allows", () => {
+    // 16^4 and 16^5 trials stay inside the search-space bound.
+    for (const difficulty of [4, 5]) {
+      const proof = anubisProof("anubis", difficulty)
+      expect(proof).toBeDefined()
+      expect(proof!.response.startsWith("0".repeat(difficulty))).toBe(true)
+    }
+  }, 20_000)
 })
 
 // A Page stand-in whose request client talks to the local Anubis demo with a challenged UA.
