@@ -179,6 +179,14 @@ async function runBrowserTierTask<T extends 3 | 4>(
     if (earlyProxyFailure) {
       return { tier, status: "error", durationMs: Date.now() - start, reason: earlyProxyFailure }
     }
+    if (page.isClosed?.()) {
+      return {
+        tier,
+        status: "error",
+        durationMs: Date.now() - start,
+        reason: gotoErr instanceof Error ? gotoErr.message.split("\n")[0] : "browser-page-closed",
+      }
+    }
     // Otherwise (navigation interrupted by CF redirect) - fall through and keep going
 
     const anubisRefresh = capture.followMetaRefresh && hasAnubisChallenge(await page.content().catch(() => ""))

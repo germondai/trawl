@@ -67,6 +67,7 @@ describe("Anubis PoW challenge detection", () => {
     const result = await routeChallengeWait(clearedPage, ANUBIS_CHALLENGE, {}, 1000, undefined, {
       cloudflare: fail,
       ddosGuard: fail,
+      kasada: fail,
       imperva: fail,
       akamai: fail,
       awsWaf: fail,

@@ -23,6 +23,7 @@ import {
   terminalResponseFailure,
 } from "./detect"
 import { waitForImpervaResolution } from "./impervaWait"
+import { waitForKasadaResolution } from "./kasadaWait"
 
 type Resolution = AwsWafResolution | DataDomeResolution | AnubisResolution
 type Waiter = (page: Page, timeoutMs: number, originalUrl?: string) => Promise<Resolution>
@@ -37,6 +38,7 @@ interface ChallengeWaiters {
   imperva: Waiter
   akamai: Waiter
   ddosGuard: Waiter
+  kasada: (page: Page, timeoutMs: number, originalUrl?: string, signal?: AbortSignal) => Promise<Resolution>
   awsWaf: (
     page: Page,
     timeoutMs: number,
@@ -63,6 +65,7 @@ const defaultWaiters: ChallengeWaiters = {
   imperva: waitForImpervaResolution,
   akamai: waitForAkamaiResolution,
   ddosGuard: waitForDdosGuardResolution,
+  kasada: (page, timeoutMs, originalUrl, signal) => waitForKasadaResolution(page, timeoutMs, originalUrl, 300, signal),
   awsWaf: (page, timeoutMs, originalUrl, initialTokens, signal) =>
     waitForAwsWafResolution(page, timeoutMs, originalUrl, { initialTokens, signal }),
   dataDome: (page, timeoutMs, originalUrl, initialCookies, signal) =>
@@ -79,6 +82,7 @@ async function routeLocalChallengeWait(
   status?: number,
   initialCookies?: ChallengeCookieSnapshot,
   responseHeaders: () => Record<string, string> = () => headers,
+  signal?: AbortSignal,
 ): Promise<{ challengeType: ChallengeType; resolution: Resolution }> {
   const challengeType = detectChallengeType(html, headers, status)
   if (getAwsWafAction(status, headers) === "captcha" || hasAwsWafCaptcha(html)) {
@@ -121,11 +125,13 @@ async function routeLocalChallengeWait(
         ? await waiters.akamai(page, timeoutMs, originalUrl)
         : challengeType === "ddos-guard"
           ? await waiters.ddosGuard(page, timeoutMs, originalUrl)
-          : challengeType === "aws-waf"
-            ? await waiters.awsWaf(page, timeoutMs, originalUrl, initialCookies?.awsWaf)
-            : challengeType === "datadome"
-              ? await waiters.dataDome(page, timeoutMs, originalUrl, initialCookies?.dataDome)
-              : await waiters.cloudflare(page, timeoutMs, originalUrl, responseHeaders)
+          : challengeType === "kasada"
+            ? await waiters.kasada(page, timeoutMs, originalUrl, signal)
+            : challengeType === "aws-waf"
+              ? await waiters.awsWaf(page, timeoutMs, originalUrl, initialCookies?.awsWaf)
+              : challengeType === "datadome"
+                ? await waiters.dataDome(page, timeoutMs, originalUrl, initialCookies?.dataDome)
+                : await waiters.cloudflare(page, timeoutMs, originalUrl, responseHeaders)
   return { challengeType, resolution }
 }
 
@@ -171,6 +177,7 @@ export async function routeChallengeWait(
     status,
     initialCookies,
     responseHeaders,
+    signal,
   )
   // An interactive CAPTCHA wall is solved through its audio puzzle. A solved wall reloads the
   // page itself, so wait for it to leave the wall before asking the waiter to confirm the
@@ -266,6 +273,7 @@ export async function routeChallengeWait(
     status,
     initialCookies,
     responseHeaders,
+    signal,
   )
   onCaptcha?.(solved.map((kind) => ({ kind, outcome: verified.resolution === "ok" ? "solved" : "failed" })))
   return verified.resolution === "ok" && solved.length ? { ...verified, captchasSolved: solved } : verified

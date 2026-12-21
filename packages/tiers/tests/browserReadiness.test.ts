@@ -78,6 +78,33 @@ function fixture(anubisContent = true, documentHtml = html) {
 }
 
 describe("browser document readiness", () => {
+  for (const tier of [3, 4] as const) {
+    test.each([true, false])(`Tier ${tier} stops when navigation closes its page, error=%s`, async (failed) => {
+      const site = fixture()
+      const message = "page.goto: Target page, context or browser has been closed"
+      let pageClosed = false
+      let reads = 0
+      site.page.goto = async () => {
+        pageClosed = true
+        if (failed) throw new Error(message)
+      }
+      site.page.isClosed = () => pageClosed
+      site.page.content = async () => {
+        reads++
+        throw new Error("Target page, context or browser has been closed")
+      }
+      const result =
+        tier === 3
+          ? await runTier3("https://fixture.example/", site.handle, 300)
+          : await runTier4("https://fixture.example/", site.handle, 300, "http://proxy.example:8080")
+      expect(result.status).toBe("error")
+      expect(result.reason).toBe(failed ? message : "browser-page-closed")
+      expect(reads).toBe(0)
+      expect(site.waits).toEqual([])
+      expect(site.closed()).toBe(1)
+    })
+  }
+
   for (const tier of [2, 3] as const) {
     for (const late of [false, true]) {
       test.each([

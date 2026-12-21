@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 import net, { type Socket } from "node:net"
 import { newFreshContext } from "@trawl/browser"
+import type { launchAnubisBrowser } from "../../../packages/browser/tests/helpers/anubisBrowser"
 import { solveCap } from "../../../packages/tiers/src/solvers/cap"
 import { createApiApp } from "./app"
 import { getPool, initPool, shutdownPools } from "./deps"
@@ -86,6 +87,20 @@ describe.skipIf(process.env.TRAWL_POOL_RESOURCE_TESTS !== "1")("API browser reso
             { headers: { "content-type": "text/html" } },
           )
         if (path === "/stall") return new Promise<Response>(() => {})
+        if (path === "/interrupt-navigation")
+          return new Response(
+            new ReadableStream({
+              start(controller) {
+                controller.enqueue(
+                  new TextEncoder().encode(
+                    '<html><head><meta charset="utf-8"><script>location.replace("/final")</script></head><body>' +
+                      " ".repeat(4096),
+                  ),
+                )
+              },
+            }),
+            { headers: { "content-type": "text/html; charset=utf-8" } },
+          )
         if (path === "/cf-navigation")
           return new Response(
             '<html><head><title>Just a moment...</title></head><body id="challenge-form"><script>setTimeout(() => location.replace("/final"), 400)</script></body></html>',
@@ -387,6 +402,69 @@ describe.skipIf(process.env.TRAWL_POOL_RESOURCE_TESTS !== "1")("API browser reso
     expect(next.status).toBe(200)
     expect(((await next.json()) as { html: string }).html).toContain("Verified destination")
   }, 30000)
+
+  for (const route of ["/scrape", "/v1"]) {
+    test(`${route} reports page closure without waiting for its deadline`, async () => {
+      const pool = await ready()
+      const lease = await pool.acquire()
+      const browser = lease.browser as Awaited<ReturnType<typeof launchAnubisBrowser>>
+      pool.release(lease.id, lease.lease)
+      const originalNewContext = browser.newContext
+      browser.newContext = async (options) => {
+        const context = await originalNewContext.call(browser, options)
+        context.once("page", (page) => {
+          page.once("response", () => {
+            void page.close().catch(() => {})
+          })
+        })
+        return context
+      }
+      try {
+        const start = performance.now()
+        const response = await post(route, {
+          cmd: "request.get",
+          url: url("/final"),
+          cookies: [{ name: "fixture", value: "page-close" }],
+          skipHttp: true,
+          maxTier: 3,
+          maxTimeout: 6000,
+        })
+        const result = await response.json()
+        expect(response.status, JSON.stringify(result)).toBe(500)
+        expect(performance.now() - start).toBeLessThan(2000)
+        expect(JSON.stringify(result)).toContain("Target page, context or browser has been closed")
+      } finally {
+        browser.newContext = originalNewContext
+      }
+      await ready()
+      expect(pool.getStats().busy).toBe(0)
+      expect(pool.getStats().queueDepth).toBe(0)
+      const next = await post(route, {
+        cmd: "request.get",
+        url: url("/final"),
+        skipHttp: true,
+        maxTier: 3,
+        maxTimeout: 5000,
+      })
+      expect(next.status).toBe(200)
+    }, 15000)
+
+    test(`${route} accepts interrupted navigation to an ordinary destination`, async () => {
+      await ready()
+      const response = await post(route, {
+        cmd: "request.get",
+        url: url("/interrupt-navigation"),
+        cookies: [{ name: "fixture", value: "interrupted-navigation" }],
+        skipHttp: true,
+        maxTier: 3,
+        maxTimeout: 5000,
+      })
+      const result = (await response.json()) as { html?: string; solution?: { response: string } }
+      expect(response.status, JSON.stringify(result)).toBe(200)
+      expect(result.html ?? result.solution?.response).toContain("Verified destination")
+      await ready()
+    }, 10000)
+  }
 
   test("Cloudflare navigation drops stale challenge headers for native and /v1 requests", async () => {
     for (const route of ["/scrape", "/v1"]) {
