@@ -211,7 +211,6 @@ async function runBrowserTierTask<T extends 3 | 4>(
     let peekHtml = await page.content().catch(() => "")
     // The browser tier reaches anubis pages too; solve the PoW here so the router below never
     // sees a challenge it does not know.
-    console.log(`[anubis] hook flag=${capture.anubisDetected} challenge=${hasAnubisChallenge(peekHtml)}`)
     if (capture.anubisDetected && hasAnubisChallenge(peekHtml) && (await solveAnubis(page, remaining, budget.signal))) {
       if (await page.reload().then(() => true).catch(() => false)) peekHtml = await page.content().catch(() => "")
     }

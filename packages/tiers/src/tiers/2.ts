@@ -159,7 +159,6 @@ async function runTier2Task(
     }
     // A challenge still on screen is solved here in the request process; the site's worker is
     // only waited on when the native pass does not land.
-    console.log(`[anubis] tier2 hook flag=${capture.anubisDetected} challenge=${hasAnubisChallenge(html)}`)
     if (
       capture.anubisDetected &&
       hasAnubisChallenge(html) &&
