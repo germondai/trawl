@@ -62,9 +62,15 @@ export async function solveAnubis(page: Page, timeoutMs: number, signal?: AbortS
   if (timeoutMs <= 0 || page.isClosed() || signal?.aborted) return false
   const started = Date.now()
   const challenge = await readAnubisChallenge(page)
-  if (!challenge) return false
+  if (!challenge) {
+    console.log("[anubis] no embedded challenge on the page")
+    return false
+  }
   const proof = anubisProof(challenge.randomData, challenge.difficulty)
-  if (!proof) return false
+  if (!proof) {
+    console.log(`[anubis] difficulty ${challenge.difficulty} is above the brute-force cap`)
+    return false
+  }
   const url = new URL(page.url())
   const answer = new URL(`${url.origin}${VERIFY_PATH}`)
   answer.searchParams.set("id", challenge.id)
@@ -73,13 +79,20 @@ export async function solveAnubis(page: Page, timeoutMs: number, signal?: AbortS
   answer.searchParams.set("redir", url.pathname + url.search)
   answer.searchParams.set("elapsedTime", String(Date.now() - started))
   const pass = await page.request.get(answer.toString(), { timeout: Math.max(1, timeoutMs) }).catch(() => undefined)
-  if (!pass?.ok()) return false
+  if (!pass?.ok()) {
+    console.log(`[anubis] pass-challenge did not accept the answer (${pass?.status() ?? "no response"})`)
+    return false
+  }
   const deadline = Date.now() + Math.max(0, timeoutMs - (Date.now() - started))
   while (Date.now() < deadline && !signal?.aborted) {
     const body = await page.request.get(page.url(), { timeout: Math.max(1, deadline - Date.now()) }).catch(() => undefined)
     const html = body?.ok() ? await body.text().catch(() => "") : ""
-    if (html && !detectAnubisPage(html)) return true
+    if (html && !detectAnubisPage(html)) {
+      console.log("[anubis] solved, the challenge is gone")
+      return true
+    }
     await sleep(Math.min(300, Math.max(1, deadline - Date.now())), signal)
   }
+  console.log("[anubis] the challenge survived the verification window")
   return false
 }
