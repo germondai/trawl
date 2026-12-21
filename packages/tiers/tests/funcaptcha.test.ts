@@ -62,7 +62,15 @@ describe("funcaptcha tier 1 escalation", () => {
     const fail = async () => {
       throw new Error("waiter must not run")
     }
-    const waiters = { cloudflare: fail, ddosGuard: fail, imperva: fail, akamai: fail, awsWaf: fail, dataDome: fail }
+    const waiters = {
+      cloudflare: fail,
+      ddosGuard: fail,
+      imperva: fail,
+      akamai: fail,
+      awsWaf: fail,
+      dataDome: fail,
+      kasada: fail,
+    }
     expect(await routeChallengeWait({} as Page, ARKOSE_SHELL, {}, 100, undefined, waiters, 200)).toEqual({
       challengeType: "funcaptcha",
       resolution: "ok",
