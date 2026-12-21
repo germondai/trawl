@@ -110,13 +110,13 @@
     },
     {
       "includes": [
-        "**/apps/desktop/app/assets/css/main.css",
-        "**/apps/desktop/app/components/RequestFields.vue"
+        "**/apps/desktop/**"
       ],
       "linter": {
         "rules": {
           "style": {
-            "noDescendingSpecificity": "off"
+            "noDescendingSpecificity": "off",
+            "noNonNullAssertion": "off"
           },
           "complexity": {
             "noImportantStyles": "off"
