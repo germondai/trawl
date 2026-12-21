@@ -37,8 +37,9 @@ console.log(page.html, page.totalMs, page.timings)
 
 All native scrape options are available, including cookies, an upstream proxy,
 screenshots, response capture, MHTML, favicons and blocked evidence. Requests return
-`ScrapeResponse`, the JSON API representation. Optional `body` is a numeric-keyed
-object or `{ type: "Buffer", data: number[] }`; use `html` for decoded text.
+`ScrapeResponse`, the JSON API representation. Use `html` for decoded text.
+The `responseBody` option controls whether `body` is omitted, kept in its legacy
+byte representation or returned as base64. See [Response body bytes](#response-body-bytes).
 
 Offline WAF provider metadata appears in `page.waf` by default on supported servers.
 Set `detectWaf: false` to opt out, or disable it instance-wide with `WAF_DETECTION_ENABLED=false`.
@@ -270,10 +271,23 @@ JSON API. Core SDK operations target TRAWL 1.9.1 and newer. The new `read()` and
 earlier releases return HTTP 404. The client does not silently repeat the operation
 through another endpoint.
 
-`scrape().html` is the decoded document. Optional `body` preserves the API's raw
-navigation bytes: a numeric-keyed object from Bun's Uint8Array serialization, or
-`{ type: "Buffer", data: number[] }` from browser responses. Both wire forms are
-validated and retained. Use `html` for ordinary text processing.
+## Response body bytes
+
+`scrape().html` is the decoded document. On servers with the response-body changes
+under Unreleased, `responseBody: "auto"` is the default: `body` is omitted when
+`html` is non-empty. Binary responses keep the legacy numeric-keyed object or
+`{ type: "Buffer", data: number[] }` representation. Use `responseBody: "raw"`
+to retain that representation for text responses too.
+
+`responseBody: "base64"` returns a string in `body` with `bodyEncoding: "base64"`.
+The SDK validates and retains each wire form without converting it. These are
+the target's original representation bytes, which may still be compressed;
+check `responseHeaders["content-encoding"]` before decoding them as text.
+
+The published SDK 1.0.0 accepts the default HTML and legacy binary responses,
+but rejects base64 response bodies. Use a client containing the response-body
+changes before requesting that mode. Older servers may ignore `responseBody`
+and return the legacy representation. Use `html` for ordinary text processing.
 
 ## Dashboard metrics
 

@@ -1144,6 +1144,8 @@
   "settings.STT_API_KEY.description": "Clé API facultative envoyée à l’endpoint de transcription.",
   "settings.STT_MODEL.label": "Modèle de transcription vocale",
   "settings.STT_MODEL.description": "Nom du modèle facultatif envoyé à l’endpoint de transcription (whisper-1 par défaut).",
+  "settings.STT_FORMAT.label": "Format audio pour la transcription",
+  "settings.STT_FORMAT.description": "Format audio facultatif pour STT_URL : wav ou flac, mono 16 kHz. Une valeur vide conserve le fichier audio d’origine.",
   "settings.FFMPEG_PATH.label": "Chemin FFmpeg personnalisé",
   "settings.FFMPEG_PATH.description": "Chemin facultatif vers l’exécutable ffmpeg pour la conversion audio.",
   "settings.CAPTCHA_SOLVER.label": "Fournisseur du service de résolution payant",
