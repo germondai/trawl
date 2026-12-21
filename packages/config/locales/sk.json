@@ -1146,6 +1146,8 @@
   "settings.STT_API_KEY.description": "Voliteľný API kľúč odosielaný endpointu prevodu reči na text.",
   "settings.STT_MODEL.label": "Model prepisu reči",
   "settings.STT_MODEL.description": "Voliteľný názov modelu odosielaný endpointu prevodu reči na text (predvolené whisper-1).",
+  "settings.STT_FORMAT.label": "Formát audia na prepis reči",
+  "settings.STT_FORMAT.description": "Voliteľný formát audia pre STT_URL: wav alebo flac, mono 16 kHz. Prázdna hodnota zachová pôvodné audio.",
   "settings.FFMPEG_PATH.label": "Vlastná cesta k FFmpegu",
   "settings.FFMPEG_PATH.description": "Voliteľná vlastná cesta k spustiteľnému ffmpeg na prevod zvuku.",
   "settings.CAPTCHA_SOLVER.label": "Poskytovateľ plateného riešiteľa",

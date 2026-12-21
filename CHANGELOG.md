@@ -7,12 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Solve hCaptcha canvas puzzles whose sprites keep fading in and out instead of replacing every screen as "puzzle did not render". A puzzle counts as rendered when only a small part of it still moves, or when it has stayed visible for two seconds without settling, and that motion no longer reads as a new image after submitting. The vision model now gets three frames of such a puzzle, a second apart, because the item it needs can be faded out in any single one, and the prompt describes these sticker puzzles so the model recognises items such as whistles. Readiness timeouts report visible, blank and unavailable sample counts (#338).
+- Keep session hover points inside clipped visible regions, reject unavailable frame geometry, and clear stale pointer state when a click moves its target (#331).
+
+### Added
+
 - Add opt-in `RESIDENTIAL_PROXY_RECONNECTS` to retry a blocked Tier 4 attempt through the same rotating residential gateway, which assigns a new exit IP to each connection, before the gateway enters cooldown (#349).
-- Give bundled browser cache preparation a separate bounded wait before the browser launch timer starts. Report preparation failures separately and prevent a late launch after preparation times out or the pool shuts down (#339).
-- Accept `socks5h://` proxy URLs across configured pools, per-request overrides and browser sessions while preserving proxy-side DNS (#341).
-- Apply the pool's Firefox content-process preferences to Camoufox's temporary GPU probe during startup (#339).
-- Retry a failed initial browser launch once after backoff and confirmed cleanup; include CPU and memory limits in launch-timeout diagnostics (#339).
-- Add opt-in `MITM_PRESERVE_CHARSET` for clients with fixed legacy HTML encodings. Preserve a declared single-byte charset only when conversion is lossless; retain UTF-8 otherwise (#330).
+- Add opt-in `STT_FORMAT=wav` or `flac` conversion for custom speech-to-text endpoints, preserving the original audio by default (#355).
+
+- Add `POST /sessions/:id/hover` and `POST /sessions/:id/mouse` for kept-page sessions. They move the browser's real mouse onto an element or point along a human-paced path, so the page records trusted pointer movement before an interaction such as a CAPTCHA. `frame` reaches into iframes, nested ones included. A target that does not show up returns 422 and keeps the session. Each path continues from where the last click, type, move or hCaptcha action left the pointer. The JavaScript client adds `hover()` and `mouse()` to sessions.
+
+### Changed
+
+- `/scrape` and `/sessions/:id/scrape` no longer return `body` when `html` already carries the page. Text responses had shipped every source byte a second time as a JSON object keyed by byte index, which made a 677 KB HTML page a 1.6 MB response and a 4 MB PDF a 55 MB response. Binary responses keep the byte array. The new `responseBody` request option restores it (`"raw"`) or returns a base64 string with `bodyEncoding: "base64"` (`"base64"`).
+
+- Move the mouse along human-shaped paths throughout the hCaptcha solver instead of jumping to each target. Camoufox no longer animates pointer moves since the launcher migration. The pointer drifts around the widget during the pause before the checkbox and looks an image puzzle over before answering. Clicks, drags and the submit, refresh and audio controls glide onto their targets. The vision model's reply must now leave 6 seconds of the solve instead of 3, so the paced answer fits, and glides shorten as the deadline nears.
+
+## [2.0.1] - 2026-12-16
+
+### Security
+
+- Require `serde_json` 1.0.157 or newer in the native application and mobile runtime to include upstream JSON parsing fixes (RUSTSEC-2026-0649, RUSTSEC-2026-0650, RUSTSEC-2026-0659, #352).
+
+### Fixed
+
+- Give bundled browser cache preparation a separate bounded wait before the browser launch timer starts. Report preparation failures separately and prevent a late launch after preparation times out or the pool shuts down (#339, #348).
+- Accept `socks5h://` proxy URLs across configured pools, per-request overrides and browser sessions while preserving proxy-side DNS (#341, #345).
+- Apply the pool's Firefox content-process preferences to Camoufox's temporary GPU probe during startup (#339, #344).
+- Retry a failed initial browser launch once after backoff and confirmed cleanup; include CPU and memory limits in launch-timeout diagnostics (#339, #344).
+- Add opt-in `MITM_PRESERVE_CHARSET` for clients with fixed legacy HTML encodings. Preserve a declared single-byte charset only when conversion is lossless; retain UTF-8 otherwise (#330, #346).
 
 ## [2.0.0] - 2026-12-08
 

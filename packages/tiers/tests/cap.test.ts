@@ -3,6 +3,7 @@ import type { Page } from "patchright"
 import { solvePageCaptchas } from "../src/solvers"
 import { solveCap } from "../src/solvers/cap"
 import { detectChallengeType, hasCapChallenge, needsJs } from "../src/utils/detect"
+import { notePointer, pointerAt } from "../src/utils/pointer"
 
 const widgetHtml =
   '<html><head><title>Contact form</title></head><body><cap-widget data-cap-api-endpoint="/api/"></cap-widget></body></html>'
@@ -25,6 +26,17 @@ test("CAP joins the page solver and only reports a solution after confirmation",
     },
   } as unknown as Page
   expect(await solvePageCaptchas(page, 1000)).toEqual({ attempted: ["cap"], solved: ["cap"] })
+})
+
+test("a solver that does not track the pointer leaves its position unknown", async () => {
+  const page = {
+    content: async () => widgetHtml,
+    frames: () => [],
+    evaluate: async () => true,
+  } as unknown as Page
+  notePointer(page, { x: 40, y: 60 })
+  expect(await solvePageCaptchas(page, 1000)).toEqual({ attempted: ["cap"], solved: ["cap"] })
+  expect(pointerAt(page)).toBeUndefined()
 })
 
 test("CAP does not report an unavailable or rejected component as solved", async () => {

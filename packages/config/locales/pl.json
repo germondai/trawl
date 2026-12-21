@@ -1146,6 +1146,8 @@
   "settings.STT_API_KEY.description": "Opcjonalny klucz API wysyłany do endpointu rozpoznawania mowy.",
   "settings.STT_MODEL.label": "Model transkrypcji mowy",
   "settings.STT_MODEL.description": "Opcjonalna nazwa modelu wysyłana do endpointu rozpoznawania mowy (domyślnie whisper-1).",
+  "settings.STT_FORMAT.label": "Format dźwięku do transkrypcji",
+  "settings.STT_FORMAT.description": "Opcjonalny format dźwięku dla STT_URL: wav lub flac, mono 16 kHz. Pusta wartość zachowuje oryginalny dźwięk.",
   "settings.FFMPEG_PATH.label": "Własna ścieżka do FFmpeg",
   "settings.FFMPEG_PATH.description": "Opcjonalna własna ścieżka do programu ffmpeg do konwersji audio.",
   "settings.CAPTCHA_SOLVER.label": "Dostawca płatnej usługi rozwiązywania",

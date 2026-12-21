@@ -898,12 +898,23 @@ speech recognition, and the GeeTest solver uses it during image processing.
 | `STT_URL`     | -           | Optional Whisper/OpenAI-compatible transcription endpoint    |
 | `STT_API_KEY` | -           | Optional bearer token sent only to `STT_URL`                 |
 | `STT_MODEL`   | `whisper-1` | Model name sent to `STT_URL`                                 |
+| `STT_FORMAT`  | -           | Convert audio for `STT_URL` to `wav` or `flac`; empty keeps the original audio |
 | `FFMPEG_PATH` | `ffmpeg`    | Executable name or absolute path used by the CAPTCHA solvers |
 
 Without `STT_URL`, reCAPTCHA audio uses Google's public speech-recognition endpoint. When `STT_URL`
 is configured, TRAWL sends a multipart transcription request with the `STT_MODEL` name and adds
 `Authorization: Bearer <STT_API_KEY>` when a key is present. Servers that expose several
 recognisers choose one by that name, so set it when the default is not the one you want.
+
+Set `STT_FORMAT=wav` for endpoints that require WAV, such as parakeet.cpp. `flac` is also
+supported, and `.wav` and `.flac` are accepted aliases. Conversion uses `FFMPEG_PATH` and
+produces mono 16 kHz audio, with signed 16-bit PCM for WAV. The multipart file has the
+matching extension and MIME type. This option applies only to `STT_URL`; leaving it empty
+preserves the original bytes and filename.
+
+Conversion accepts up to 2 MiB of input and 4 MiB of output, with a 15-second deadline
+or the caller's earlier cancellation. A failed conversion sends no transcription request.
+Temporary files are removed after the process exits. Restart TRAWL after changing the setting.
 
 ### AWS WAF CAPTCHA audio
 

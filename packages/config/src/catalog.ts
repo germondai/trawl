@@ -998,6 +998,15 @@ export const settings: readonly Setting[] = [
     restart: true,
   },
   {
+    name: "STT_FORMAT",
+    default: "",
+    kind: "enum",
+    choices: ["", "wav", "flac"],
+    description: "Optional audio format for STT_URL: wav or flac, mono 16 kHz. Empty keeps the original audio.",
+    group: "stt",
+    restart: true,
+  },
+  {
     name: "FFMPEG_PATH",
     default: "",
     kind: "string",
