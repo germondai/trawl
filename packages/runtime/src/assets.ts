@@ -142,7 +142,9 @@ async function resumeVerifiedDownload(
         ...(start
           ? {
               Range: `bytes=${start}-`,
-              ...(previous.etag || previous.modified ? { "If-Range": previous.etag || previous.modified! } : {}),
+              ...(previous.etag || previous.modified
+                ? { "If-Range": previous.etag ?? previous.modified ?? "" }
+                : {}),
             }
           : {}),
       },
