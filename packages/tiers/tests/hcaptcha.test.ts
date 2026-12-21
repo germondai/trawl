@@ -75,7 +75,7 @@ function visionFixture({
 }: {
   answerTaken?: boolean
   grid?: boolean
-  renderedCanvas?: Buffer
+  renderedCanvas?: Buffer | (() => Buffer)
 } = {}) {
   const clicks: string[] = []
   const mouse: string[] = []
@@ -127,7 +127,9 @@ function visionFixture({
   const page = {
     screenshot: async (options?: { type?: string }) => {
       screenshots.push(options?.type ?? "png")
-      return options?.type === "png" && renderedCanvas ? renderedCanvas : Buffer.from([0xff, 0xd8, 0xff])
+      if (options?.type === "png" && renderedCanvas)
+        return typeof renderedCanvas === "function" ? renderedCanvas() : renderedCanvas
+      return Buffer.from([0xff, 0xd8, 0xff])
     },
     waitForSelector: async () => ({}),
     frameLocator() {
@@ -169,11 +171,14 @@ function visionReply(answer: object) {
   process.env.VISION_URL = "http://vision.test/v1/chat/completions"
   process.env.VISION_MODEL = "qwen-vl"
   const prompts: string[] = []
+  const images: number[] = []
   globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
-    prompts.push(JSON.parse(String(init?.body)).messages[1].content[1].text)
+    const content: { type: string; text?: string }[] = JSON.parse(String(init?.body)).messages[1].content
+    prompts.push(content.find((part) => part.type === "text")?.text ?? "")
+    images.push(content.filter((part) => part.type === "image_url").length)
     return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(answer) } }] }))
   }) as typeof fetch
-  return prompts
+  return Object.assign(prompts, { images })
 }
 
 test("hCaptcha clicks the vision model's points on the challenge window and submits", async () => {
@@ -188,21 +193,24 @@ test("hCaptcha clicks the vision model's points on the challenge window and subm
 
   expect(await solveHcaptcha(page, 20_000)).toBe(true)
 
-  // Each press is a move within 2px of the target, then a held down/up.
-  expect(mouse.map((event) => event.split(" ")[0])).toEqual(["move", "down", "up", "move", "down", "up"])
-  const moves = mouse.filter((event) => event.startsWith("move")).map((event) => event.slice(5).split(",").map(Number))
-  for (const [[x, y], [ex, ey]] of moves.map((move, i) => [
-    move,
-    [
+  // Each press is a held down/up whose last move lands within 2px of the target.
+  const downs = mouse.flatMap((event, index) => (event === "down" ? [index] : []))
+  expect(downs).toHaveLength(2)
+  for (const [press, index] of downs.entries()) {
+    expect(mouse[index + 1]).toBe("up")
+    const [x, y] = mouse[index - 1].slice(5).split(",").map(Number)
+    const [ex, ey] = [
       [200, 350],
       [500, 200],
-    ][i],
-  ])) {
+    ][press]
     expect(Math.hypot(x - ex, y - ey)).toBeLessThanOrEqual(2)
   }
+  // The pointer looks the puzzle over and travels to each point; it never jumps onto one.
+  expect(downs[0]).toBeGreaterThan(10)
+  expect(downs[1] - downs[0]).toBeGreaterThan(5)
   expect(clicks).toEqual(["#checkbox", ".button-submit"])
   expect(prompts[0]).toContain("Please click on the TWO points where the line breaks")
-})
+}, 15_000)
 
 test("hCaptcha drags each piece the vision model names", async () => {
   visionReply({ type: "drag", moves: [{ from: { x: 100, y: 900 }, to: { x: 600, y: 300 } }] })
@@ -210,8 +218,16 @@ test("hCaptcha drags each piece the vision model names", async () => {
 
   expect(await solveHcaptcha(page, 20_000)).toBe(true)
 
-  expect(mouse).toEqual(["move 150,590", "down", "move 400,230", "up"])
-})
+  // Reaches the piece along a path and grabs it exactly, then carries it along another path and
+  // drops it exactly on its place.
+  const down = mouse.indexOf("down")
+  const up = mouse.indexOf("up")
+  expect(mouse.filter((event) => event === "down")).toHaveLength(1)
+  expect(down).toBeGreaterThan(5)
+  expect(mouse[down - 1]).toBe("move 150,590")
+  expect(up - down).toBeGreaterThan(5)
+  expect(mouse[up - 1]).toBe("move 400,230")
+}, 15_000)
 
 test("hCaptcha asks for another puzzle when the widget does not take the clicks, never pressing Skip", async () => {
   visionReply({ type: "click", points: [{ x: 200, y: 500 }] })
@@ -309,19 +325,28 @@ test("hCaptcha releases a dragged piece when cancelled", async () => {
   }
   expect(await solveHcaptcha(page, 20_000, controller.signal)).toBeFalse()
   expect(mouse.at(-1)).toBe("up")
-})
+}, 15_000)
 
-test("hCaptcha uses stable rendered pixels when canvas readback is protected", async () => {
+async function puzzleImage(sprite?: { size: number; frame: number }) {
   const { PNG } = await import("pngjs")
   const image = new PNG({ width: 300, height: 200 })
   for (let y = 0; y < image.height; y++) {
     for (let x = 0; x < image.width; x++) {
       const at = (y * image.width + x) * 4
-      image.data.set([(x * 3) % 256, (y * 5) % 256, (x + y) % 256, 255], at)
+      const inSprite = sprite && x >= 40 && x < 40 + sprite.size && y >= 40 && y < 40 + sprite.size
+      const shade = sprite ? 60 + ((sprite.frame * 70) % 180) : 0
+      image.data.set(
+        inSprite ? [shade, shade, 255 - shade, 255] : [(x * 3) % 256, (y * 5) % 256, (x + y) % 256, 255],
+        at,
+      )
     }
   }
-  visionReply({ type: "click", points: [[460, 400]] })
-  const { page, clicks, screenshots } = visionFixture({ renderedCanvas: PNG.sync.write(image) })
+  return PNG.sync.write(image)
+}
+
+test("hCaptcha uses stable rendered pixels when canvas readback is protected", async () => {
+  const { images } = visionReply({ type: "click", points: [[460, 400]] })
+  const { page, clicks, screenshots } = visionFixture({ renderedCanvas: await puzzleImage() })
   const reply = globalThis.fetch
   globalThis.fetch = ((...args: Parameters<typeof fetch>) => {
     expect(screenshots.filter((type) => type === "png").length).toBeGreaterThanOrEqual(2)
@@ -329,7 +354,48 @@ test("hCaptcha uses stable rendered pixels when canvas readback is protected", a
   }) as unknown as typeof fetch
   expect(await solveHcaptcha(page, 12_000)).toBeTrue()
   expect(clicks).toContain(".button-submit")
+  expect(images).toEqual([1])
 }, 20_000)
+
+test("hCaptcha reports visible and blank samples when canvas readiness times out", async () => {
+  const { images } = visionReply({ type: "unsupported" })
+  const { PNG } = await import("pngjs")
+  const visible = await puzzleImage()
+  const blank = PNG.sync.write(new PNG({ width: 300, height: 200 }))
+  let samples = 0
+  const { page } = visionFixture({ renderedCanvas: () => (samples++ % 2 ? blank : visible) })
+  const log = console.log
+  const messages: unknown[][] = []
+  console.log = (...args) => messages.push(args)
+  try {
+    expect(await solveHcaptcha(page, 12_000)).toBeFalse()
+    const report = messages.find(([message]) => message === "[hcaptcha] canvas readiness timed out")?.[1]
+    expect(report).toMatchObject({ reason: "visible canvas did not settle", unavailableSamples: 0 })
+    const counts = report as { visibleSamples: number; blankSamples: number }
+    expect(counts.visibleSamples).toBeGreaterThan(0)
+    expect(counts.blankSamples).toBeGreaterThan(0)
+    expect(images).toEqual([])
+  } finally {
+    console.log = log
+  }
+}, 20_000)
+
+for (const [name, size] of [
+  ["a small sprite", 40],
+  ["most of the puzzle", 160],
+] as const) {
+  test(`hCaptcha solves a canvas puzzle that keeps animating ${name}`, async () => {
+    const frames = await Promise.all([0, 1, 2, 3].map((frame) => puzzleImage({ size, frame })))
+    let shot = 0
+    const prompts = visionReply({ type: "click", points: [[460, 400]] })
+    const { page, clicks } = visionFixture({ renderedCanvas: () => frames[shot++ % frames.length] })
+    expect(await solveHcaptcha(page, 25_000)).toBeTrue()
+    expect(prompts).toHaveLength(1)
+    expect(prompts.images).toEqual([3])
+    expect(clicks).not.toContain(".refresh.button")
+    expect(clicks).toContain(".button-submit")
+  }, 30_000)
+}
 
 // An invisible widget: no checkbox, and the site resets it as soon as it has the token.
 function invisibleFixture(tokenIssued: boolean, invisible = true) {
@@ -390,7 +456,7 @@ test("hCaptcha never presses a checkbox on an invisible widget and sees a token 
   const idle = invisibleFixture(false)
   expect(await solveHcaptcha(idle.page, 4000)).toBeFalse()
   expect(idle.clicks).toEqual([])
-})
+}, 15_000)
 
 test("a visible checkbox reports an observed token even when its callback reset the widget", async () => {
   const { page, clicks } = invisibleFixture(true, false)

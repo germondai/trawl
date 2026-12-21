@@ -887,6 +887,17 @@ export const settings: readonly Setting[] = [
     restart: true,
   },
   {
+    name: "RESIDENTIAL_PROXY_RECONNECTS",
+    default: "0",
+    kind: "integer",
+    description:
+      "Extra GET/HEAD attempts per request through pooled residential proxies after a block. 0 disables; exit IP rotation depends on the provider.",
+    group: "residential",
+    restart: true,
+    min: 0,
+    max: 2147483647,
+  },
+  {
     name: "MITM_ENABLED",
     default: "false",
     kind: "boolean",
@@ -983,6 +994,15 @@ export const settings: readonly Setting[] = [
     default: "",
     kind: "string",
     description: "Optional model name sent to the speech-to-text endpoint (default whisper-1).",
+    group: "stt",
+    restart: true,
+  },
+  {
+    name: "STT_FORMAT",
+    default: "",
+    kind: "enum",
+    choices: ["", "wav", "flac"],
+    description: "Optional audio format for STT_URL: wav or flac, mono 16 kHz. Empty keeps the original audio.",
     group: "stt",
     restart: true,
   },

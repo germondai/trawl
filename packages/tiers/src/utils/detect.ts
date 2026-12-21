@@ -10,6 +10,7 @@ export type ChallengeType =
   | "imperva"
   | "akamai"
   | "ddos-guard"
+  | "kasada"
   | "aws-waf"
   | "datadome"
   | "duckduckgo"
@@ -301,16 +302,27 @@ export function hasShumei(html: string): boolean {
 export function hasCaptchaFox(html: string): boolean {
   if (!/captchafox/i.test(html)) return false
   const { document } = parseHTML(html)
+  const isProviderUrl = (value: string | undefined) => {
+    try {
+      const url = new URL(value ?? "", "https://example.test/")
+      return (
+        /^https?:$/.test(url.protocol) &&
+        (url.hostname === "captchafox.com" || url.hostname.endsWith(".captchafox.com"))
+      )
+    } catch {
+      return false
+    }
+  }
   return (
     [...document.querySelectorAll(".captchafox")].some(isActiveElement) ||
     [...document.querySelectorAll("script")].some(
       (script) =>
         isActiveScript(script) &&
-        (/^(?:https?:)?\/\/(?:[^/?#"']+\.)?captchafox\.com\//i.test(htmlAttribute(script, "src")?.trim() ?? "") ||
+        (isProviderUrl(htmlAttribute(script, "src")) ||
           /\bcaptchafox\s*\.\s*render\s*\(/i.test(script.textContent ?? "")),
     ) ||
     [...document.querySelectorAll("iframe")].some(
-      (iframe) => isActiveElement(iframe) && /captchafox\.com/i.test(htmlAttribute(iframe, "src") ?? ""),
+      (iframe) => isActiveElement(iframe) && isProviderUrl(htmlAttribute(iframe, "src")),
     )
   )
 }
@@ -396,6 +408,17 @@ export function hasDdosGuardChallenge(html: string, _headers: Record<string, str
   if (/id=["']ddg-l10n-(title|description)["']|id=["']ddg-img-loading["']/i.test(html)) return true
   if (/check\.ddos-guard\.net\/check\.js/i.test(html)) return true
   return false
+}
+
+// Kasada's challenge page runs ips.js, which sets the clearance cookies and reloads the page.
+// Ordinary pages of a protected site also define KPSDK, but never load ips.js.
+export function hasKasadaChallenge(html: string): boolean {
+  if (!/\bKPSDK\b/.test(html) || !/\/ips\.js\b/i.test(html)) return false
+  const scripts = [...parseHTML(html).document.querySelectorAll("script")].filter(isActiveScript)
+  return (
+    scripts.some((script) => /\bKPSDK\b/.test(script.textContent ?? "")) &&
+    scripts.some((script) => /\/ips\.js(?:[?#]|$)/i.test(htmlAttribute(script, "src") ?? ""))
+  )
 }
 
 // DuckDuckGo's anomaly wall is an interactive image CAPTCHA. Require either its
@@ -500,6 +523,7 @@ export function detectChallengeType(
   if (hasDataDomeChallenge(html, headers, status)) return "datadome"
   if (hasTurnstile(html)) return "cloudflare-turnstile"
   if (hasDdosGuardChallenge(html, headers)) return "ddos-guard"
+  if (hasKasadaChallenge(html)) return "kasada"
   if (hasDuckDuckGoChallenge(html, headers)) return "duckduckgo"
   if (hasAnubisChallenge(html)) return "anubis"
   if (hasAltcha(html)) return "altcha"
@@ -523,6 +547,7 @@ export function isBlocked(status: number, html: string): boolean {
   if (hasImpervaChallenge(html)) return true
   if (hasAkamaiChallenge(html)) return true
   if (hasDdosGuardChallenge(html)) return true
+  if (hasKasadaChallenge(html)) return true
   if (hasDataDomeChallenge(html)) return true
   if (hasDuckDuckGoChallenge(html)) return true
   if (hasAnubisChallenge(html)) return true
@@ -535,6 +560,7 @@ export function needsJs(html: string, headers: Record<string, string>): boolean 
     hasImpervaChallenge(html, headers) ||
     hasAkamaiChallenge(html, headers) ||
     hasDdosGuardChallenge(html, headers) ||
+    hasKasadaChallenge(html) ||
     hasDataDomeChallenge(html, headers) ||
     hasDuckDuckGoChallenge(html, headers) ||
     hasAnubisChallenge(html) ||
@@ -555,6 +581,7 @@ const LEAN_BODY_THRESHOLDS: Partial<Record<ChallengeType, number>> = {
   "cloudflare-interstitial": 3000,
   imperva: 5000,
   "ddos-guard": 3000,
+  kasada: 3000,
 }
 
 export function hasChallengeWallMarkers(html: string): boolean {

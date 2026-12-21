@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test"
 import { parseHTML } from "linkedom"
 import type { Page } from "patchright"
+import { solvePageCaptchas } from "../src/solvers"
 import { hasCaptchaFoxWidget, solveCaptchaFox } from "../src/solvers/captchafox"
 import { runTier1 } from "../src/tiers/1"
 import { detectChallengeType, hasCaptchaFox, needsJs } from "../src/utils/detect"
+import { notePointer, pointerAt } from "../src/utils/pointer"
 import { withFetch } from "./helpers/fetch"
 
 // The embed from the CaptchaFox getting-started guide.
@@ -44,6 +46,12 @@ describe("CaptchaFox detection", () => {
     '<script type="text/plain" src="https://cdn.captchafox.com/api.js"></script>',
     '<script src="https://notcaptchafox.com/api.js"></script>',
     '<script src="https://example.com/captchafox.com/api.js"></script>',
+    '<iframe src="https://notcaptchafox.com/frame"></iframe>',
+    '<iframe src="https://captchafox.com.example.test/frame"></iframe>',
+    '<iframe src="https://example.test/captchafox.com/frame"></iframe>',
+    '<iframe src="https://example.test/?next=https://captchafox.com/frame"></iframe>',
+    '<iframe src="https://captchafox.com@example.test/frame"></iframe>',
+    '<iframe src="javascript:captchafox.com"></iframe>',
   ])("ignores other widgets, lookalikes and inert mentions: %s", (html) => {
     expect(hasCaptchaFox(html)).toBe(false)
   })
@@ -156,8 +164,8 @@ const CHECKBOX_BOX = { x: 700, y: 360, width: 24, height: 24 }
 
 describe("hasCaptchaFoxWidget", () => {
   test("finds the documented container and an explicitly rendered widget", async () => {
-    expect(await hasCaptchaFoxWidget(fakePage(DOCUMENTED).page, 0)).toBe(true)
-    expect(await hasCaptchaFoxWidget(fakePage(`<div id="host">${rendered("a1")}</div>`).page, 0)).toBe(true)
+    expect(await hasCaptchaFoxWidget(fakePage(DOCUMENTED).page, 200)).toBe(true)
+    expect(await hasCaptchaFoxWidget(fakePage(`<div id="host">${rendered("a1")}</div>`).page, 200)).toBe(true)
   })
 
   test.each([
@@ -166,11 +174,96 @@ describe("hasCaptchaFoxWidget", () => {
     '<div class="cf-turnstile" data-sitekey="1x00000000000000000000AA"></div>',
     '<div class="cf-checkbox" role="checkbox"></div><button class="cf-button">Go</button>',
   ])("ignores other providers and stray cf- classes: %s", async (html) => {
-    expect(await hasCaptchaFoxWidget(fakePage(html).page, 0)).toBe(false)
+    expect(await hasCaptchaFoxWidget(fakePage(html).page, 200)).toBe(false)
+  })
+
+  test("does not probe after cancellation or without a time budget", async () => {
+    let probes = 0
+    const page = {
+      locator: () => {
+        probes++
+        return { count: async () => 1 }
+      },
+    } as unknown as Page
+    const controller = new AbortController()
+    controller.abort()
+    expect(await hasCaptchaFoxWidget(page, 1000, controller.signal)).toBe(false)
+    expect(await hasCaptchaFoxWidget(page, 0)).toBe(false)
+    expect(probes).toBe(0)
+  })
+
+  test("cancellation stops a pending probe and ignores its late result", async () => {
+    const controller = new AbortController()
+    let finish!: () => void
+    let probes = 0
+    const page = {
+      locator: () => ({
+        count: () => {
+          probes++
+          return new Promise<number>((resolve) => {
+            finish = () => resolve(1)
+            controller.abort()
+          })
+        },
+      }),
+    } as unknown as Page
+    const result = await Promise.race([
+      hasCaptchaFoxWidget(page, 5000, controller.signal),
+      Bun.sleep(200).then(() => "still-running"),
+    ])
+    finish()
+    expect(result).toBe(false)
+    expect(probes).toBe(1)
   })
 })
 
 describe("solveCaptchaFox", () => {
+  test("the dispatcher invalidates cached pointer state for its adapter", async () => {
+    const fake = fakePage(
+      `<div class="captchafox" data-sitekey="first">${rendered("a1").replace("></textarea>", `>${"t".repeat(64)}</textarea>`)}</div>`,
+    )
+    fake.page.frames = () => []
+    notePointer(fake.page, { x: 10, y: 20 })
+    const result = await solvePageCaptchas(fake.page, 1000, undefined, undefined, undefined, 0, ["captchafox"])
+    expect(result.attempted).toEqual(["captchafox"])
+    expect(pointerAt(fake.page)).toBeUndefined()
+  })
+
+  test("does not report success from another widget or an unrelated response field", async () => {
+    const complete = rendered("complete").replace("></textarea>", `>${"t".repeat(64)}</textarea>`)
+    for (const html of [
+      `<div class="captchafox" data-sitekey="first">${complete}</div><div class="captchafox" data-sitekey="second">${rendered("pending")}</div>`,
+      `<textarea name="cf-captcha-response">${"t".repeat(64)}</textarea><div class="captchafox" data-sitekey="pending"></div>`,
+    ]) {
+      const fake = fakePage(html)
+      expect(await solveCaptchaFox(fake.page, 30)).toBe(false)
+      expect(fake.events).not.toContain("down")
+    }
+  })
+
+  test("does not report a response read that completes after cancellation", async () => {
+    const fake = fakePage(
+      `<div class="captchafox" data-sitekey="first">${rendered("a1").replace("></textarea>", `>${"t".repeat(64)}</textarea>`)}</div>`,
+    )
+    const controller = new AbortController()
+    const evaluate = fake.page.evaluate.bind(fake.page)
+    fake.page.evaluate = (async (...args: Parameters<Page["evaluate"]>) => {
+      const result = await evaluate(...args)
+      controller.abort()
+      await Bun.sleep(20)
+      return result
+    }) as Page["evaluate"]
+    expect(await solveCaptchaFox(fake.page, 1000, controller.signal)).toBe(false)
+    expect(fake.events).not.toContain("down")
+  })
+
+  test("does not start another page action after its local budget expires", async () => {
+    const fake = fakePage(DOCUMENTED)
+    expect(await solveCaptchaFox(fake.page, 30)).toBe(false)
+    expect(fake.pageRealm).toEqual([])
+    expect(fake.events).not.toContain("down")
+  })
+
   test("presses the widget's own checkbox, scrolled into view first, with a human hold", async () => {
     // A stray cf-checkbox elsewhere on the page comes first in document order.
     const fake = fakePage(

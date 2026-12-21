@@ -898,12 +898,23 @@ speech recognition, and the GeeTest solver uses it during image processing.
 | `STT_URL`     | -           | Optional Whisper/OpenAI-compatible transcription endpoint    |
 | `STT_API_KEY` | -           | Optional bearer token sent only to `STT_URL`                 |
 | `STT_MODEL`   | `whisper-1` | Model name sent to `STT_URL`                                 |
+| `STT_FORMAT`  | -           | Convert audio for `STT_URL` to `wav` or `flac`; empty keeps the original audio |
 | `FFMPEG_PATH` | `ffmpeg`    | Executable name or absolute path used by the CAPTCHA solvers |
 
 Without `STT_URL`, reCAPTCHA audio uses Google's public speech-recognition endpoint. When `STT_URL`
 is configured, TRAWL sends a multipart transcription request with the `STT_MODEL` name and adds
 `Authorization: Bearer <STT_API_KEY>` when a key is present. Servers that expose several
 recognisers choose one by that name, so set it when the default is not the one you want.
+
+Set `STT_FORMAT=wav` for endpoints that require WAV, such as parakeet.cpp. `flac` is also
+supported, and `.wav` and `.flac` are accepted aliases. Conversion uses `FFMPEG_PATH` and
+produces mono 16 kHz audio, with signed 16-bit PCM for WAV. The multipart file has the
+matching extension and MIME type. This option applies only to `STT_URL`; leaving it empty
+preserves the original bytes and filename.
+
+Conversion accepts up to 2 MiB of input and 4 MiB of output, with a 15-second deadline
+or the caller's earlier cancellation. A failed conversion sends no transcription request.
+Temporary files are removed after the process exits. Restart TRAWL after changing the setting.
 
 ### AWS WAF CAPTCHA audio
 
@@ -1098,6 +1109,27 @@ The selected proxy stays fixed for the whole tier attempt, including a headful r
 comes back `"blocked"`, the endpoint enters a 5-minute cooldown and that request retries once with
 the next available proxy before falling through (Tier 3 → Tier 4, or Tier 4 failing outright). The
 two-attempt limit prevents a large list from exhausting the request's `maxTimeout`.
+
+### `RESIDENTIAL_PROXY_RECONNECTS`
+
+**Default:** `0`
+
+Some residential providers expose a single rotating gateway that can assign a different exit IP
+to a new connection. `RESIDENTIAL_PROXY_RECONNECTS` allows up to that many additional GET/HEAD
+attempts through endpoints selected from the residential pool before the existing cooldown and
+failover logic runs. This allowance belongs to the whole request and is not reset when another
+endpoint is selected. Extra attempts do not count toward the two-endpoint pool limit, and all
+attempts share the original `maxTimeout`.
+
+This setting adds no reconnects for POST or other methods, caller-supplied proxies, or datacenter
+fallbacks. Each retry opens a fresh browser context. Whether the provider assigns a different
+exit IP depends on its rotation policy and credentials; TRAWL does not verify a change of exit IP.
+Leave the setting at `0` for sticky sessions.
+
+```ini
+RESIDENTIAL_PROXY_URL=http://user:pass@rotating-gateway.example.com:8080
+RESIDENTIAL_PROXY_RECONNECTS=3
+```
 
 ### Per-request override
 

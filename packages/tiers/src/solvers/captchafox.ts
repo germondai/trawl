@@ -14,7 +14,7 @@
 // is not visible: read state from the DOM and call the API through mw: evaluation.
 
 import type { Page } from "patchright"
-import { sleep } from "../utils/deadline"
+import { RequestBudget, sleep } from "../utils/deadline"
 
 const WIDGET_ROOT = '[id^="cf-widget-"]'
 const RESPONSE = '[name="cf-captcha-response"]'
@@ -38,33 +38,58 @@ const jitter = (min: number, max: number) => min + Math.random() * (max - min)
 // Sum of two uniforms: values cluster around the centre like a hand aiming at a target.
 const centered = () => Math.random() + Math.random() - 1
 
-export async function hasCaptchaFoxWidget(page: Page, timeoutMs = 2000): Promise<boolean> {
-  const deadline = Date.now() + timeoutMs
-  do {
-    if (
-      await page
-        .locator(WIDGET)
-        .count()
-        .catch(() => 0)
-    )
-      return true
-    await sleep(Math.min(200, Math.max(0, deadline - Date.now())))
-  } while (Date.now() < deadline)
+export async function hasCaptchaFoxWidget(page: Page, timeoutMs = 2000, signal?: AbortSignal): Promise<boolean> {
+  if (timeoutMs <= 0 || signal?.aborted) return false
+  const budget = new RequestBudget(timeoutMs, signal)
+  try {
+    do {
+      if (
+        await budget.run(() =>
+          page
+            .locator(WIDGET)
+            .count()
+            .catch(() => 0),
+        )
+      )
+        return true
+      await sleep(Math.min(200, budget.remaining()), budget.signal)
+    } while (budget.remaining() > 0)
+  } catch {
+    // A cancelled or unavailable page is not a detected widget.
+  } finally {
+    budget.dispose()
+  }
   return false
 }
 
-async function readToken(page: Page): Promise<string | undefined> {
+async function widgetState(page: Page) {
   return page
-    .evaluate((selector) => {
-      for (const field of document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(selector))
-        if (field.value.length > 10) return field.value
-      return undefined
-    }, RESPONSE)
+    .evaluate(
+      ({ scope, rendered, response }) => {
+        const candidates = [...document.querySelectorAll<HTMLElement>(scope)].filter(
+          (element) => !element.closest("template,noscript"),
+        )
+        const roots = candidates.filter((element) => !element.parentElement?.closest(scope))
+        const root = roots.length === 1 ? roots[0] : undefined
+        if (!root) return
+        if (root.querySelectorAll(rendered).length > 1) return
+        const fields = root.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(response)
+        if (fields.length > 1) return
+        const value = fields[0]?.value
+        return {
+          token: value && value.length > 10 ? value : undefined,
+          mode: root.dataset.mode,
+          start: root.dataset.start,
+        }
+      },
+      { scope: `.captchafox[data-sitekey], ${WIDGET_ROOT}`, rendered: WIDGET_ROOT, response: RESPONSE },
+    )
     .catch(() => undefined)
 }
 
-// Moves to the point (Camoufox humanizes the path), pauses, then presses for a human-length hold.
+// Moves to the point, pauses, then presses for a human-length hold.
 async function humanClick(page: Page, x: number, y: number, signal?: AbortSignal): Promise<void> {
+  signal?.throwIfAborted()
   const r = Math.random()
   await page.mouse.move(x, y)
   await sleep(40 + 220 * r * r, signal)
@@ -85,13 +110,16 @@ async function clickCheckbox(page: Page, until: number, deadline: number, signal
     if (Date.now() >= until) return false
     await sleep(Math.min(POLL_MS, Math.max(0, until - Date.now())), signal)
   }
+  signal?.throwIfAborted()
   const sinceLoad = await page.evaluate(() => performance.now()).catch(() => undefined)
   const settle = Math.max(0, CHECKBOX_SETTLE_MS - (sinceLoad ?? CHECKBOX_SETTLE_MS))
   // Never let the pause eat more than a quarter of what is left for the whole solve.
   await sleep(Math.min(settle + jitter(600, 1400), Math.max(0, (deadline - Date.now()) / 4)), signal)
   const timeout = Math.max(1, Math.min(2000, deadline - Date.now()))
   await checkbox.scrollIntoViewIfNeeded({ timeout }).catch(() => {})
+  signal?.throwIfAborted()
   const box = await checkbox.boundingBox({ timeout }).catch(() => null)
+  signal?.throwIfAborted()
   if (!box || box.width <= 0 || box.height <= 0) return false
   await humanClick(
     page,
@@ -124,44 +152,52 @@ async function executeInvisible(page: Page): Promise<boolean> {
 
 export async function solveCaptchaFox(page: Page, timeoutMs: number, signal?: AbortSignal): Promise<boolean> {
   if (timeoutMs <= 0 || signal?.aborted) return false
-  const deadline = Date.now() + timeoutMs
+  const budget = new RequestBudget(timeoutMs, signal)
+  const deadline = budget.deadline
+  signal = budget.signal
   try {
-    if (await readToken(page)) {
-      console.log("[captchafox] token already present")
-      return true
-    }
-
-    const config = await page
-      .evaluate(() => {
-        const el = document.querySelector<HTMLElement>(".captchafox[data-sitekey]")
-        return { mode: el?.dataset.mode, start: el?.dataset.start }
-      })
-      .catch(() => undefined)
-    // An auto-starting widget is already running its check; starting it again could restart it.
-    if (config?.start === "auto") console.log("[captchafox] waiting for the auto-started check")
-    else if (
-      config?.mode !== "hidden" &&
-      (await clickCheckbox(page, Math.min(deadline, Date.now() + CHECKBOX_WAIT_MS), deadline, signal))
-    )
-      console.log("[captchafox] clicked checkbox")
-    else if (await executeInvisible(page)) console.log("[captchafox] started invisible check")
-    else {
-      console.log("[captchafox] no checkbox and execute() is unavailable")
-      return false
-    }
-
-    const verifyDeadline = Math.min(deadline, Date.now() + MAX_VERIFY_WAIT_MS)
-    while (Date.now() < verifyDeadline && !signal?.aborted) {
-      const token = await readToken(page)
-      if (token) {
-        console.log(`[captchafox] solved (token ${token.length} chars)`)
+    return await budget.run(async () => {
+      const state = await widgetState(page)
+      budget.check()
+      if (!state) return false
+      if (state.token) {
+        console.log("[captchafox] token already present")
         return true
       }
-      await sleep(Math.min(POLL_MS, Math.max(0, verifyDeadline - Date.now())), signal)
-    }
-    console.log("[captchafox] no token before the deadline")
+
+      // An auto-starting widget is already running its check; do not restart it.
+      if (state.start === "auto") console.log("[captchafox] waiting for the auto-started check")
+      else {
+        const clicked =
+          state.mode !== "hidden" &&
+          (await clickCheckbox(page, Math.min(deadline, Date.now() + CHECKBOX_WAIT_MS), deadline, signal))
+        budget.check()
+        if (clicked) console.log("[captchafox] clicked checkbox")
+        else if (await executeInvisible(page)) console.log("[captchafox] started invisible check")
+        else {
+          console.log("[captchafox] no checkbox and execute() is unavailable")
+          return false
+        }
+      }
+
+      const verifyDeadline = Math.min(deadline, Date.now() + MAX_VERIFY_WAIT_MS)
+      while (Date.now() < verifyDeadline && !signal?.aborted) {
+        const current = await widgetState(page)
+        budget.check()
+        if (!current) return false
+        if (current.token) {
+          console.log(`[captchafox] solved (token ${current.token.length} chars)`)
+          return true
+        }
+        await sleep(Math.min(POLL_MS, Math.max(0, verifyDeadline - Date.now())), signal)
+      }
+      console.log("[captchafox] no token before the deadline")
+      return false
+    })
   } catch {
     // An abort, a navigation or a spent budget is not a solution.
+  } finally {
+    budget.dispose()
   }
   return false
 }
