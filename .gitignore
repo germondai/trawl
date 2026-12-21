@@ -11,3 +11,4 @@ dist/
 __pycache__/
 .artifacts/
 target/
+demo-policy.yaml
