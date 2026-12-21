@@ -1144,6 +1144,8 @@
   "settings.STT_API_KEY.description": "Optionaler API-Schlüssel für den Sprach-zu-Text-Endpunkt.",
   "settings.STT_MODEL.label": "Spracherkennungsmodell",
   "settings.STT_MODEL.description": "Optionaler Modellname für den Sprach-zu-Text-Endpunkt (Standard: whisper-1).",
+  "settings.STT_FORMAT.label": "Audioformat für die Spracherkennung",
+  "settings.STT_FORMAT.description": "Optionales Audioformat für STT_URL: wav oder flac, mono 16 kHz. Ein leerer Wert behält das ursprüngliche Audio bei.",
   "settings.FFMPEG_PATH.label": "Eigener FFmpeg-Pfad",
   "settings.FFMPEG_PATH.description": "Optionaler eigener Pfad zur ffmpeg-Programmdatei für Audiokonvertierung.",
   "settings.CAPTCHA_SOLVER.label": "Anbieter des kostenpflichtigen Solvers",

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import type { Page } from "patchright"
-import { humanPath, type SliderPace, solveDataDomeSlider } from "../src/solvers/datadomeSlider"
+import { type SliderPace, solveDataDomeSlider } from "../src/solvers/datadomeSlider"
+import { humanPath } from "../src/utils/pointer"
 
 const HANDLE = "#captcha__element div.slider"
 const TARGET = "#captcha__element div.sliderTarget"
@@ -153,6 +154,13 @@ describe("humanPath", () => {
 
   test("a zero-length move is a single step", () => {
     expect(humanPath(from, from, 500, seeded(5))).toEqual([{ ...from, dt: 0 }])
+  })
+
+  test("takes exactly the requested number of samples", () => {
+    const steps = humanPath(from, to, 600, seeded(7), { samples: 5 })
+    expect(steps).toHaveLength(5)
+    expect(steps.at(-1)).toMatchObject(to)
+    expect(humanPath(from, to, 600, seeded(8), { samples: 1 })).toEqual([{ ...to, dt: expect.any(Number) }])
   })
 
   test("no overshoot when asked not to", () => {
