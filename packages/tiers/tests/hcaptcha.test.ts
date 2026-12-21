@@ -357,6 +357,29 @@ test("hCaptcha uses stable rendered pixels when canvas readback is protected", a
   expect(images).toEqual([1])
 }, 20_000)
 
+test("hCaptcha reports visible and blank samples when canvas readiness times out", async () => {
+  const { images } = visionReply({ type: "unsupported" })
+  const { PNG } = await import("pngjs")
+  const visible = await puzzleImage()
+  const blank = PNG.sync.write(new PNG({ width: 300, height: 200 }))
+  let samples = 0
+  const { page } = visionFixture({ renderedCanvas: () => (samples++ % 2 ? blank : visible) })
+  const log = console.log
+  const messages: unknown[][] = []
+  console.log = (...args) => messages.push(args)
+  try {
+    expect(await solveHcaptcha(page, 12_000)).toBeFalse()
+    const report = messages.find(([message]) => message === "[hcaptcha] canvas readiness timed out")?.[1]
+    expect(report).toMatchObject({ reason: "visible canvas did not settle", unavailableSamples: 0 })
+    const counts = report as { visibleSamples: number; blankSamples: number }
+    expect(counts.visibleSamples).toBeGreaterThan(0)
+    expect(counts.blankSamples).toBeGreaterThan(0)
+    expect(images).toEqual([])
+  } finally {
+    console.log = log
+  }
+}, 20_000)
+
 for (const [name, size] of [
   ["a small sprite", 40],
   ["most of the puzzle", 160],

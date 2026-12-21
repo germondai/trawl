@@ -401,6 +401,7 @@ async function waitForPuzzle(
   let since = 0
   let shown: number | undefined
   let moved = false
+  const counts = { visibleSamples: 0, blankSamples: 0, unavailableSamples: 0 }
   while (Date.now() < until && !signal.aborted) {
     let current: string | CanvasSummary | undefined
     if (grid) {
@@ -444,12 +445,16 @@ async function waitForPuzzle(
     } else {
       const sample = await readCanvasSample(page, challenge, 8, until)
       if (!sample) {
+        counts.unavailableSamples++
         if (last === undefined && since === 0) {
+          console.log("[hcaptcha] canvas pixels unavailable, using screenshot fallback")
           await sleep(1200, signal)
           return "still"
         }
       } else {
         const summary = summarizeCanvas(sample)
+        if (summary.blank) counts.blankSamples++
+        else counts.visibleSamples++
         current = summary.blank ? undefined : summary
       }
       shown = current === undefined ? undefined : (shown ?? Date.now())
@@ -470,6 +475,14 @@ async function waitForPuzzle(
     }
     if (shown !== undefined && Date.now() - shown >= MOVING_PUZZLE_MS) return "animated"
     await sleep(150, signal)
+  }
+  if (!grid && !signal.aborted) {
+    const reason = counts.visibleSamples
+      ? "visible canvas did not settle"
+      : counts.unavailableSamples
+        ? "canvas pixels unavailable"
+        : "canvas remained blank"
+    console.log("[hcaptcha] canvas readiness timed out", { reason, ...counts })
   }
   return "blank"
 }
