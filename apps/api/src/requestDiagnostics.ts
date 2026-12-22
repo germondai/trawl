@@ -31,6 +31,7 @@ const reasons = new Set([
   "shumei-shell",
   "captchafox-shell",
   "tcaptcha-shell",
+  "funcaptcha-shell",
   "akamai-interstitial",
   "aws-waf-captcha-required",
   "aws-waf-challenge",

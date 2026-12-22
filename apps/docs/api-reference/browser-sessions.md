@@ -104,7 +104,7 @@ selector must match a single element. It returns `{ "status": "ok" }`.
 returns `{ "attempted": [...], "solved": [...] }`. Detection normally starts from markers in the
 page HTML. A widget injected after a click may not be there yet, so `awaitTypes` names the types to
 wait for (up to 15 seconds each) regardless of the HTML: `turnstile`, `recaptcha`, `hcaptcha`,
-`geetest`, `altcha`, `friendly-captcha`, `cap`, `shumei`, `baxia-nc`, `captchafox`, `tcaptcha`.
+`geetest`, `altcha`, `friendly-captcha`, `cap`, `shumei`, `baxia-nc`, `captchafox`, `tcaptcha`, `funcaptcha`.
 
 Local CaptchaFox handling requires one unambiguous widget. Pages with multiple widgets
 are left unsolved. A response field records client state; this method does not check
@@ -119,6 +119,19 @@ local pass does not suppress another widget's profile.
 Ordered-character graphic challenges and the demo's audio screen remain unsupported. The
 popup path has not been verified end to end. A client-side pass signal does not establish
 that the target server accepted it.
+
+FunCaptcha support is experimental and requires both `VISION_URL` and `VISION_MODEL`.
+Without them, an explicitly awaited FunCaptcha request returns no attempts without scrolling
+or probing the page. Local handling requires one unambiguous visible provider frame.
+Completion messages must come from that frame; another widget's result, a session token
+or navigation alone does not count as success.
+
+A completion can be retained between detection and handling while the same document remains
+loaded and its original frame remains the visible widget. Replacing, hiding or reloading that
+frame discards the completion. If navigation destroys an unread result, the adapter reports no confirmed success.
+Nested-frame message delivery and provider acceptance remain unverified. The original PR
+reported two unsuccessful live demo runs; local fixture tests do not establish effectiveness
+against those challenges.
 
 ### Hover and mouse
 

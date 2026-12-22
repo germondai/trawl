@@ -18,6 +18,7 @@ export type ChallengeType =
   | "altcha"
   | "friendly-captcha"
   | "shumei"
+  | "funcaptcha"
   | "baxia"
   | "captchafox"
   | "tcaptcha"
@@ -360,6 +361,32 @@ export function hasTcaptcha(html: string): boolean {
   )
 }
 
+export function isArkoseUrl(value: string): boolean {
+  try {
+    const url = new URL(value, "https://example.test/")
+    return /^https?:$/.test(url.protocol) && /(?:^|\.)(?:arkoselabs|funcaptcha)\.com$/i.test(url.hostname)
+  } catch {
+    return false
+  }
+}
+
+// Arkose Labs FunCaptcha widgets and their active resources.
+export function hasFunCaptcha(html: string): boolean {
+  if (!/arkoselabs|funcaptcha|ArkoseEnforcement/i.test(html)) return false
+  const { document } = parseHTML(html)
+  return (
+    [...document.querySelectorAll("[class*='funcaptcha'], [class*='arkose'], [id*='funcaptcha'], [id*='arkose']")].some(
+      isActiveElement,
+    ) ||
+    [...document.querySelectorAll("script")].some(
+      (script) => isActiveScript(script) && isArkoseUrl(htmlAttribute(script, "src") ?? ""),
+    ) ||
+    [...document.querySelectorAll("iframe")].some(
+      (iframe) => isActiveElement(iframe) && isArkoseUrl(htmlAttribute(iframe, "src") ?? ""),
+    )
+  )
+}
+
 // CDN identity and cookie names can appear on ordinary pages and in documentation.
 // Require an active resource frame, a sensor-only shell, or an Imperva error response.
 export function hasImpervaChallenge(html: string, headers: Record<string, string> = {}, status?: number): boolean {
@@ -570,6 +597,7 @@ export function detectChallengeType(
   if (hasShumei(html)) return "shumei"
   if (hasCaptchaFox(html)) return "captchafox"
   if (hasTcaptcha(html)) return "tcaptcha"
+  if (hasFunCaptcha(html)) return "funcaptcha"
   if (hasBaxiaPunish(html, headers)) return "baxia"
   return "none"
 }
@@ -604,6 +632,7 @@ export function needsJs(html: string, headers: Record<string, string>): boolean 
     hasShumei(html) ||
     hasCaptchaFox(html) ||
     hasTcaptcha(html) ||
+    hasFunCaptcha(html) ||
     hasBaxiaPunish(html, headers)
   )
 }

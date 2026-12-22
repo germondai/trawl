@@ -103,6 +103,7 @@ async function routeLocalChallengeWait(
       challengeType === "shumei" ||
       challengeType === "captchafox" ||
       challengeType === "tcaptcha" ||
+      challengeType === "funcaptcha" ||
       challengeType === "baxia") &&
       !isCloudflarePage(html, headers))
   ) {
