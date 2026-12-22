@@ -83,7 +83,7 @@ export class HttpSessionCookies {
       .sort((a, b) => b.path.length - a.path.length)
       .map((cookie) => `${cookie.name}=${cookie.value}`)
       .join("; ")
-    // biome-ignore lint/suspicious/noControlCharactersInRegex: reject header injection in cached values
+    // eslint-disable-next-line no-control-regex -- reject header injection in cached values
     if (header.length > 16_384 || /[\r\n\x00]/.test(header)) throw new Error("session-cookies-need-browser")
     return header
   }

@@ -26,8 +26,7 @@ async function solve(
   signal?: AbortSignal,
 ): Promise<{ nonce: number; hash: string } | undefined> {
   const result = (await runPowProcess({ algorithm, data, bits }, timeoutMs, signal)) as
-    | { nonce?: unknown; hash?: unknown }
-    | undefined
+    { nonce?: unknown; hash?: unknown } | undefined
   if (
     result &&
     typeof result.nonce === "number" &&

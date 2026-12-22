@@ -55,9 +55,9 @@ export interface BrowserHandle {
   // Identifies this specific checkout. Pass it back to release() so a request that
   // outlived its checkout can't free a browser the pool has since reclaimed.
   lease: number
-  // biome-ignore lint/suspicious/noExplicitAny: see comment above
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- see comment above
   context: any
-  // biome-ignore lint/suspicious/noExplicitAny: see comment above
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- see comment above
   browser: any
   fingerprint: BrowserFingerprint
   retainBrowser?: () => () => void

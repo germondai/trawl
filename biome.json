@@ -8,22 +8,19 @@
   "files": {
     "ignoreUnknown": false,
     "includes": [
-      "**",
+      "**/*.vue",
+      "**/*.css",
+      "**/*.json",
+      "**/*.jsonc",
+      "**/*.html",
       "!**/node_modules",
       "!**/.data",
       "!**/.nuxt",
       "!**/.output",
       "!**/dist",
       "!**/cache",
-      "!**/coverage",
-      "!**/bun.lock",
-      "!**/tsconfig.tsbuildinfo"
+      "!**/coverage"
     ]
-  },
-  "formatter": {
-    "indentStyle": "space",
-    "indentWidth": 2,
-    "lineWidth": 120
   },
   "linter": {
     "rules": {
@@ -36,29 +33,15 @@
       }
     }
   },
-  "javascript": {
-    "formatter": {
-      "semicolons": "asNeeded"
-    }
-  },
   "html": {
     "experimentalFullSupportEnabled": true,
     "formatter": {
-      "enabled": true,
       "selfCloseVoidElements": "always"
-    }
-  },
-  "css": {},
-  "assist": {
-    "actions": {
-      "source": {
-        "organizeImports": "on"
-      }
     }
   },
   "overrides": [
     {
-      "includes": ["**/*.svelte", "**/*.astro", "**/*.vue"],
+      "includes": ["**/*.vue"],
       "linter": {
         "rules": {
           "style": {
@@ -75,32 +58,21 @@
             "useValidAnchor": "off"
           }
         }
-      }
-    },
-    {
-      "includes": ["**/tests/**", "**/*.test.ts", "**/*.spec.ts"],
-      "linter": {
-        "rules": {
-          "suspicious": {
-            "noExplicitAny": "off"
-          }
-        }
-      }
-    },
-    {
-      "includes": ["packages/tiers/src/solvers/recaptcha.ts", "packages/tiers/src/utils/anubis.ts"],
-      "linter": {
-        "rules": {
-          "performance": {
-            "useDomNodeTextContent": "off"
-          }
-        }
+      },
+      "formatter": {
+        "enabled": true
       }
     }
   ],
-  "markdown": {
+  "formatter": {
+    "enabled": false,
+    "indentStyle": "space",
+    "indentWidth": 2,
+    "lineWidth": 120
+  },
+  "javascript": {
     "formatter": {
-      "enabled": false
+      "semicolons": "asNeeded"
     }
   }
 }

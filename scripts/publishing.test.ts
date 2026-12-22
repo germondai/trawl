@@ -88,6 +88,32 @@ finally:
 const workflow = async (name: string) =>
   Bun.YAML.parse(await Bun.file(new URL(`../.github/workflows/${name}.yml`, import.meta.url)).text()) as any
 
+test("developer, CI and Docker Bun pins stay aligned", async () => {
+  const root = await Bun.file(new URL("../package.json", import.meta.url)).json()
+  const version = /^bun@(\d+\.\d+\.\d+)$/.exec(root.packageManager)?.[1]
+  expect(version).toBeDefined()
+  for (const name of ["ci", "native"]) {
+    const config = await workflow(name)
+    const steps = Object.values(config.jobs).flatMap((job: any) => job.steps ?? [])
+    const setup = steps.filter((step: any) => step.uses === "oven-sh/setup-bun@v2")
+    expect(setup.length).toBeGreaterThan(0)
+    for (const step of setup) expect(step.with["bun-version"]).toBe(version)
+  }
+  for (const path of [
+    "apps/api/Dockerfile",
+    "apps/api/Dockerfile.baseline",
+    "apps/web/Dockerfile",
+    "apps/docs/Dockerfile",
+    "apps/telemetry/Dockerfile",
+  ]) {
+    const source = await Bun.file(new URL(`../${path}`, import.meta.url)).text()
+    const tags = [...source.matchAll(/oven\/bun:(\d+\.\d+\.\d+)/g)].map((match) => match[1])
+    expect(tags.length).toBeGreaterThan(0)
+    expect(new Set(tags)).toEqual(new Set([version]))
+    if (path.endsWith(".baseline")) expect(/^ARG BUN_VERSION=(.+)$/m.exec(source)?.[1]).toBe(version)
+  }
+})
+
 const scopeScript = fileURLToPath(new URL("./ci-scope.py", import.meta.url))
 const scopeFor = (files: string[], full = false) => {
   const result = Bun.spawnSync(["python3", scopeScript, "--files", ...(full ? ["--full"] : [])], {
@@ -303,7 +329,7 @@ test("ordinary pushes cannot start another full CI run", async () => {
   const ci = await workflow("ci")
   expect(ci.on.push).toBeUndefined()
   expect(ci.on.pull_request.branches).toEqual(["main", "dev"])
-  // biome-ignore lint/suspicious/noTemplateCurlyInString: literal GitHub Actions expression.
+  // eslint-disable-next-line no-template-curly-in-string -- literal GitHub Actions expression.
   expect(ci.jobs["browser-smoke"].if).toBe("${{ inputs.resource_tests }}")
 })
 
@@ -330,7 +356,7 @@ test("only tested immutable digests reach public image tags", async () => {
   expect(smoke).toBeGreaterThan(build)
   expect(browser).toBeGreaterThan(smoke)
   expect(digest).toBeGreaterThan(browser)
-  // biome-ignore lint/suspicious/noTemplateCurlyInString: literal GitHub Actions expression.
+  // eslint-disable-next-line no-template-curly-in-string -- literal GitHub Actions expression.
   expect(steps[smoke].env.TEST_IMAGE).toContain("@${{ steps.build.outputs.digest }}")
   expect(steps[browser].if).toContain("linux/amd64")
   expect(steps[browser].if).toContain("standard")
@@ -382,7 +408,7 @@ test("nightly tests the built digest and only skips previously published schedul
   expect(nightly.jobs.verify.with.resource_tests).toBe(false)
   const smoke = nightly.jobs.build.steps.find((step: any) => step.name === "Test browser fixtures once")
   expect(smoke.if).toContain("linux/amd64")
-  // biome-ignore lint/suspicious/noTemplateCurlyInString: literal GitHub Actions expression.
+  // eslint-disable-next-line no-template-curly-in-string -- literal GitHub Actions expression.
   expect(smoke.env.TEST_IMAGE).toContain("@${{ steps.build.outputs.digest }}")
 })
 

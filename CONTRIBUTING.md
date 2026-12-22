@@ -19,7 +19,7 @@ For security issues, **do not open a public issue** - see [SECURITY.md](SECURITY
 
 Requirements depend on the workspace:
 
-- **API and shared packages:** Bun 1.4.5 is the runtime and package manager.
+- **API and shared packages:** Bun 1.5.0 is the runtime and package manager.
 - **Web and docs:** Node.js 26.14.0 runs the Nuxt and VitePress build tools; Bun installs dependencies.
 - **Integration tests:** Docker provides Redis and the Linux browser environment.
 - **Native preview:** Rust and Go build the standalone runtime; Tauri additionally needs the platform's WebView development libraries. See [native development](packages/runtime/README.md) and [desktop setup](apps/desktop/README.md).
@@ -48,13 +48,14 @@ Docker and managed native installations use only the official `camoufox` launche
 assets, sizes, digests and verified security resources. Both Docker image variants
 and the native browser manager read it. Keep historical builds selectable for
 rollback; adding a build requires a verified artifact and target smoke checks.
-Web and desktop workspaces use TypeScript 6.0.3 because vue-tsc
-needs its JavaScript compiler API; the API and shared packages use TypeScript 7.
+Web and desktop workspaces keep TypeScript 6.0.3 because vue-tsc
+needs its JavaScript compiler API. Other workspace typechecks use Bun 1.5's built-in
+TypeScript 7.1 checker. Existing TypeScript build dependencies are unchanged.
 
 Scoped root overrides keep VitePress 1.6.4 on patched Vite 6, Archiver 8 on
 Readdir Glob 4, and Node Pre Gyp 2.0.3 on Tar 8. The Node Pre Gyp patch migrates
 its archive calls to Tar 8's async API and preserves local file URL handling.
-These are build tools and require the documented Node 26/Bun 1.4.5 toolchain;
+These are build tools and require the documented Node 26/Bun 1.5.0 toolchain;
 the published SDK/CLI runtime requirements are unchanged. Remove the scoped
 rules and patch when upstream declares compatible fixed dependencies.
 
@@ -103,15 +104,26 @@ Redis is the default session cache. Start it with `docker compose up -d redis`, 
 
 ### Linting & formatting
 
-We use [Biome](https://biomejs.dev/) for both:
+Bun 1.5 formats source outside Vue with `bun fmt` and lints JavaScript/TypeScript with `bun lint`.
+Biome remains for Vue, HTML, CSS and JSON lint coverage, which the native Bun linter
+does not replace. Vue formatting also stays on Biome: Bun 1.5 removes required statement
+separators from inline event handlers. A template compilation regression test guards this
+boundary. Markdown, YAML and native TOML files retain their current formatting.
 
 ```bash
-bun run check       # read-only format, lint, and import-order check
-bun run fix         # apply safe Biome fixes and formatting
+bun run check       # read-only Bun format and lint checks, plus remaining Biome lint
+bun run format      # format with Bun; use Biome for Vue templates
+bun run lint        # lint JavaScript/TypeScript with Bun and other source with Biome
+bun run fix         # apply formatting and safe lint fixes
 bun run typecheck   # typecheck TypeScript workspaces, including browser/tier tests
 bun run build       # build SDK, CLI, desktop frontend, web and docs
 bun run verify      # full release gate: check, types, tests, and builds
 ```
+
+`bun run check` keeps its existing style/lint role. To invoke Bun's built-in type
+checker directly, use `bun check --no-script -p apps/api`; the root `check` script
+otherwise takes precedence. `bun run typecheck` checks workspaces sequentially and
+retains Nuxt's component typechecks. Import ordering is preserved during formatting.
 
 PR checks are selected by `scripts/ci-scope.py` from the complete merge-base diff,
 including deleted files and both sides of moves. Formatting always runs. Engine
