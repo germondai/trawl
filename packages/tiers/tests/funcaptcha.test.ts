@@ -137,7 +137,7 @@ function arkosePage(frame: { width: number; height: number; visibility?: string;
       if (type === "message") listeners.push(listener)
     },
   }
-  const iframe = {
+  let iframe = {
     src: frame.src ?? `${ARKOSE_ORIGIN}/KEY/index.html`,
     contentWindow: {},
     getBoundingClientRect: () => ({
@@ -147,6 +147,7 @@ function arkosePage(frame: { width: number; height: number; visibility?: string;
       bottom: frame.height,
     }),
     checkVisibility: () => true,
+    addEventListener: () => {},
   }
   // The legacy embed fills the token field with the session token as soon as it loads.
   const tokenField = { value: "123.456|r=eu-west-1|meta=3|pk=KEY|surl=https://client-api.arkoselabs.com" }
@@ -159,6 +160,7 @@ function arkosePage(frame: { width: number; height: number; visibility?: string;
     getComputedStyle: () => ({ visibility: frame.visibility ?? "visible" }),
   }
   const mainFrame = { url: () => "https://example.test/signup" }
+  const events = new Map<string, Set<() => void>>()
   const inPage = <T>(run: () => T): T => {
     const saved = new Map(Object.keys(globals).map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]))
     Object.assign(globalThis, globals)
@@ -178,11 +180,24 @@ function arkosePage(frame: { width: number; height: number; visibility?: string;
     waitForSelector: async () => null,
     frames: () => [mainFrame],
     mainFrame: () => mainFrame,
-    on: () => page,
-    off: () => page,
+    on: (name: string, listener: () => void) => {
+      if (!events.has(name)) events.set(name, new Set())
+      events.get(name)!.add(listener)
+      return page
+    },
+    off: (name: string, listener: () => void) => {
+      events.get(name)?.delete(listener)
+      return page
+    },
   }
   return {
     page: page as unknown as Page,
+    replaceFrame: () => {
+      iframe = { ...iframe, contentWindow: {} }
+    },
+    navigateFrame: () => {
+      for (const listener of events.get("framenavigated") ?? []) listener()
+    },
     post: (origin: string, data: unknown, source = iframe.contentWindow) => {
       inPage(() => {
         for (const listener of listeners) listener({ origin, data, source })
@@ -231,6 +246,32 @@ describe("funcaptcha solver", () => {
     expect(await hasFunCaptchaWidget(page, 50)).toBe(true)
     post(ARKOSE_ORIGIN, COMPLETED)
     expect(await solveFunCaptcha(page, 200)).toBe(true)
+    expect(await solveFunCaptcha(page, 80)).toBe(false)
+  })
+
+  test("does not credit a retained completion to a replacement frame", async () => {
+    const { page, post, replaceFrame } = arkosePage({ width: 300, height: 300 })
+    expect(await hasFunCaptchaWidget(page, 50)).toBe(true)
+    post(ARKOSE_ORIGIN, COMPLETED)
+    replaceFrame()
+    expect(await solveFunCaptcha(page, 80)).toBe(false)
+  })
+
+  test("invalidates a completion when navigation commits during discovery", async () => {
+    const { page, post, navigateFrame } = arkosePage({ width: 300, height: 300 })
+    let pending = true
+    page.evaluate = new Proxy(page.evaluate, {
+      async apply(target, receiver, args) {
+        const result = await Reflect.apply(target, receiver, args)
+        if (pending && args[1] && typeof args[1] === "object" && "consumeCompletion" in args[1]) {
+          pending = false
+          post(ARKOSE_ORIGIN, COMPLETED)
+          navigateFrame()
+        }
+        return result
+      },
+    })
+    expect(await hasFunCaptchaWidget(page, 100)).toBe(true)
     expect(await solveFunCaptcha(page, 80)).toBe(false)
   })
 

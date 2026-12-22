@@ -127,7 +127,8 @@ Completion messages must come from that frame; another widget's result, a sessio
 or navigation alone does not count as success.
 
 A completion can be retained between detection and handling while the same document remains
-loaded. If navigation destroys an unread result, the adapter reports no confirmed success.
+loaded and its original frame remains the visible widget. Replacing, hiding or reloading that
+frame discards the completion. If navigation destroys an unread result, the adapter reports no confirmed success.
 Nested-frame message delivery and provider acceptance remain unverified. The original PR
 reported two unsuccessful live demo runs; local fixture tests do not establish effectiveness
 against those challenges.

@@ -35,9 +35,16 @@ Reply ONLY with JSON: {"type":"grid","tiles":[N]} where N is the matching candid
 If unsure, pick the most visually similar candidate.`
 }
 
-const preparedPages = new WeakSet<Page>()
+const preparedPages = new WeakMap<Page, () => void>()
 
-type ArkoseHost = Window & { __trawlArkoseDone?: boolean; __trawlArkoseWatch?: boolean }
+function forgetPreparation(page: Page): boolean {
+  const dispose = preparedPages.get(page)
+  preparedPages.delete(page)
+  dispose?.()
+  return Boolean(dispose)
+}
+
+type ArkoseHost = Window & { __trawlArkoseDone?: WindowProxy | false; __trawlArkoseWatch?: boolean }
 
 type Screen =
   | { kind: "home" | "retry" | "other" }
@@ -47,19 +54,40 @@ type Screen =
 // holds a challenge. Detection also starts listening for the result, so a result posted while other
 // solvers run in the same document is kept. Each detection forgets earlier challenge results.
 export async function hasFunCaptchaWidget(page: Page, timeoutMs = 5000, signal?: AbortSignal): Promise<boolean> {
-  preparedPages.delete(page)
+  forgetPreparation(page)
   if (timeoutMs <= 0 || signal?.aborted || !visionConfigured()) return false
   const budget = new RequestBudget(timeoutMs, signal)
+  let generation = 0
+  let prepared = false
+  const invalidate = () => {
+    generation++
+    if (prepared) forgetPreparation(page)
+  }
+  const dispose = () => {
+    page.off("framenavigated", invalidate)
+    page.off("close", invalidate)
+  }
+  page.on("framenavigated", invalidate)
+  page.on("close", invalidate)
   try {
     return await budget.run(async () => {
       budget.check()
+      let observedGeneration = generation
       await watchCompletion(page, true)
       budget.check()
       while (budget.remaining() > 0) {
+        if (generation !== observedGeneration) {
+          observedGeneration = generation
+          await watchCompletion(page, true)
+          budget.check()
+          continue
+        }
         const visible = await widgetVisible(page)
         budget.check()
+        if (generation !== observedGeneration) continue
         if (visible) {
-          preparedPages.add(page)
+          prepared = true
+          preparedPages.set(page, dispose)
           return true
         }
         await sleep(Math.min(200, budget.remaining()), budget.signal)
@@ -69,12 +97,13 @@ export async function hasFunCaptchaWidget(page: Page, timeoutMs = 5000, signal?:
   } catch {
     return false
   } finally {
+    if (!prepared) dispose()
     budget.dispose()
   }
 }
 
 export async function solveFunCaptcha(page: Page, timeoutMs = 45_000, signal?: AbortSignal): Promise<boolean> {
-  const prepared = preparedPages.delete(page)
+  const prepared = forgetPreparation(page)
   if (timeoutMs <= 0 || signal?.aborted) return false
   if (!visionConfigured()) {
     console.log("[funcaptcha] carousel games need VISION_URL and VISION_MODEL")
@@ -84,13 +113,16 @@ export async function solveFunCaptcha(page: Page, timeoutMs = 45_000, signal?: A
   const deadline = budget.deadline
   let relisten = false
   let completed = false
-  const onNavigation = (frame: Frame) => {
-    if (frame === page.mainFrame()) relisten = true
+  const onNavigation = () => {
+    relisten = true
+    completed = false
   }
   const outcome = async () => {
     budget.check()
-    completed ||= await isSolved(page)
+    const observed = await isSolved(page)
     budget.check()
+    if (relisten) return false
+    completed ||= observed
     return completed
   }
   page.on("framenavigated", onNavigation)
@@ -112,12 +144,12 @@ export async function solveFunCaptcha(page: Page, timeoutMs = 45_000, signal?: A
       let idleSince = Date.now()
       while (Date.now() < deadline) {
         budget.check()
-        if (await outcome()) return true
         if (relisten) {
           relisten = false
           await watchCompletion(page, true)
           budget.check()
         }
+        if (await outcome()) return true
         const game = await findGameFrame(page, budget.signal)
         budget.check()
         gameSeen ||= Boolean(game)
@@ -186,6 +218,7 @@ async function watchCompletion(page: Page, reset: boolean): Promise<void> {
         if (reset) host.__trawlArkoseDone = false
         if (host.__trawlArkoseWatch) return
         host.__trawlArkoseWatch = true
+        const watchedFrames = new WeakSet<HTMLIFrameElement>()
         window.addEventListener("message", (event) => {
           if (typeof event.data !== "string" || event.data.length > 65_536) return
           try {
@@ -212,8 +245,16 @@ async function watchCompletion(page: Page, reset: boolean): Promise<void> {
               (eventId === "challenge-complete" || eventId === "challenge-suppressed") &&
               typeof payload?.sessionToken === "string" &&
               payload.sessionToken.length > 0
-            )
-              host.__trawlArkoseDone = true
+            ) {
+              const frame = frames[0]
+              if (!watchedFrames.has(frame)) {
+                watchedFrames.add(frame)
+                frame.addEventListener("load", () => {
+                  if (host.__trawlArkoseDone === frame.contentWindow) host.__trawlArkoseDone = false
+                })
+              }
+              host.__trawlArkoseDone = frame.contentWindow ?? false
+            }
           } catch {}
         })
       },
@@ -223,41 +264,47 @@ async function watchCompletion(page: Page, reset: boolean): Promise<void> {
 }
 
 // Consume a completion only once; session token fields and navigation are not acceptance.
-function isSolved(page: Page): Promise<boolean> {
-  return page
-    .evaluate(() => {
-      const host = window as ArkoseHost
-      const done = host.__trawlArkoseDone === true
-      host.__trawlArkoseDone = false
-      return done
-    })
-    .catch(() => false)
+async function isSolved(page: Page): Promise<boolean> {
+  return (await widgetState(page, true)).completed
 }
 
-function widgetVisible(page: Page): Promise<boolean> {
+async function widgetVisible(page: Page): Promise<boolean> {
+  return (await widgetState(page)).visible
+}
+
+function widgetState(page: Page, consumeCompletion = false): Promise<{ visible: boolean; completed: boolean }> {
   return page
-    .evaluate((selector) => {
-      const frames = [...document.querySelectorAll<HTMLIFrameElement>(selector)].filter((frame) => {
-        try {
-          const url = new URL(frame.src, document.baseURI)
-          if (!/^https?:$/.test(url.protocol) || !/(?:^|\.)(?:arkoselabs|funcaptcha)\.com$/i.test(url.hostname))
+    .evaluate(
+      ({ selector, consumeCompletion }) => {
+        const host = window as ArkoseHost
+        const done = host.__trawlArkoseDone
+        if (consumeCompletion) host.__trawlArkoseDone = false
+        const frames = [...document.querySelectorAll<HTMLIFrameElement>(selector)].filter((frame) => {
+          try {
+            const url = new URL(frame.src, document.baseURI)
+            if (!/^https?:$/.test(url.protocol) || !/(?:^|\.)(?:arkoselabs|funcaptcha)\.com$/i.test(url.hostname))
+              return false
+            const box = frame.getBoundingClientRect()
+            return (
+              box.width > 10 &&
+              box.height > 10 &&
+              box.right > 0 &&
+              box.bottom > 0 &&
+              getComputedStyle(frame).visibility !== "hidden" &&
+              frame.checkVisibility?.({ checkOpacity: true, opacityProperty: true }) !== false
+            )
+          } catch {
             return false
-          const box = frame.getBoundingClientRect()
-          return (
-            box.width > 10 &&
-            box.height > 10 &&
-            box.right > 0 &&
-            box.bottom > 0 &&
-            getComputedStyle(frame).visibility !== "hidden" &&
-            frame.checkVisibility?.({ checkOpacity: true, opacityProperty: true }) !== false
-          )
-        } catch {
-          return false
+          }
+        })
+        return {
+          visible: frames.length === 1,
+          completed: frames.length === 1 && done === frames[0].contentWindow,
         }
-      })
-      return frames.length === 1
-    }, WIDGET_FRAME)
-    .catch(() => false)
+      },
+      { selector: WIDGET_FRAME, consumeCompletion },
+    )
+    .catch(() => ({ visible: false, completed: false }))
 }
 
 async function findGameFrame(page: Page, signal: AbortSignal): Promise<Frame | undefined> {
