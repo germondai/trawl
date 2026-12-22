@@ -5,13 +5,13 @@
   "type": "module",
   "scripts": {
     "start": "bun src/index.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "bun check --no-script --threads 2"
   },
   "dependencies": {
     "@trawl/telemetry": "workspace:*"
   },
   "devDependencies": {
-    "@types/bun": "^1.4.5",
+    "@types/bun": "^1.5.0",
     "typescript": "^7.0.2"
   }
 }

@@ -80,17 +80,13 @@ export function createNavigationSteps(page: Page = "overview") {
     let index = 0
     state.value.entries.forEach((entry, i) => {
       const next = map(entry)
-      const last = entries[entries.length - 1]
-      if (!last || !same(last, next)) entries.push(next)
+      if (!entries.length || !same(entries[entries.length - 1]!, next)) entries.push(next)
       if (i === state.value.index) index = entries.length - 1
     })
     if (
       index === state.value.index &&
       entries.length === state.value.entries.length &&
-      entries.every((entry, i) => {
-        const previous = state.value.entries[i]
-        return previous !== undefined && entry.id === previous.id && same(entry, previous)
-      })
+      entries.every((entry, i) => entry.id === state.value.entries[i]!.id && same(entry, state.value.entries[i]!))
     )
       return
     apply(entries, index, "replace")
@@ -268,10 +264,9 @@ export const confirmationContent = {
       return
     const target = event.target as HTMLElement
     const footer = target.closest('[data-slot="footer"]')
-    const button = target.closest("button")
-    if (!footer || !button) return
+    if (!footer || !target.closest("button")) return
     const buttons = [...footer.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")]
-    const index = buttons.indexOf(button)
+    const index = buttons.indexOf(target.closest("button")!)
     event.preventDefault()
     buttons[
       (index + (event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 1) + buttons.length) % buttons.length
@@ -296,8 +291,7 @@ export function useBrowserNavigation(navigation: Navigation, request: (id: numbe
     const drain = () => {
       if (expected !== undefined || restoring) return
       while (queue.length) {
-        const action = queue.shift()
-        if (!action) break
+        const action = queue.shift()!
         if (action.change === "move") {
           const candidates = [...positions].filter(([, id]) => id === action.id).map(([offset]) => offset)
           const target = candidates.sort((a, b) => Math.abs(a - position) - Math.abs(b - position))[0]

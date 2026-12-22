@@ -157,19 +157,12 @@ async function runTier2Task(
         )
       return { tier: 2, ...terminal, durationMs: Date.now() - start }
     }
-    // A challenge still on screen is solved here in the request process; the site's worker is
-    // only waited on when the native pass does not land.
     if (
       capture.anubisDetected &&
       hasAnubisChallenge(html) &&
-      (await solveAnubis(page, budget.remaining(), budget.signal)) &&
-      (await page
-        .reload()
-        .then(() => true)
-        .catch(() => false))
-    ) {
+      (await solveAnubis(page, budget.remaining(), budget.signal))
+    )
       html = await page.content()
-    }
     const anubis = hasAnubisChallenge(html)
     if (!anubis && !isBlocked(mainResponse.status, html)) {
       if (capture.anubisDetected) {

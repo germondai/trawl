@@ -207,19 +207,14 @@ async function runBrowserTierTask<T extends 3 | 4>(
       return { tier, status: refresh.status, durationMs: Date.now() - start, reason: refresh.reason }
     }
 
-    const remaining = budget.remaining()
     let peekHtml = await page.content().catch(() => "")
-    // The browser tier reaches anubis pages too; solve the PoW here so the router below never
-    // sees a challenge it does not know.
-    if (capture.anubisDetected && hasAnubisChallenge(peekHtml) && (await solveAnubis(page, remaining, budget.signal))) {
-      if (
-        await page
-          .reload()
-          .then(() => true)
-          .catch(() => false)
-      )
-        peekHtml = await page.content().catch(() => "")
-    }
+    if (
+      capture.anubisDetected &&
+      hasAnubisChallenge(peekHtml) &&
+      (await solveAnubis(page, budget.remaining(), budget.signal))
+    )
+      peekHtml = await page.content().catch(() => "")
+    const remaining = budget.remaining()
     const terminal = terminalResponseFailure(peekHtml, mainResponse.headers)
     if (terminal) {
       if (terminal.status === "blocked")

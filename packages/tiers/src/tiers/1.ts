@@ -15,12 +15,15 @@ import {
   hasAwsWafCaptcha,
   hasAwsWafChallenge,
   hasBaxiaPunish,
+  hasCaptchaFox,
   hasCloudflareChallengeHeader,
   hasDuckDuckGoChallenge,
   hasFriendlyCaptcha,
+  hasFunCaptcha,
   hasHcaptcha,
   hasRecaptcha,
   hasShumei,
+  hasTcaptcha,
   hasTurnstile,
   isBlocked,
   isCloudflarePage,
@@ -708,6 +711,51 @@ async function runTier1Once(
         durationMs: Date.now() - start,
         reason: "shumei-shell",
         challenge: "shumei",
+        effectiveUrl: currentUrl,
+        responseHeaders,
+        contentType,
+        body: rawBytes,
+        statusCode: res.status,
+      }
+    }
+    if (hasCaptchaFox(previewText)) {
+      return {
+        tier: 1,
+        certificateError,
+        status: "needs-js",
+        durationMs: Date.now() - start,
+        reason: "captchafox-shell",
+        challenge: "captchafox",
+        effectiveUrl: currentUrl,
+        responseHeaders,
+        contentType,
+        body: rawBytes,
+        statusCode: res.status,
+      }
+    }
+    if (hasTcaptcha(previewText)) {
+      return {
+        tier: 1,
+        certificateError,
+        status: "needs-js",
+        durationMs: Date.now() - start,
+        reason: "tcaptcha-shell",
+        challenge: "tcaptcha",
+        effectiveUrl: currentUrl,
+        responseHeaders,
+        contentType,
+        body: rawBytes,
+        statusCode: res.status,
+      }
+    }
+    if (hasFunCaptcha(previewText)) {
+      return {
+        tier: 1,
+        certificateError,
+        status: "needs-js",
+        durationMs: Date.now() - start,
+        reason: "funcaptcha-shell",
+        challenge: "funcaptcha",
         effectiveUrl: currentUrl,
         responseHeaders,
         contentType,

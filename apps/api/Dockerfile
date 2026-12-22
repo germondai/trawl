@@ -7,7 +7,7 @@ RUN --network=none go test ./...
 RUN --network=none GOOS=linux GOARCH=$TARGETARCH sh build.sh
 
 # Stage 1: install workspace deps (runs natively on build host)
-FROM oven/bun:1.4.5 AS deps
+FROM oven/bun:1.5.0 AS deps
 WORKDIR /app
 
 COPY package.json bun.lock* ./
@@ -41,7 +41,7 @@ RUN bun install --frozen-lockfile --filter '@trawl/api' --production --omit=dev 
          node_modules/impit-win32-*
 
 # Stage 2: fetch the Camoufox Firefox binary (pinned version)
-FROM oven/bun:1.4.5 AS camoufox
+FROM oven/bun:1.5.0 AS camoufox
 ENV CAMOUFOX_INSTALL_DIR=/opt/camoufox
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -85,7 +85,7 @@ RUN --network=none cargo test --release --locked --offline \
  && cargo build --release --locked --offline \
  && strip target/release/libpowsolve.so
 
-FROM oven/bun:1.4.5 AS bun-runtime
+FROM oven/bun:1.5.0 AS bun-runtime
 RUN apt-get update && apt-get install -y --no-install-recommends binutils \
  && strip --strip-all /usr/local/bin/bun
 

@@ -10,8 +10,7 @@ export async function hasCapWidget(page: Page, timeoutMs = 3000, signal?: AbortS
         const widget = document.querySelector<HTMLElement & { solve?: unknown }>("cap-widget")
         return Boolean(
           widget &&
-            (typeof widget.solve === "function" ||
-              widget.shadowRoot?.querySelector(".captcha-trigger, [part=trigger]")),
+          (typeof widget.solve === "function" || widget.shadowRoot?.querySelector(".captcha-trigger, [part=trigger]")),
         )
       })
       .catch(() => false)

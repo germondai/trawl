@@ -9,9 +9,7 @@ export interface StreamOptions {
 }
 
 export type StreamEvent<T> =
-  | { type: "entry"; id: string; data: T }
-  | { type: "ready"; id: string }
-  | { type: "reset"; id: string; reason: string }
+  { type: "entry"; id: string; data: T } | { type: "ready"; id: string } | { type: "reset"; id: string; reason: string }
 
 export const validStreamCursor = (value: string): boolean => /^[a-f0-9-]{36}:(0|[1-9][0-9]{0,15})$/.test(value)
 

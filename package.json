@@ -10,10 +10,10 @@
     "dev:api": "bun --cwd apps/api dev",
     "dev:web": "bun --cwd apps/web dev",
     "dev:docs": "bun --cwd apps/docs dev",
-    "lint": "biome lint .",
-    "format": "biome format . --write",
-    "check": "biome check .",
-    "fix": "biome check . --write",
+    "lint": "bun lint --no-script --threads 2 . && biome lint .",
+    "format": "bun fmt --no-script . && biome format --write .",
+    "check": "bun fmt --no-script --check . && biome format . && bun run lint",
+    "fix": "bun fmt --no-script . && biome format --write . && bun lint --no-script --threads 2 --fix . && biome lint --write .",
     "typecheck": "bun run --sequential --filter '*' typecheck",
     "test": "bun test",
     "build": "bun --cwd packages/client build && bun --cwd packages/cli build && bun --cwd apps/desktop build && bun --cwd apps/web build && bun --cwd apps/docs build",
@@ -33,5 +33,6 @@
     "vitepress@1.6.4>vite": "6.4.6",
     "archiver@8.0.0>readdir-glob": "4.0.0",
     "@mapbox/node-pre-gyp@2.0.3>tar": "8.0.2"
-  }
+  },
+  "packageManager": "bun@1.5.0"
 }

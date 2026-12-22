@@ -1,124 +1,71 @@
 import { describe, expect, test } from "bun:test"
-import { parseHTML } from "linkedom"
+import { createHash } from "node:crypto"
 import type { Page } from "patchright"
-import { anubisProof, readAnubisChallenge, solveAnubis } from "../src/solvers/anubis"
-import { detectAnubisPage } from "../src/utils/anubis"
+import { solveAnubis } from "../src/solvers/anubis"
 
-describe("anubisProof", () => {
-  test("returns a nonce whose digest carries the leading zeros", () => {
-    const proof = anubisProof("deadbeef", 2)
-    expect(proof).toBeDefined()
-    expect(proof!.response.startsWith("00")).toBe(true)
-  })
+const wall = (algorithm: string, difficulty: number, prefix = "") =>
+  `<html><body><script id="anubis_version" type="application/json">"v1"</script><script id="anubis_base_prefix" type="application/json">${JSON.stringify(prefix)}</script><script id="anubis_challenge" type="application/json">{"rules":{"algorithm":"${algorithm}","difficulty":${difficulty}},"challenge":{"id":"abc","randomData":"ff00"}}</script></body></html>`
 
-  test("refuses difficulties it cannot brute force", () => {
-    expect(anubisProof("x", 0)).toBeUndefined()
-    expect(anubisProof("x", 7)).toBeUndefined()
-  })
-
-  test("still finds a proof at the difficulties the cap allows", () => {
-    // 16^4 and 16^5 trials stay inside the search-space bound.
-    for (const difficulty of [4, 5]) {
-      const proof = anubisProof("anubis", difficulty)
-      expect(proof).toBeDefined()
-      expect(proof!.response.startsWith("0".repeat(difficulty))).toBe(true)
-    }
-  }, 20_000)
-})
-
-// A Page stand-in whose request client talks to the local Anubis demo with a challenged UA.
-// The challenge response sets the verification cookie the pass-challenge endpoint requires.
-function demoPage(url: string, challengeHtml: string, initialCookie = "") {
-  const { document } = parseHTML(challengeHtml)
-  const cookies = new Map<string, string>()
-  for (const pair of initialCookie.split("; ").filter(Boolean)) {
-    const [name, ...rest] = pair.split("=")
-    cookies.set(name, rest.join("="))
-  }
-  const request = {
-    get: async (target: string) => {
-      let url = target
-      let response = await fetch(url, {
-        redirect: "manual",
-        headers: {
-          "user-agent": "Mozilla/5.0 (compatible; Googlebot/2.1)",
-          cookie: [...cookies].map(([name, value]) => `${name}=${value}`).join("; "),
-        },
-      })
-      const absorb = (res: Response) => {
-        for (const entry of res.headers.getSetCookie?.() ?? []) {
-          const [pair] = entry.split(";")
-          const eq = pair.indexOf("=")
-          cookies.set(pair.slice(0, eq), pair.slice(eq + 1))
-        }
-      }
-      absorb(response)
-      // fetch drops the cookie header across redirects; walk them by hand like a jar does.
-      for (let hop = 0; hop < 5 && response.status >= 300 && response.status < 400; hop++) {
-        const location = response.headers.get("location")
-        if (!location) break
-        url = new URL(location, url).toString()
-        response = await fetch(url, {
-          redirect: "manual",
-          headers: {
-            "user-agent": "Mozilla/5.0 (compatible; Googlebot/2.1)",
-            cookie: [...cookies].map(([name, value]) => `${name}=${value}`).join("; "),
-          },
-        })
-        absorb(response)
-      }
-      return {
-        ok: () => response.ok,
-        text: () => response.text(),
-      }
+function fakePage(html: string, ok = true) {
+  const requests: URL[] = []
+  let reloads = 0
+  const page = {
+    isClosed: () => false,
+    url: () => "https://example.test/app/page?q=1",
+    content: async () => html,
+    reload: async () => {
+      reloads++
+    },
+    request: {
+      get: async (url: string) => {
+        requests.push(new URL(url))
+        return { ok: () => ok }
+      },
     },
   }
-  return {
-    page: {
-      isClosed: () => false,
-      url: () => url,
-      evaluate: (fn: (arg?: unknown) => unknown) => {
-        const previous = (globalThis as { document?: unknown }).document
-        ;(globalThis as { document?: unknown }).document = document
-        try {
-          return Promise.resolve(fn(undefined))
-        } finally {
-          ;(globalThis as { document?: unknown }).document = previous
-        }
-      },
-      request,
-    } as unknown as Page,
-    document,
-  }
+  return { page: page as unknown as Page, requests, reloads: () => reloads }
 }
 
-const E2E = process.env.ANUBIS_E2E_URL
-
 describe("solveAnubis", () => {
-  test("reads the embedded challenge metadata", async () => {
-    const html =
-      '<script id="anubis_challenge" type="application/json">{"rules":{"algorithm":"fast","difficulty":2},"challenge":{"id":"abc","randomData":"ff","difficulty":2}}</script>'
-    const { page } = demoPage("https://example.test/", html)
-    expect(await readAnubisChallenge(page)).toEqual({ id: "abc", randomData: "ff", difficulty: 2 })
+  test("submits a proof under the site's base prefix and reloads", async () => {
+    const { page, requests, reloads } = fakePage(wall("fast", 2, "/app"))
+
+    expect(await solveAnubis(page, 10_000)).toBe(true)
+    const [pass] = requests
+    expect(pass!.pathname).toBe("/app/.within.website/x/cmd/anubis/api/pass-challenge")
+    const hash = createHash("sha256")
+      .update(`ff00${pass!.searchParams.get("nonce")}`)
+      .digest("hex")
+    expect(pass!.searchParams.get("response")).toBe(hash)
+    expect(hash.startsWith("00")).toBe(true)
+    expect(reloads()).toBe(1)
   })
 
-  test("detects a real site and refuses a difficulty it cannot brute force", async () => {
-    const url = process.env.ANUBIS_REAL_URL
-    if (!url) return
-    const response = await fetch(url, { headers: { "user-agent": "Mozilla/5.0 (compatible; Googlebot/2.1)" } })
-    const html = await response.text()
-    expect(detectAnubisPage(html)).toBe("challenge")
-    const { page } = demoPage(url, html)
-    // techaro.lol asks difficulty 16; the solver must bail out, not hang.
-    expect(await solveAnubis(page, 5_000)).toBe(false)
-  }, 15_000)
+  test("answers preact with the digest the server expects", async () => {
+    const { page, requests } = fakePage(wall("preact", 1))
 
-  test("solves the local demo end to end", async () => {
-    if (!E2E) return
-    const first = await fetch(E2E, { headers: { "user-agent": "Mozilla/5.0 (compatible; Googlebot/2.1)" } })
-    const html = await first.text()
-    const cookie = (first.headers.getSetCookie() ?? []).map((value) => value.split(";")[0]).join("; ")
-    const { page } = demoPage(E2E, html, cookie)
     expect(await solveAnubis(page, 10_000)).toBe(true)
-  }, 20_000)
+    expect(requests[0]!.searchParams.get("result")).toBe(createHash("sha256").update("ff00").digest("hex"))
+  })
+
+  test("gives up after one request when the answer is refused", async () => {
+    const { page, requests, reloads } = fakePage(wall("fast", 1), false)
+
+    expect(await solveAnubis(page, 10_000)).toBe(false)
+    expect(requests).toHaveLength(1)
+    expect(reloads()).toBe(0)
+  })
+
+  test("leaves metarefresh, unknown algorithms, short budgets and plain pages to the browser", async () => {
+    for (const [html, budget] of [
+      [wall("other", 1), 10_000],
+      [wall("metarefresh", 1), 10_000],
+      [wall("preact", 50), 1000],
+      ["<html><body>ok</body></html>", 10_000],
+    ] as const) {
+      const { page, requests } = fakePage(html)
+      expect(await solveAnubis(page, budget)).toBe(false)
+      expect(requests).toHaveLength(0)
+    }
+  })
 })
