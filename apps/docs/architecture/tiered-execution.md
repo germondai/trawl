@@ -80,8 +80,8 @@ cookies retain browser fallback rather than widening the HTTP jar's cookie scope
 Eligible repeat requests send saved Cloudflare or Anubis clearance cookies and the browser's
 User-Agent rather than making an unauthenticated probe. The response is fetched again, not
 served from a body cache. Rejected clearance falls back to the browser tiers. This requires
-a direct GET/HEAD request (or a POST with `httpReplay: true`, which replays clearance cookies only, keeps
-the request's own deadline and is never resent after a timeout or disconnect), verified TLS and matching origin provenance; see
+a GET/HEAD request (or a POST with `httpReplay: true`, which replays clearance cookies only, keeps
+the request's own deadline and is never resent after a timeout or disconnect), verified TLS and matching origin provenance. Direct sessions replay directly; proxy-bound sessions replay only through the same proxy route when Tier 1 can route it (HTTP(S), or SOCKS5 with `TIER1_TRANSPORT=wreq` or the API public egress tunnel; plain Bun fetch skips SOCKS5 Tier 1). Direct requests never replay proxy-bound cookies; see
 [Session Cache](/architecture/session-cache#automatic-http-clearance-reuse) for eligibility and fallback.
 
 **Escalates for:** recognized Cloudflare, Akamai, or Imperva challenge responses and blocked status codes such as 403 or 429. Detection uses provider-specific headers and HTML markers.
@@ -101,9 +101,10 @@ Use `maxTier: 1` to cap execution at Tier 1 instead.
 
 Reads `session:v2:{hostname}` from the configured Redis or memory cache. If found, injects the saved
 cookies into a pooled Firefox context and navigates. Proxy-bound sessions use an isolated temporary
-context on the same browser through their original configured proxy. This path also handles clearance that the
-HTTP tier cannot reuse. When the target accepts the cached cookies and browser identity, the
-site loads without a fresh challenge solve.
+context on the same browser through their original configured proxy; when the request matches that
+proxy and Tier 1 can route it, their clearance can also replay over HTTP before browser fallback.
+This path also handles clearance that the HTTP tier cannot reuse. When the target accepts the cached
+cookies and browser identity, the site loads without a fresh challenge solve.
 
 **Succeeds for:** previously solved domains whose cached session is still accepted.
 
@@ -123,8 +124,9 @@ On success:
 
 - Extracts cookies from the page context.
 - Saves eligible shared session state when cookies are available, using the configured cache
-  driver and `REDIS_SESSION_TTL_SECONDS`. Direct, TLS-verified GET/HEAD visits with matching
-  requested and final origins can record `httpOrigin` for later HTTP reuse.
+  driver and `REDIS_SESSION_TTL_SECONDS`. Direct or proxied TLS-verified GET/HEAD visits with matching
+  requested and final origins can record `httpOrigin` for later HTTP reuse; proxied provenance is
+  bound to the entry's proxy identity.
 - Returns the HTML and cookies to the caller.
 
 Uses [Camoufox](https://github.com/daijro/camoufox) - Firefox with fingerprint patching at the C++/Juggler level to reduce common automation signals. Success still depends on the target's challenge variant, IP reputation, and upstream network conditions.

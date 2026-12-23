@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Replay cached browser-verified clearance and cookies for proxy-bound sessions over Tier 1 HTTP through the same proxy route when Tier 1 can route it: HTTP(S), and SOCKS5 via the API public egress tunnel or `TIER1_TRANSPORT=wreq` (plain Bun fetch still skips SOCKS5 Tier 1). Add the optional `/v1` `httpReplay: true` field on `request.post` to opt POST requests into the same HTTP clearance replay.
 - Solve CaptchaFox widgets in the browser tiers. Detection follows the documented embed (a `.captchafox` container or any captchafox.com script), and pages that load it leave the HTTP tier for the browser. The solver presses the widget's own checkbox with a human-paced click, starts hidden widgets through the page's `captchafox.execute()`, and counts a solve only once the `cf-captcha-response` token is filled. Local handling stops on cancellation and leaves pages with multiple widgets unsolved.
 - Handle Kasada's challenge page, the `ips.js` page that sites such as costco.com and realestate.com.au serve with HTTP 429. The browser tier waits for the challenge to reload the page instead of returning the first 429 as a block, and the MITM proxy hands the page to the browser without `MITM_ESCALATE_429` (#340).
 - Add opt-in `RESIDENTIAL_PROXY_RECONNECTS` for bounded extra GET/HEAD attempts through selected residential pool endpoints within the original request deadline. Default to `0` and exclude POST, caller-supplied proxies and datacenter fallbacks (#349).

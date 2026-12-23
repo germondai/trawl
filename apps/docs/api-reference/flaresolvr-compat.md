@@ -22,6 +22,7 @@ interface FlareSolverrRequest {
   cookies?: InputCookie[]      // import cookies before navigation
   returnOnlyCookies?: boolean // omit solution.response
   solveEmbeddedCaptchas?: boolean  // TRAWL extension, default false
+  httpReplay?: boolean  // TRAWL extension: let request.post reuse HTTP clearance, default false
   returnScreenshot?: boolean  // include solution.screenshot
   maxTimeout?: number   // milliseconds, default SCRAPE_MAX_TIMEOUT_MS (60000)
   postData?: string     // body for request.post
@@ -41,7 +42,8 @@ Session names may contain 1-128 ASCII letters, digits, dots, underscores or hyph
 | `maxTimeout` | number | No       | Max wait in ms (default `SCRAPE_MAX_TIMEOUT_MS`, initially 60000); explicit values take precedence                                                                                                                                                                                                                                                                                           |
 | `postData`   | string | No       | POST body (only for `request.post`); defaults to form encoding when no content-type header is supplied. On native `/scrape` this field is named `body`.                                                                                                                                                                  |
 | `headers`    | object | No       | Custom headers forwarded to the target across all tiers - see [Custom Headers](/api-reference/custom-headers). For Prowlarr compatibility, `contentType` is accepted as `Content-Type`; serialized `contentLength` is ignored and recalculated by the HTTP client. An explicit standard `Content-Type` takes precedence. |
-| `proxy`      | string | No       | Per-request proxy override for Tier 3/4; with a session, set it on `sessions.create` instead, see [Configuration § Proxies](/getting-started/configuration#proxies)                                                                                                                                                      |
+| `proxy`      | string | No       | Per-request strict proxy route for browser tiers and, when the transport supports it, Tier 1 (HTTP(S); SOCKS5 with node-wreq or the public egress tunnel); with a session, set it on `sessions.create` instead, see [Configuration § Proxies](/getting-started/configuration#proxies)                                                                                                                                                      |
+| `httpReplay` | boolean | No       | TRAWL extension, default `false`. Let `request.post` reuse browser-verified Cloudflare or Anubis clearance over HTTP Tier 1 before escalating to the browser, including through the same proxy route when the cached session is proxy-bound. Without it, POST requests keep the browser path; GET/HEAD requests already use HTTP clearance replay when eligible - see [Session Cache](/architecture/session-cache#automatic-http-clearance-reuse) |
 
 Detected blocking challenges must still pass the normal solver and wall checks. Optional form widgets on an accessible page
 are not solved by default, matching this endpoint's page-delivery purpose. To request their

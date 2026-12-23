@@ -20,9 +20,16 @@ This is a cookie cache, not a page-content cache. Each request fetches the targe
 
 Before an ordinary HTTP request, TRAWL checks whether the saved session can be replayed:
 
-- The request is GET or HEAD, or a POST that sets `httpReplay: true`, and permits Tier 1. A POST
-  replays only browser-verified Cloudflare or Anubis clearance, never the document proof below.
-- The connection is direct: no explicit request proxy or configured datacenter proxy pool.
+- The request is GET or HEAD, or a POST that sets `httpReplay: true`, and permits Tier 1. The
+  FlareSolverr-compatible `/v1` endpoint accepts the same opt-in on `request.post`; without it,
+  POST requests keep the browser path. A POST replays only browser-verified Cloudflare or Anubis
+  clearance, never the document proof below.
+- The request matches the session's egress route. A direct session requires no explicit request
+  proxy or configured datacenter proxy pool. A proxy-bound session requires the same proxy
+  identity and URL, whether supplied explicitly or resolved from the pool, and a Tier 1
+  transport that can route it: HTTP(S) always; SOCKS5 with `TIER1_TRANSPORT=wreq` or the API
+  public egress tunnel, while plain Bun fetch without that tunnel skips SOCKS5 Tier 1.
+  Direct requests never load or replay a proxy-bound session.
 - TLS verification is enabled.
 - The entry contains the browser's User-Agent, valid scoped cookies and provenance for the exact
   requested origin. Cloudflare `cf_clearance` and supported Anubis authentication cookies qualify
@@ -58,9 +65,10 @@ Anubis replay recognizes the default authentication cookie names, including thei
 settings suffix. Test and referrer cookies do not qualify. Custom cookie names and clearance
 bound to a browser connection retain browser fallback.
 
-## Other direct browser sessions
+## Other browser sessions
 
-Sessions without a recognized Cloudflare or Anubis clearance cookie can also use HTTP replay.
+Sessions without a recognized Cloudflare or Anubis clearance cookie can also use HTTP replay,
+including proxy-bound sessions over their matching proxy route.
 TRAWL records the exact verified URL and a hash of the normalized rendered HTML document. The HTTP response must match this document before returning it.
 A partial JavaScript shell, changed document, different URL, empty body or HTML above 262,144 characters
 retains browser fallback. The original Cloudflare and Anubis paths do not require this comparison.
@@ -82,9 +90,13 @@ The context closes when the request finishes or times out. Direct sessions retai
 pooled-context path.
 
 Proxy credentials are not copied into the cache. Removing the proxy, changing its credentials or
-putting it in cooldown invalidates reuse of its cached session. Proxied cookies are never eligible
-for direct HTTP clearance replay, and explicit per-request proxies and named sessions retain their
-existing isolation rules.
+putting it in cooldown invalidates reuse of its cached session. Proxy-bound sessions record verified
+HTTP origin provenance under their proxy identity and can replay clearance in Tier 1 only through
+the same proxy route when the transport supports it: HTTP(S) always; SOCKS5 with
+`TIER1_TRANSPORT=wreq` or the API public egress tunnel, while plain Bun fetch without that tunnel
+skips SOCKS5 Tier 1. Direct requests never load or replay a proxy-bound session, and a request with
+an explicit proxy never uses an unproxied session. Named sessions retain their separate browser-only
+path.
 
 The same proxy endpoint must still provide a stable exit IP for IP-bound clearance. If the site
 rejects the cached session, TRAWL invalidates it and attempts a fresh solve as before.
@@ -130,7 +142,7 @@ interface SessionData {
   userAgent: string
   savedAt: number     // unix timestamp ms
   proxyId?: string    // SHA-256 identity of the configured proxy, absent for direct sessions
-  httpOrigin?: string // verified direct origin eligible for HTTP reuse
+  httpOrigin?: string // verified origin eligible for HTTP reuse, bound to proxyId when proxied
   httpReplay?: { url: string; contentHash: string } // optional proof for other sessions
 }
 ```
@@ -138,8 +150,10 @@ interface SessionData {
 TTL: `REDIS_SESSION_TTL_SECONDS` (default 3600 seconds / 1 hour) for both drivers. It controls cache
 retention, not cookie validity; keeping an entry longer does not extend its cookies' expiry.
 
-`httpOrigin` is recorded after an eligible direct GET/HEAD browser visit with verified TLS and the
-same requested and final origin. Proxied or unverified visits do not grant HTTP replay provenance.
+`httpOrigin` is recorded after an eligible GET/HEAD browser visit with verified TLS and the same
+requested and final origin. A proxied visit records it under the entry's `proxyId` and can replay
+only through that same proxy route. Unverified visits, TLS opt-outs, cross-origin landings and
+POST visits do not grant HTTP replay provenance.
 
 ## Session key
 

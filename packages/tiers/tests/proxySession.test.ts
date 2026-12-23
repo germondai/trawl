@@ -71,7 +71,7 @@ describe("configured proxy session reuse", () => {
     expect(second).toMatchObject({ tier: 2, sessionCached: true, proxyUsed: true, userAgent: "fixture-agent" })
     expect(third.proxyUsed).toBe(true)
     expect(cache.get("fixture.example")?.cookies[0]?.value).toBe("rotated")
-    expect(cache.get("fixture.example")?.httpOrigin).toBeUndefined()
+    expect(cache.get("fixture.example")?.httpOrigin).toBe("https://fixture.example")
     expect(JSON.stringify(cache.get("fixture.example"))).not.toContain("fixture-password")
     if (tier === 3) expect(deps.proxyPool?.next("fixture.example")).toBe("http://other-proxy.example:8080")
   })
