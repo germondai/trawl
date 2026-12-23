@@ -235,12 +235,19 @@ const RECAPTCHA_V2_SHELL = /class\s*=\s*["'][^"']*\bg-recaptcha\b|recaptcha\/(?:
 
 export function hasRecaptcha(html: string): boolean {
   if (RECAPTCHA_V2_SHELL.test(html)) return true
-  for (const [script] of html.matchAll(RECAPTCHA_SCRIPT)) {
+  const weakShell = [...html.matchAll(RECAPTCHA_SCRIPT)].some(([script]) => {
     // A site key selects v3; explicit/onload are v2 modes, even without static markup.
     const render = /[?&](?:amp;)?render=([^&]*)/i.exec(script)?.[1]
-    if (!render || /^(?:explicit|onload)$/i.test(render)) return true
-  }
-  return false
+    return !render || /^(?:explicit|onload)$/i.test(render)
+  })
+  if (!weakShell) return false
+  // A site-wide script on a full page is passive (form captcha); only a page with
+  // no meaningful visible content is the JS-only challenge shell.
+  const { document } = parseHTML(html)
+  if (document.documentElement?.localName !== "html") return true
+  for (const element of document.querySelectorAll("head, script, style, template, noscript, svg")) element.remove()
+  const text = (document.body?.textContent ?? "").replace(/\s+/g, " ").trim()
+  return text.length < 200
 }
 
 export function hasCapChallenge(html: string): boolean {
