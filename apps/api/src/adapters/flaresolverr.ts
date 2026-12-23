@@ -111,6 +111,7 @@ export function buildScrapeRequestFromFlareSolverr(req: FlareSolverrScrapeReques
     cookies: req.cookies,
     screenshot: req.returnScreenshot,
     solveEmbeddedCaptchas: req.solveEmbeddedCaptchas ?? false,
+    httpReplay: req.httpReplay,
     skipHttp: req.returnScreenshot || req.returnOnlyCookies || Boolean(req.cookies?.length),
     maxTimeout: req.maxTimeout,
     headers,

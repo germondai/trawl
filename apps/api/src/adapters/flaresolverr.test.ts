@@ -30,6 +30,18 @@ describe("FlareSolverr request adapter", () => {
     )
   })
 
+  test("forwards the HTTP replay opt-in to the scrape request", () => {
+    expect(buildScrapeRequestFromFlareSolverr({ url: "https://example.com/" }).httpReplay).toBeUndefined()
+    expect(
+      buildScrapeRequestFromFlareSolverr({ url: "https://example.com/", cmd: "request.post", httpReplay: true })
+        .httpReplay,
+    ).toBe(true)
+    expect(
+      buildScrapeRequestFromFlareSolverr({ url: "https://example.com/", cmd: "request.post", httpReplay: false })
+        .httpReplay,
+    ).toBe(false)
+  })
+
   test("translates Prowlarr 2.5.2 serialized content metadata", () => {
     const result = buildScrapeRequestFromFlareSolverr(PROWLARR_2_5_2_REQUEST)
 

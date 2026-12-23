@@ -71,6 +71,16 @@ describe("API request validation", () => {
     )
   })
 
+  test("validates the HTTP replay override on the compatibility endpoint", () => {
+    expect(() => validateFlareSolverrRequest({ url: "https://example.com" })).not.toThrow()
+    for (const httpReplay of [true, false])
+      expect(() => validateFlareSolverrRequest({ url: "https://example.com", httpReplay })).not.toThrow()
+    for (const httpReplay of ["true", 1, null])
+      expect(() => validateFlareSolverrRequest({ url: "https://example.com", httpReplay })).toThrow(
+        new RequestValidationError("httpReplay must be a boolean", 400),
+      )
+  })
+
   test("validates element screenshot selectors and incompatible modes", () => {
     expect(() =>
       validateScrapeRequest({ url: "https://example.com", screenshot: true, screenshotSelector: ".chart" }),
