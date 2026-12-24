@@ -3,6 +3,7 @@ import type { Page } from "patchright"
 import { solveTurnstile } from "../src/solvers/turnstile"
 import { routeChallengeWait } from "../src/utils/challengeRouter"
 import { attemptTurnstileClick, waitForChallengeResolution } from "../src/utils/challengeWait"
+import { snapshotChallengeCookies } from "../src/utils/cookies"
 
 const wall =
   '<html><head><title>Just a moment...</title></head><body id="challenge-form">Checking your browser</body></html>'
@@ -144,6 +145,78 @@ test("fresh clearance after recovery gets time to finish without another navigat
     clock.mockRestore()
   }
 }, 8000)
+
+const staleClearance = { name: "cf_clearance", domain: "example.test", value: "stale" }
+const freshClearance = { name: "cf_clearance", domain: ".example.test", value: "fresh" }
+
+test("a stale client clearance does not interrupt a running Cloudflare check", async () => {
+  const page = pageFixture()
+  const startedAt = Date.now()
+  let now = startedAt
+  let navigations = 0
+  const clock = spyOn(Date, "now").mockImplementation(() => now)
+  const finished = () => navigations === 0 && now - startedAt >= 14_000
+  page.title = async () => {
+    now += 1000
+    return finished() ? "Article" : "Just a moment..."
+  }
+  page.content = async () => (finished() ? destination : wall)
+  page.context = () => ({
+    cookies: async () => (finished() ? [staleClearance, freshClearance] : [staleClearance]),
+  })
+  page.goto = async () => {
+    navigations++
+  }
+  try {
+    const { cloudflare } = snapshotChallengeCookies([staleClearance])
+    const result = await waitForChallengeResolution(page as unknown as Page, 36_000, page.url(), undefined, cloudflare)
+    expect(result).toBe("ok")
+    expect(navigations).toBe(0)
+  } finally {
+    clock.mockRestore()
+  }
+}, 12_000)
+
+test("a fresh clearance beside a stale one still triggers manual recovery", async () => {
+  const page = pageFixture()
+  const startedAt = Date.now()
+  let now = startedAt
+  let recoveredAfter: number | undefined
+  const clock = spyOn(Date, "now").mockImplementation(() => now)
+  page.title = async () => {
+    now += 1000
+    return recoveredAfter === undefined ? "Just a moment..." : "Article"
+  }
+  page.content = async () => (recoveredAfter === undefined ? wall : destination)
+  page.context = () => ({
+    cookies: async () => (now - startedAt >= 8000 ? [staleClearance, freshClearance] : [staleClearance]),
+  })
+  page.goto = async () => {
+    recoveredAfter = now - startedAt
+  }
+  try {
+    const { cloudflare } = snapshotChallengeCookies([staleClearance])
+    const result = await waitForChallengeResolution(page as unknown as Page, 36_000, page.url(), undefined, cloudflare)
+    expect(result).toBe("ok")
+    expect(recoveredAfter).toBeGreaterThan(13_000)
+  } finally {
+    clock.mockRestore()
+  }
+}, 12_000)
+
+test("a client clearance that Cloudflare still accepts returns the page without a reload", async () => {
+  const page = pageFixture()
+  let navigations = 0
+  page.title = async () => "Article"
+  page.content = async () => destination
+  page.context = () => ({ cookies: async () => [staleClearance] })
+  page.goto = async () => {
+    navigations++
+  }
+  const { cloudflare } = snapshotChallengeCookies([staleClearance])
+  expect(await waitForChallengeResolution(page as unknown as Page, 1500, page.url(), undefined, cloudflare)).toBe("ok")
+  expect(navigations).toBe(0)
+})
 
 test("manual clearance recovery confirms the destination without waiting for network idle", async () => {
   const page = pageFixture()
