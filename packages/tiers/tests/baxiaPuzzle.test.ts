@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test"
 import { EventEmitter } from "node:events"
-import type { Page } from "patchright"
+import type { Frame, Page } from "patchright"
 import { hasBaxiaNcWidget, solveBaxiaNc } from "../src/solvers/baxiaNc"
-import { nextButtonTravel } from "../src/solvers/baxiaPuzzle"
+import { nextButtonTravel, readBaxiaPuzzle } from "../src/solvers/baxiaPuzzle"
 import { matchBaxiaPiece } from "../src/solvers/baxiaPuzzleImage"
 
 const FAST = { appearMs: 300, resultMs: 400, retryMs: 900 }
@@ -47,11 +47,13 @@ interface Options {
   lateCookieMs?: number
   /** The first drag makes the widget reload its own frame, on this URL. */
   reloadTo?: string
+  /** The first verdict never arrives, which leaves the widget dead until its frame reloads. */
+  lostVerdict?: boolean
   /** The page never reports where the piece is. */
   stalled?: boolean
 }
 
-function fakePage({ ratio = 1, passOnDrag, closeOnPass, lateCookieMs, reloadTo, stalled }: Options = {}) {
+function fakePage({ ratio = 1, passOnDrag, closeOnPass, lateCookieMs, reloadTo, lostVerdict, stalled }: Options = {}) {
   const art = images()
   const events = new EventEmitter()
   const cookies: { name: string; value: string; domain: string; path: string }[] = []
@@ -59,6 +61,8 @@ function fakePage({ ratio = 1, passOnDrag, closeOnPass, lateCookieMs, reloadTo, 
   let held: number | undefined
   let offset = 0
   let picture = 1
+  let dead = lostVerdict === true
+  let reloads = 0
   const frame = {
     isDetached: () => closeOnPass === true && cookies.length > 0,
     url: () => reloadTo ?? "https://example.test/_____tmd_____/punish?x5secdata=a",
@@ -69,7 +73,18 @@ function fakePage({ ratio = 1, passOnDrag, closeOnPass, lateCookieMs, reloadTo, 
       }),
     }),
     // The solver evaluates twice: once for the images, then repeatedly for the piece's offset.
-    evaluate: async (fn: unknown) => (String(fn).includes("getImageData") ? { id: "p", ...art } : stalled ? 0 : offset),
+    evaluate: async (fn: unknown) => {
+      if (String(fn).includes("location.reload")) {
+        reloads++
+        dead = false
+        offset = 0
+        picture++
+        events.emit("framenavigated", frame)
+        return undefined
+      }
+      if (String(fn).includes("getImageData")) return { id: "p", ...art }
+      return stalled ? 0 : offset
+    },
   }
   let pointer = 0
   const page = {
@@ -90,6 +105,7 @@ function fakePage({ ratio = 1, passOnDrag, closeOnPass, lateCookieMs, reloadTo, 
       up: async () => {
         held = undefined
         released.push(offset)
+        if (dead) return
         if (released.length === passOnDrag) {
           const issue = () => cookies.push({ name: "x5sec", value: "issued", domain: ".example.test", path: "/" })
           if (lateCookieMs !== undefined) {
@@ -108,7 +124,7 @@ function fakePage({ ratio = 1, passOnDrag, closeOnPass, lateCookieMs, reloadTo, 
       click: async () => {},
     },
   }
-  return { page: page as unknown as Page, released, events }
+  return { page: page as unknown as Page, released, events, reloads: () => reloads }
 }
 
 describe("Baxia puzzle", () => {
@@ -157,6 +173,16 @@ describe("Baxia puzzle", () => {
     expect(other.released).toHaveLength(1)
   }, 15_000)
 
+  test("reloads the widget when no verdict arrives", async () => {
+    const fake = fakePage({ passOnDrag: 2, lostVerdict: true })
+    expect(await solveBaxiaNc(fake.page, 15_000, undefined, FAST)).toBe(true)
+    expect(fake.released).toHaveLength(2)
+    expect(fake.reloads()).toBe(1)
+    const rejected = fakePage({ passOnDrag: 2 })
+    expect(await solveBaxiaNc(rejected.page, 15_000, undefined, FAST)).toBe(true)
+    expect(rejected.reloads()).toBe(0)
+  }, 15_000)
+
   test("tries the next picture after a rejection and stops after three", async () => {
     const second = fakePage({ passOnDrag: 2 })
     expect(await solveBaxiaNc(second.page, 15_000, undefined, FAST)).toBe(true)
@@ -170,6 +196,64 @@ describe("Baxia puzzle", () => {
     expect(nextButtonTravel(100, 50, 100)).toBe(200)
     expect(nextButtonTravel(100, 100, 100)).toBe(100)
     expect(nextButtonTravel(10, 0, 40)).toBe(50)
+  })
+})
+
+describe("Baxia picture reading", () => {
+  const art = images()
+  const image = (source: { width: number; height: number; pixels: number[] }, top = 0) => ({
+    naturalWidth: source.width,
+    naturalHeight: source.height,
+    src: "p",
+    source,
+    getBoundingClientRect: () => ({ left: 0, top, width: source.width, height: source.height }),
+  })
+  const question = image(art.background)
+  const tile = image(art.piece)
+  const holder = { querySelector: () => tile, getBoundingClientRect: image(art.piece, TOP).getBoundingClientRect }
+  const canvas = {
+    getContext: () => ({
+      drawImage: () => {},
+      getImageData: (_x: number, _y: number, width: number, height: number) => ({
+        data: new Uint8ClampedArray(width * height * 4).fill(127),
+      }),
+    }),
+  }
+  class ExactFrame {
+    displayWidth: number
+    displayHeight: number
+    constructor(private readonly image: { source: { width: number; height: number; pixels: number[] } }) {
+      this.displayWidth = image.source.width
+      this.displayHeight = image.source.height
+    }
+    copyTo = async (data: Uint8ClampedArray) => data.set(this.image.source.pixels)
+    close = () => {}
+  }
+  const frame = { evaluate: async (fn: (arg: unknown) => unknown, arg: unknown) => fn(arg) } as unknown as Frame
+
+  const read = async (videoFrame: unknown) => {
+    const globals = globalThis as Record<string, unknown>
+    const saved = { document: globals.document, VideoFrame: globals.VideoFrame }
+    globals.document = {
+      querySelector: (selector: string) => (selector.startsWith("#") ? question : holder),
+      createElement: () => canvas,
+    }
+    globals.VideoFrame = videoFrame
+    try {
+      return await readBaxiaPuzzle(frame)
+    } finally {
+      Object.assign(globals, saved)
+    }
+  }
+
+  // Seen in a real browser: a Windows or macOS profile on Linux changes 99% of the canvas.
+  test("finds the hole when the canvas readback is noise", async () => {
+    const puzzle = await read(ExactFrame)
+    expect(puzzle && matchBaxiaPiece(puzzle.background, puzzle.piece, puzzle.top)).toBe(HOLE)
+  })
+
+  test("falls back to the canvas without VideoFrame", async () => {
+    expect((await read(undefined))?.background.pixels[0]).toBe(127)
   })
 })
 

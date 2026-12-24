@@ -194,6 +194,15 @@ async function retry(
   return false
 }
 
+// A lost verdict leaves the widget dead: its refresh button does nothing and later drags are never
+// sent. The navigation aborts `signal`, which is what makes the solve start over.
+async function reloadWidget(frame: Frame, deadline: number, signal: AbortSignal): Promise<void> {
+  console.log("[baxia-puzzle] no verdict came back, reloading the widget")
+  await frame.evaluate(() => location.reload()).catch(() => {})
+  const until = Math.min(deadline, Date.now() + RETRY_MS)
+  while (Date.now() < until && !signal.aborted) await sleep(100, signal).catch(() => {})
+}
+
 async function solvePuzzle(
   page: Page,
   frame: Frame,
@@ -234,7 +243,10 @@ async function solvePuzzle(
       interactionSignal,
     )
     if (issued(before, await clearance(page))) return true
-    if (!renewed) break
+    if (!renewed) {
+      if (!interactionSignal.aborted) await reloadWidget(frame, deadline, interactionSignal)
+      break
+    }
   }
   return issued(before, await clearance(page))
 }

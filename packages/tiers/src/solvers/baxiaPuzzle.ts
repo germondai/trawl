@@ -44,10 +44,12 @@ export async function findBaxiaPuzzle(page: Page): Promise<Frame | undefined> {
   }
 }
 
-async function readPuzzle(frame: Frame): Promise<Puzzle | undefined> {
+// Camoufox adds noise to canvas readbacks when its profile claims another OS than the host's, and
+// no hole is found in that. A VideoFrame of the same image holds the exact pixels.
+export async function readBaxiaPuzzle(frame: Frame): Promise<Puzzle | undefined> {
   const read = await frame
     .evaluate(
-      ([imageSelector, pieceSelector]) => {
+      async ([imageSelector, pieceSelector]) => {
         const image = document.querySelector<HTMLImageElement>(imageSelector)
         const holder = document.querySelector<HTMLElement>(pieceSelector)
         const tile = holder?.querySelector("img")
@@ -56,6 +58,25 @@ async function readPuzzle(frame: Frame): Promise<Puzzle | undefined> {
         const pieceBox = holder.getBoundingClientRect()
         if (!frameBox.width || !pieceBox.width) return null
         const scale = frameBox.width / image.naturalWidth
+        const copy = async (source: HTMLImageElement, width: number, height: number) => {
+          const video = new VideoFrame(source, { timestamp: 0 })
+          try {
+            const from = { width: video.displayWidth, height: video.displayHeight }
+            const data = new Uint8ClampedArray(from.width * from.height * 4)
+            const layout = [{ offset: 0, stride: from.width * 4 }]
+            await video.copyTo(data, { format: "RGBA", layout })
+            const pixels: number[] = []
+            for (let y = 0; y < height; y++)
+              for (let x = 0; x < width; x++) {
+                const row = Math.floor(((y + 0.5) * from.height) / height)
+                const at = (row * from.width + Math.floor(((x + 0.5) * from.width) / width)) * 4
+                pixels.push(data[at], data[at + 1], data[at + 2], data[at + 3])
+              }
+            return { width, height, pixels }
+          } finally {
+            video.close()
+          }
+        }
         const draw = (source: HTMLImageElement, width: number, height: number) => {
           const canvas = document.createElement("canvas")
           canvas.width = width
@@ -65,8 +86,10 @@ async function readPuzzle(frame: Frame): Promise<Puzzle | undefined> {
           context.drawImage(source, 0, 0, width, height)
           return { width, height, pixels: Array.from(context.getImageData(0, 0, width, height).data) }
         }
-        const background = draw(image, image.naturalWidth, image.naturalHeight)
-        const piece = draw(tile, Math.round(pieceBox.width / scale), Math.round(pieceBox.height / scale))
+        const pixels = (source: HTMLImageElement, width: number, height: number) =>
+          copy(source, width, height).catch(() => draw(source, width, height))
+        const background = await pixels(image, image.naturalWidth, image.naturalHeight)
+        const piece = await pixels(tile, Math.round(pieceBox.width / scale), Math.round(pieceBox.height / scale))
         if (!background || !piece) return null
         return { id: image.src, background, piece, top: Math.round((pieceBox.top - frameBox.top) / scale), scale }
       },
@@ -115,7 +138,7 @@ export function nextButtonTravel(travel: number, offset: number, goal: number): 
 async function loadedPuzzle(frame: Frame, signal: AbortSignal): Promise<Puzzle | undefined> {
   const until = Date.now() + LOAD_MS
   while (Date.now() < until && !signal.aborted) {
-    const puzzle = await readPuzzle(frame)
+    const puzzle = await readBaxiaPuzzle(frame)
     if (puzzle) return puzzle
     await sleep(250, signal).catch(() => {})
   }
