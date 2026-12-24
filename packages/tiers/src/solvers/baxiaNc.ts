@@ -8,11 +8,13 @@
 // prove nothing.
 //
 // The widget lives in the punish document or in an iframe of it, so every frame is checked.
-// Camoufox is launched with `humanize`, which animates each pointer move, so the drag is a
-// few long moves rather than many short ones (subdividing it would repeat the animation).
+// Camoufox no longer animates pointer moves, and Baxia rejects a drag that jumps, so every move
+// follows a hand's path.
 
 import type { Frame, Page } from "patchright"
 import { sleep } from "../utils/deadline"
+import { moveMouse } from "../utils/pointer"
+import { baxiaPuzzleId, dragBaxiaPuzzle, findBaxiaPuzzle, renewBaxiaPuzzle } from "./baxiaPuzzle"
 
 const KNOB = "#nc_1_n1z"
 const TRACK = "#nc_1_n1t"
@@ -24,6 +26,8 @@ const MAX_ATTEMPTS = 3
 const APPEAR_MS = 12_000
 const RESULT_MS = 8_000
 const RETRY_MS = 5_000
+const MOVE_MS = 1_500
+const PUNISH_URL = /\/_____tmd_____\/punish/
 
 // Injectable so the retry loop can be exercised without waiting out real delays.
 export interface NcTiming {
@@ -98,7 +102,7 @@ export async function hasBaxiaNcWidget(page: Page, timeoutMs = APPEAR_MS, signal
   const deadline = Date.now() + Math.max(0, timeoutMs)
   do {
     if (signal?.aborted) return false
-    if (await ncSlider(page)) return true
+    if ((await ncSlider(page)) || (await findBaxiaPuzzle(page))) return true
     if (Date.now() >= deadline) break
     await sleep(Math.min(250, deadline - Date.now()), signal).catch(() => {})
   } while (Date.now() < deadline)
@@ -126,16 +130,16 @@ function issued(before: Map<string, string>, now: Map<string, string>): boolean 
 async function drag(page: Page, plan: NcDragPlan, signal: AbortSignal): Promise<void> {
   const { mouse } = page
   signal.throwIfAborted()
-  await mouse.move(plan.start.x, plan.start.y)
+  await moveMouse(page, plan.start, { signal, maxMs: MOVE_MS })
   await sleep(plan.pauses.hover, signal)
-  await mouse.move(plan.press.x, plan.press.y)
+  await moveMouse(page, plan.press, { signal, maxMs: MOVE_MS })
   signal.throwIfAborted()
   try {
     await mouse.down()
     await sleep(plan.pauses.held, signal)
-    await mouse.move(plan.overshoot.x, plan.overshoot.y)
+    await moveMouse(page, plan.overshoot, { signal, maxMs: MOVE_MS })
     signal.throwIfAborted()
-    await mouse.move(plan.release.x, plan.release.y)
+    await moveMouse(page, plan.release, { signal, maxMs: MOVE_MS })
     await sleep(plan.pauses.settle, signal)
   } finally {
     await mouse.up().catch(() => {})
@@ -165,7 +169,7 @@ async function retry(
     const box = await link.boundingBox()
     if (!box) return false
     signal.throwIfAborted()
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    await moveMouse(page, { x: box.x + box.width / 2, y: box.y + box.height / 2 }, { signal, maxMs: MOVE_MS })
     await sleep(100, signal)
     // Hover may navigate; keep the visibility check bound to the original element.
     if (!(await link.isVisible())) return false
@@ -190,12 +194,70 @@ async function retry(
   return false
 }
 
+async function solvePuzzle(
+  page: Page,
+  frame: Frame,
+  deadline: number,
+  signal: AbortSignal,
+  interactionSignal: AbortSignal,
+  resultMs: number,
+  retryMs: number,
+): Promise<boolean> {
+  // Taken once: a cookie that lands late, while the next picture loads, still belongs to this solve.
+  const before = await clearance(page)
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS && Date.now() < deadline && !interactionSignal.aborted; attempt++) {
+    const puzzle = await baxiaPuzzleId(frame)
+    console.log(`[baxia-puzzle] attempt ${attempt}/${MAX_ATTEMPTS}`)
+    const aligned = await dragBaxiaPuzzle(page, frame, interactionSignal)
+    if (!aligned) console.log("[baxia-puzzle] piece not aligned")
+
+    const resultUntil = Math.min(deadline, Date.now() + (aligned ? resultMs : 0))
+    while (Date.now() < resultUntil && !signal.aborted) {
+      if (issued(before, await clearance(page))) {
+        console.log(`[baxia-puzzle] passed on attempt ${attempt}`)
+        return true
+      }
+      if (page.isClosed()) return false
+      // Passing closes the dialog, which can happen between the cookie check and this one.
+      if (interactionSignal.aborted) return issued(before, await clearance(page))
+      // A new picture is the widget's own way of rejecting the last one.
+      const current = await baxiaPuzzleId(frame)
+      if (current && current !== puzzle) break
+      await sleep(250, signal).catch(() => {})
+    }
+    if (attempt === MAX_ATTEMPTS) break
+    const renewed = await renewBaxiaPuzzle(
+      page,
+      frame,
+      puzzle,
+      Math.min(deadline, Date.now() + retryMs),
+      interactionSignal,
+    )
+    if (issued(before, await clearance(page))) return true
+    if (!renewed) break
+  }
+  return issued(before, await clearance(page))
+}
+
 export async function solveBaxiaNc(
   page: Page,
   timeoutMs = 30_000,
   signal?: AbortSignal,
   timing: Partial<NcTiming> = {},
 ): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs
+  const outcome = await solveOnce(page, timeoutMs, signal, timing)
+  if (outcome !== "reloaded") return outcome
+  console.log("[baxia-puzzle] widget reloaded itself, starting over")
+  return (await solveOnce(page, deadline - Date.now(), signal, timing)) === true
+}
+
+async function solveOnce(
+  page: Page,
+  timeoutMs: number,
+  signal: AbortSignal | undefined,
+  timing: Partial<NcTiming>,
+): Promise<boolean | "reloaded"> {
   if (timeoutMs <= 0 || signal?.aborted) return false
   const { appearMs, resultMs, retryMs } = { ...TIMING, ...timing }
   signal = signal
@@ -205,7 +267,9 @@ export async function solveBaxiaNc(
   const navigation = new AbortController()
   const interactionSignal = AbortSignal.any([signal, navigation.signal])
   let widgetFrame: Frame | undefined
+  let reloaded = false
   const onNavigation = (frame: Frame) => {
+    if (frame === widgetFrame && !frame.isDetached() && PUNISH_URL.test(frame.url())) reloaded = true
     if (frame === page.mainFrame() || frame === widgetFrame) navigation.abort()
   }
   page.on("framenavigated", onNavigation)
@@ -213,7 +277,13 @@ export async function solveBaxiaNc(
   try {
     if (!(await hasBaxiaNcWidget(page, Math.min(appearMs, timeoutMs), interactionSignal))) return false
     const first = await ncSlider(page)
-    if (!first) return false
+    if (!first) {
+      widgetFrame = await findBaxiaPuzzle(page)
+      if (!widgetFrame) return false
+      if (await solvePuzzle(page, widgetFrame, deadline, signal, interactionSignal, resultMs, retryMs)) return true
+      // The puzzle widget answers some rejections by reloading its own frame.
+      return reloaded && "reloaded"
+    }
     widgetFrame = first.frame
     const home = first.knob.x
 

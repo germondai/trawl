@@ -55,6 +55,7 @@ interface FakeOptions {
   hasRetry?: boolean
   knobHomesOnRetry?: boolean
   navigateOnMove?: number
+  navigateMidDrag?: boolean
   navigateOnRelease?: boolean
 }
 
@@ -97,6 +98,7 @@ function fakePage(options: FakeOptions = {}) {
         log.push(`move ${Math.round(x)},${Math.round(y)}`)
         retryPress = x === 120 && y === 220 && knobX !== KNOB.x
         if (++moves === options.navigateOnMove) events.emit("framenavigated", frame)
+        if (options.navigateMidDrag && log.includes("down")) events.emit("framenavigated", frame)
       },
       down: async () => void log.push("down"),
       up: async () => {
@@ -130,10 +132,10 @@ describe("solveBaxiaNc", () => {
   })
 
   test("releases the mouse without continuing a drag after navigation", async () => {
-    const fake = fakePage({ navigateOnMove: 3 })
+    const fake = fakePage({ navigateMidDrag: true })
     expect(await solveBaxiaNc(fake.page, 5000, undefined, FAST)).toBe(false)
-    expect(fake.log.filter((entry) => entry.startsWith("move "))).toHaveLength(3)
     expect(fake.log.filter((entry) => entry === "down")).toHaveLength(1)
+    expect(fake.log.slice(fake.log.indexOf("down") + 1).filter((entry) => entry.startsWith("move "))).toHaveLength(1)
     expect(fake.log.at(-1)).toBe("up")
     expect(fake.log).not.toContain("retry")
   })
@@ -155,7 +157,7 @@ describe("solveBaxiaNc", () => {
     }
     expect(await solveBaxiaNc(fake.page, 5000, controller.signal, FAST)).toBe(false)
     expect(fake.log.at(-1)).toBe("up")
-    expect(fake.log.filter((entry) => entry.startsWith("move "))).toHaveLength(2)
+    expect(fake.log.at(-2)).toBe("down")
     expect(fake.events.listenerCount("framenavigated")).toBe(0)
     expect(fake.events.listenerCount("framedetached")).toBe(0)
   })
@@ -172,31 +174,31 @@ describe("solveBaxiaNc", () => {
 
   test("uses the widget's own retry after a rejected slide and passes on the next", async () => {
     const fake = fakePage({ passOnDrag: 2 })
-    expect(await solveBaxiaNc(fake.page, 5000, undefined, FAST)).toBe(true)
+    expect(await solveBaxiaNc(fake.page, 30_000, undefined, FAST)).toBe(true)
     expect(fake.drags()).toBe(2)
     expect(fake.log).toContain("retry")
-  })
+  }, 30_000)
 
   test("a clearance cookie that was already present does not count as passing", async () => {
     const fake = fakePage({ existingCookie: "old", hasRetry: false })
-    expect(await solveBaxiaNc(fake.page, 5000, undefined, FAST)).toBe(false)
+    expect(await solveBaxiaNc(fake.page, 30_000, undefined, FAST)).toBe(false)
     expect(fake.drags()).toBe(1)
-  })
+  }, 30_000)
 
   test("gives up after three rejected slides", async () => {
     const fake = fakePage({})
-    expect(await solveBaxiaNc(fake.page, 8000, undefined, FAST)).toBe(false)
+    expect(await solveBaxiaNc(fake.page, 30_000, undefined, FAST)).toBe(false)
     expect(fake.drags()).toBe(3)
-  })
+  }, 30_000)
 
   test("stops when the retry control is missing or the knob never returns", async () => {
     const noRetry = fakePage({ hasRetry: false })
-    expect(await solveBaxiaNc(noRetry.page, 5000, undefined, FAST)).toBe(false)
+    expect(await solveBaxiaNc(noRetry.page, 30_000, undefined, FAST)).toBe(false)
     expect(noRetry.drags()).toBe(1)
     const stuck = fakePage({ knobHomesOnRetry: false })
-    expect(await solveBaxiaNc(stuck.page, 5000, undefined, FAST)).toBe(false)
+    expect(await solveBaxiaNc(stuck.page, 30_000, undefined, FAST)).toBe(false)
     expect(stuck.drags()).toBe(1)
-  })
+  }, 30_000)
 
   test("does nothing when the page has no NC widget", async () => {
     const fake = fakePage({ hasWidget: false })
