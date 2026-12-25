@@ -9,12 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Move the pointer along a human path in the Baxia NC solver. It relied on Camoufox's `humanize`, which is no longer enabled, so every drag jumped.
 - Return browser errors promptly when a page closes during navigation instead of waiting for the request deadline (#343).
 - Solve hCaptcha canvas puzzles whose sprites keep fading in and out instead of replacing every screen as "puzzle did not render". A puzzle counts as rendered when only a small part of it still moves, or when it has stayed visible for two seconds without settling, and that motion no longer reads as a new image after submitting. The vision model now gets three frames of such a puzzle, a second apart, because the item it needs can be faded out in any single one, and the prompt describes these sticker puzzles so the model recognises items such as whistles. Readiness timeouts report visible, blank and unavailable sample counts (#338).
 - Keep session hover points inside clipped visible regions, reject unavailable frame geometry, and clear stale pointer state when a click moves its target (#331).
 
 ### Added
 
+- Solve Baxia's puzzle-piece slider (`action=captchacappuzzle`), which chat.qwen.ai serves in place of the NC slider. The piece is matched by the outline of its hole and dropped on a human path; it is reported as `baxia-nc` and, like NC, only counts when a new `x5sec` cookie is issued. When a verdict is lost, the widget is reloaded once. Pictures are read through a `VideoFrame`, since Camoufox adds noise to canvas readbacks under a Windows or macOS profile on another host.
 - Solve CaptchaFox widgets in the browser tiers. Detection follows the documented embed (a `.captchafox` container or any captchafox.com script), and pages that load it leave the HTTP tier for the browser. The solver presses the widget's own checkbox with a human-paced click, starts hidden widgets through the page's `captchafox.execute()`, and counts a solve only once the `cf-captcha-response` token is filled. Local handling stops on cancellation and leaves pages with multiple widgets unsolved.
 - Handle Kasada's challenge page, the `ips.js` page that sites such as costco.com and realestate.com.au serve with HTTP 429. The browser tier waits for the challenge to reload the page instead of returning the first 429 as a block, and the MITM proxy hands the page to the browser without `MITM_ESCALATE_429` (#340).
 - Add opt-in `RESIDENTIAL_PROXY_RECONNECTS` for bounded extra GET/HEAD attempts through selected residential pool endpoints within the original request deadline. Default to `0` and exclude POST, caller-supplied proxies and datacenter fallbacks (#349).
