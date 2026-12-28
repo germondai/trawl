@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Mark successful MCP tool outputs as untrusted external content and document client-side handling. Page content remains unchanged; the marker does not detect or block prompt injection (#370).
+
 ### Fixed
 
 - Return browser errors promptly when a page closes during navigation instead of waiting for the request deadline (#343).
