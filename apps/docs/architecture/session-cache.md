@@ -211,6 +211,11 @@ rejection before the cache TTL ends.
 
 When `SESSION_CACHE_DRIVER=redis` (the default), TRAWL uses Bun's native Redis client.
 
+`REDIS_URL` can also point to [Valkey](https://valkey.io/) or [KiviDB](https://kividb.io/)
+with the same `redis` driver. The session cache uses `SET` with `EX`, `GET`, and `DEL`;
+it does not require Lua or Redis modules. Use the server's configured port in the URL
+(KiviDB defaults to `6380`).
+
 The cache is optional. When `REDIS_URL` is empty or unset with the Redis driver selected, TRAWL
 does not create a Redis client. Shared clearance reuse and Tier 2 are unavailable; ordinary HTTP
 and fresh browser solves still work.
