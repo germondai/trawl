@@ -235,7 +235,7 @@ test("/v1 request.post with httpReplay reuses cached direct clearance over Tier 
   }
 })
 
-test("/v1 request.post without httpReplay keeps the browser tier path", async () => {
+test("/v1 request.post without httpReplay attempts plain HTTP before browser fallback", async () => {
   const target = startOrigin()
   const proxy = startProxy()
   const cache = new Map<string, SessionData>()

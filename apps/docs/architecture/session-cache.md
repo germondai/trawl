@@ -22,7 +22,8 @@ Before an ordinary HTTP request, TRAWL checks whether the saved session can be r
 
 - The request is GET or HEAD, or a POST that sets `httpReplay: true`, and permits Tier 1. The
   FlareSolverr-compatible `/v1` endpoint accepts the same opt-in on `request.post`; without it,
-  POST requests keep the browser path. A POST replays only browser-verified Cloudflare or Anubis
+  POST requests do not use the cached HTTP jar. The ordinary HTTP attempt and any browser
+  escalation remain. A POST replays only browser-verified Cloudflare or Anubis
   clearance, never the document proof below.
 - The request matches the session's egress route. A direct session requires no explicit request
   proxy or configured datacenter proxy pool. A proxy-bound session requires the same proxy
