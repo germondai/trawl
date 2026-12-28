@@ -9,13 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Release HTTP response bodies after the Anubis helper checks their status, including unsuccessful responses (#360).
 - Return browser errors promptly when a page closes during navigation instead of waiting for the request deadline (#343).
 - Solve hCaptcha canvas puzzles whose sprites keep fading in and out instead of replacing every screen as "puzzle did not render". A puzzle counts as rendered when only a small part of it still moves, or when it has stayed visible for two seconds without settling, and that motion no longer reads as a new image after submitting. The vision model now gets three frames of such a puzzle, a second apart, because the item it needs can be faded out in any single one, and the prompt describes these sticker puzzles so the model recognises items such as whistles. Readiness timeouts report visible, blank and unavailable sample counts (#338).
 - Keep session hover points inside clipped visible regions, reject unavailable frame geometry, and clear stale pointer state when a click moves its target (#331).
 
 ### Added
 
-- Submit Anubis proofs from the browser tiers, using the same solver as Tier 1, instead of only waiting on the page's own script. The site's script still runs when that pass does not land.
+- Submit Anubis proofs from the browser tiers, using the same solver as Tier 1, instead of only waiting on the page's own script. The calling tier handles a failed helper; Tier 2 can return `anubis-session-expired` while the page still shows the challenge.
 - Solve CaptchaFox widgets in the browser tiers. Detection follows the documented embed (a `.captchafox` container or any captchafox.com script), and pages that load it leave the HTTP tier for the browser. The solver presses the widget's own checkbox with a human-paced click, starts hidden widgets through the page's `captchafox.execute()`, and counts a solve only once the `cf-captcha-response` token is filled. Local handling stops on cancellation and leaves pages with multiple widgets unsolved.
 - Handle Kasada's challenge page, the `ips.js` page that sites such as costco.com and realestate.com.au serve with HTTP 429. The browser tier waits for the challenge to reload the page instead of returning the first 429 as a block, and the MITM proxy hands the page to the browser without `MITM_ESCALATE_429` (#340).
 - Add opt-in `RESIDENTIAL_PROXY_RECONNECTS` for bounded extra GET/HEAD attempts through selected residential pool endpoints within the original request deadline. Default to `0` and exclude POST, caller-supplied proxies and datacenter fallbacks (#349).

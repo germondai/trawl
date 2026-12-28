@@ -9,6 +9,7 @@ const wall = (algorithm: string, difficulty: number, prefix = "") =>
 function fakePage(html: string, ok = true) {
   const requests: URL[] = []
   let reloads = 0
+  let disposed = 0
   const page = {
     isClosed: () => false,
     url: () => "https://example.test/app/page?q=1",
@@ -19,14 +20,29 @@ function fakePage(html: string, ok = true) {
     request: {
       get: async (url: string) => {
         requests.push(new URL(url))
-        return { ok: () => ok }
+        return {
+          ok: () => ok,
+          dispose: async () => {
+            disposed++
+          },
+        }
       },
     },
   }
-  return { page: page as unknown as Page, requests, reloads: () => reloads }
+  return { page: page as unknown as Page, requests, reloads: () => reloads, disposed: () => disposed }
 }
 
 describe("solveAnubis", () => {
+  test.each(["accepted", "rejected", "reload error"])("disposes the HTTP response after %s", async (outcome) => {
+    const { page, disposed } = fakePage(wall("preact", 1), outcome !== "rejected")
+    if (outcome === "reload error")
+      page.reload = async () => {
+        throw new Error("Fixture reload failure")
+      }
+    expect(await solveAnubis(page, 10_000)).toBe(outcome === "accepted")
+    expect(disposed()).toBe(1)
+  })
+
   test("submits a proof under the site's base prefix and reloads", async () => {
     const { page, requests, reloads } = fakePage(wall("fast", 2, "/app"))
 
