@@ -76,6 +76,38 @@ describe("reCAPTCHA shell detection", () => {
     const html = `<html><head><script src="${SITE_RECAPTCHA_SCRIPT}"></script></head><body><p>Loading...</p></body></html>`
     expect(hasRecaptcha(html)).toBe(true)
   })
+
+  test.each([
+    `<title>Public article</title><script src="${SITE_RECAPTCHA_SCRIPT}"></script>${GUARDOSERIE_CONTENT}`,
+    `<html><title>Public article</title><script src="${SITE_RECAPTCHA_SCRIPT}"></script>${GUARDOSERIE_CONTENT}</html>`,
+  ])("recognizes ordinary content with omitted document tags: %s", (html) => {
+    expect(hasRecaptcha(html)).toBe(false)
+    expect(detectChallengeType(html)).toBe("none")
+  })
+
+  test.each([
+    "hidden",
+    "HIDDEN",
+    'style="display: none"',
+    'STYLE="display: none"',
+    'style="display: none !important"',
+    'style="visibility: hidden"',
+  ])("does not count explicitly hidden content as a complete page: %s", (attributes) => {
+    const html = `<html><body><script src="${SITE_RECAPTCHA_SCRIPT}"></script><div ${attributes}>${GUARDOSERIE_CONTENT}</div><p>Loading...</p></body></html>`
+    expect(hasRecaptcha(html)).toBe(true)
+    expect(detectChallengeType(html)).toBe("recaptcha")
+  })
+
+  test("does not count title text or comments toward the shell threshold", () => {
+    const text = "Hidden metadata. ".repeat(30)
+    const html = `<title>${text}</title><!-- ${text} --><script src="${SITE_RECAPTCHA_SCRIPT}"></script><p>Loading...</p>`
+    expect(hasRecaptcha(html)).toBe(true)
+  })
+
+  test.each([199, 200])("counts body content at the %i character threshold", (length) => {
+    const html = `<html><body><script src="${SITE_RECAPTCHA_SCRIPT}"></script><p>${"x".repeat(length)}</p></body></html>`
+    expect(hasRecaptcha(html)).toBe(length < 200)
+  })
 })
 
 describe("runTier1 - recaptcha shell detection", () => {
@@ -99,6 +131,30 @@ describe("runTier1 - recaptcha shell detection", () => {
       expect(result.status).toBe("needs-js")
       expect(result.challenge).toBe("recaptcha")
       expect(result.reason).toBe("recaptcha-shell")
+    } finally {
+      restore()
+    }
+  })
+
+  test("returns ordinary content unchanged when document tags are omitted", async () => {
+    const html = `<script src="${SITE_RECAPTCHA_SCRIPT}"></script>${GUARDOSERIE_CONTENT}`
+    const restore = installFetchMock(() => htmlResponse(html))
+    try {
+      const result = await runTier1("https://example.test/public-article")
+      expect(result.status).toBe("success")
+      expect(result.html).toBe(html)
+    } finally {
+      restore()
+    }
+  })
+
+  test("does not return a shell padded with hidden content as success", async () => {
+    const html = `<html><body><script src="${SITE_RECAPTCHA_SCRIPT}"></script><div hidden>${GUARDOSERIE_CONTENT}</div><p>Loading...</p></body></html>`
+    const restore = installFetchMock(() => htmlResponse(html))
+    try {
+      const result = await runTier1("https://example.test/incomplete-page")
+      expect(result.status).toBe("needs-js")
+      expect(result.challenge).toBe("recaptcha")
     } finally {
       restore()
     }

@@ -244,9 +244,25 @@ export function hasRecaptcha(html: string): boolean {
   // A site-wide script on a full page is passive (form captcha); only a page with
   // no meaningful visible content is the JS-only challenge shell.
   const { document } = parseHTML(html)
-  if (document.documentElement?.localName !== "html") return true
-  for (const element of document.querySelectorAll("head, script, style, template, noscript, svg")) element.remove()
-  const text = (document.body?.textContent ?? "").replace(/\s+/g, " ").trim()
+  for (const element of document.querySelectorAll("head, title, script, style, template, noscript, svg"))
+    element.remove()
+  // shortcut: hidden declarations win conservatively; render the page if full CSS cascade support is required.
+  for (const element of document.querySelectorAll("*")) {
+    if (
+      htmlAttribute(element, "hidden") !== undefined ||
+      /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse))\s*(?:!important\s*)?(?:;|$)/i.test(
+        htmlAttribute(element, "style") ?? "",
+      )
+    )
+      element.remove()
+  }
+  // Omitted document tags leave multiple top-level nodes in LinkeDOM.
+  const text = [...document.childNodes]
+    .filter((node) => node.nodeType === 1 || node.nodeType === 3)
+    .map((node) => node.textContent ?? "")
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim()
   return text.length < 200
 }
 
