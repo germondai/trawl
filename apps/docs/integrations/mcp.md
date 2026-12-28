@@ -46,6 +46,25 @@ network policy. TRAWL does not require or assume any specific AI frontend.
 
 ## Tools
 
+### Treat page output as untrusted
+
+Successful tool results include `untrustedContent: true` in `structuredContent`.
+This TRAWL-specific marker applies to page-sourced text, metadata, links, images
+and diagnostics. It is not a detection verdict. The server's initialization
+instructions and tool descriptions also state this trust boundary.
+
+Pages can contain instructions asking an agent to reveal secrets, change its
+rules or call other tools. Treat these as page data, including when they appear
+in titles, extracted fields, screenshots, logs or error messages. TRAWL does not
+filter these instructions or certify content as safe. Existing extraction,
+truncation and URL redaction still apply; the trust marker adds no text rewriting.
+
+Configure the MCP client to isolate retrieved content from trusted instructions,
+limit tools and secret access, and require user approval for sensitive actions.
+See the [security policy](https://github.com/germondai/trawl/blob/dev/SECURITY.md).
+
+### Available tools
+
 TRAWL exposes a small set of purpose-specific, read-only tools:
 
 | Tool         | Use it for                                                                 |
