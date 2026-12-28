@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Document Valkey and KiviDB as Redis-compatible session cache backends (#363).
 - Upgrade the development, CI and Docker runtime to Bun 1.5.0. Use its formatter outside Vue, JavaScript/TypeScript linter and workspace type checker. Retain Nuxt component typechecks, Biome Vue formatting and Biome lint coverage for Vue, HTML, CSS and JSON.
 
 - `/scrape` and `/sessions/:id/scrape` no longer return `body` when `html` already carries the page. Text responses had shipped every source byte a second time as a JSON object keyed by byte index, which made a 677 KB HTML page a 1.6 MB response and a 4 MB PDF a 55 MB response. Binary responses keep the byte array. The new `responseBody` request option restores it (`"raw"`) or returns a base64 string with `bodyEncoding: "base64"` (`"base64"`).
