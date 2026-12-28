@@ -25,6 +25,23 @@ created with `publicOnly: true`. HTTPS remains end-to-end. Native interfaces ret
 the operator authority described above. Network isolation remains useful
 defence in depth and does not replace fixing a bypass in the policy.
 
+### MCP page content
+
+The public-destination policy restricts where TRAWL connects, not what a page can
+say. Page text, HTML, titles, extracted fields, links, screenshots and browser
+diagnostics can contain instructions placed by the page author.
+
+Successful MCP structured results include TRAWL's `untrustedContent: true` marker.
+Server instructions and tool descriptions tell clients to treat page-sourced
+values as data. The marker is advisory: TRAWL does not detect, sanitize or block
+prompt injection, and it does not rewrite returned page content. Error messages
+can also contain page-derived text and must be treated as untrusted.
+
+MCP clients must keep retrieved content separate from trusted instructions,
+restrict access to secrets and privileged tools, and require appropriate user
+approval for actions. A page cannot grant that approval. A read-only TRAWL tool
+does not make the returned content safe to follow in another tool.
+
 ## Reporting a vulnerability
 
 **Do not open a public GitHub issue for security vulnerabilities.**
