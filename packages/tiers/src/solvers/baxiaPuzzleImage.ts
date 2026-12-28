@@ -1,5 +1,8 @@
 import type { RgbaImage } from "./geetestImage"
 
+export const MAX_BAXIA_IMAGE_PIXELS = 1_000_000
+export const MAX_BAXIA_PIECE_PIXELS = 100_000
+
 // The hole never starts under the piece's own resting place.
 const MIN_X = 25
 // Over 60 live puzzles the true hole led every other position by 0.19 or more.
@@ -12,7 +15,8 @@ const LEAD_DISTANCE = 6
 export function matchBaxiaPiece(background: RgbaImage, piece: RgbaImage, top: number): number | undefined {
   const { width: w, height: h, pixels: bg } = background
   const { width: pw, height: ph, pixels: tile } = piece
-  if (w * h > 1_000_000 || pw * ph > 100_000 || pw < 9 || ph < 9 || top < 0 || top + ph > h) return undefined
+  if (w * h > MAX_BAXIA_IMAGE_PIXELS || pw * ph > MAX_BAXIA_PIECE_PIXELS || pw < 9 || ph < 9 || top < 0 || top + ph > h)
+    return undefined
   if (w - pw < MIN_X || bg.length !== w * h * 4 || tile.length !== pw * ph * 4) return undefined
 
   const light = new Float32Array(w * h)

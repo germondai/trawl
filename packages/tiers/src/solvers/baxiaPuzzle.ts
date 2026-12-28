@@ -7,7 +7,7 @@
 import type { Frame, Page } from "patchright"
 import { sleep } from "../utils/deadline"
 import { moveMouse } from "../utils/pointer"
-import { matchBaxiaPiece } from "./baxiaPuzzleImage"
+import { matchBaxiaPiece, MAX_BAXIA_IMAGE_PIXELS, MAX_BAXIA_PIECE_PIXELS } from "./baxiaPuzzleImage"
 import type { RgbaImage } from "./geetestImage"
 
 const BUTTON = "#puzzle-captcha-btn"
@@ -49,19 +49,35 @@ export async function findBaxiaPuzzle(page: Page): Promise<Frame | undefined> {
 export async function readBaxiaPuzzle(frame: Frame): Promise<Puzzle | undefined> {
   const read = await frame
     .evaluate(
-      async ([imageSelector, pieceSelector]) => {
+      async ([imageSelector, pieceSelector, imageLimit, pieceLimit]) => {
         const image = document.querySelector<HTMLImageElement>(imageSelector)
         const holder = document.querySelector<HTMLElement>(pieceSelector)
         const tile = holder?.querySelector("img")
         if (!image?.naturalWidth || !holder || !tile?.naturalWidth) return null
+        const fits = (width: number, height: number, limit: number) =>
+          Number.isSafeInteger(width) &&
+          Number.isSafeInteger(height) &&
+          width > 0 &&
+          height > 0 &&
+          width * height <= limit
+        if (
+          !fits(image.naturalWidth, image.naturalHeight, imageLimit) ||
+          !fits(tile.naturalWidth, tile.naturalHeight, imageLimit)
+        )
+          return null
         const frameBox = image.getBoundingClientRect()
         const pieceBox = holder.getBoundingClientRect()
         if (!frameBox.width || !pieceBox.width) return null
         const scale = frameBox.width / image.naturalWidth
+        const pieceWidth = Math.round(pieceBox.width / scale)
+        const pieceHeight = Math.round(pieceBox.height / scale)
+        if (!fits(pieceWidth, pieceHeight, pieceLimit)) return null
         const copy = async (source: HTMLImageElement, width: number, height: number) => {
+          if (!fits(source.naturalWidth, source.naturalHeight, imageLimit)) return null
           const video = new VideoFrame(source, { timestamp: 0 })
           try {
             const from = { width: video.displayWidth, height: video.displayHeight }
+            if (!fits(from.width, from.height, imageLimit)) return null
             const data = new Uint8ClampedArray(from.width * from.height * 4)
             const layout = [{ offset: 0, stride: from.width * 4 }]
             await video.copyTo(data, { format: "RGBA", layout })
@@ -78,6 +94,7 @@ export async function readBaxiaPuzzle(frame: Frame): Promise<Puzzle | undefined>
           }
         }
         const draw = (source: HTMLImageElement, width: number, height: number) => {
+          if (!fits(source.naturalWidth, source.naturalHeight, imageLimit)) return null
           const canvas = document.createElement("canvas")
           canvas.width = width
           canvas.height = height
@@ -89,11 +106,12 @@ export async function readBaxiaPuzzle(frame: Frame): Promise<Puzzle | undefined>
         const pixels = (source: HTMLImageElement, width: number, height: number) =>
           copy(source, width, height).catch(() => draw(source, width, height))
         const background = await pixels(image, image.naturalWidth, image.naturalHeight)
-        const piece = await pixels(tile, Math.round(pieceBox.width / scale), Math.round(pieceBox.height / scale))
-        if (!background || !piece) return null
+        if (!background) return null
+        const piece = await pixels(tile, pieceWidth, pieceHeight)
+        if (!piece) return null
         return { id: image.src, background, piece, top: Math.round((pieceBox.top - frameBox.top) / scale), scale }
       },
-      [IMAGE, PIECE] as const,
+      [IMAGE, PIECE, MAX_BAXIA_IMAGE_PIXELS, MAX_BAXIA_PIECE_PIXELS] as const,
     )
     .catch(() => null)
   return read ?? undefined

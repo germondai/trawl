@@ -231,12 +231,12 @@ describe("Baxia picture reading", () => {
   }
   const frame = { evaluate: async (fn: (arg: unknown) => unknown, arg: unknown) => fn(arg) } as unknown as Frame
 
-  const read = async (videoFrame: unknown) => {
+  const read = async (videoFrame: unknown, background = question, piece = holder, makeCanvas = () => canvas) => {
     const globals = globalThis as Record<string, unknown>
     const saved = { document: globals.document, VideoFrame: globals.VideoFrame }
     globals.document = {
-      querySelector: (selector: string) => (selector.startsWith("#") ? question : holder),
-      createElement: () => canvas,
+      querySelector: (selector: string) => (selector.startsWith("#") ? background : piece),
+      createElement: makeCanvas,
     }
     globals.VideoFrame = videoFrame
     try {
@@ -254,6 +254,92 @@ describe("Baxia picture reading", () => {
 
   test("falls back to the canvas without VideoFrame", async () => {
     expect((await read(undefined))?.background.pixels[0]).toBe(127)
+  })
+
+  test.each(["background", "source piece", "resized piece", "empty height"])(
+    "rejects an invalid %s before decoding or canvas allocation",
+    async (kind) => {
+      let videoReads = 0
+      let canvasReads = 0
+      class UnexpectedFrame {
+        constructor() {
+          videoReads++
+          throw new Error("Invalid image reached the decoder")
+        }
+      }
+      const large = { ...question, naturalWidth: 1_000_001, naturalHeight: 1 }
+      const source = kind === "source piece" ? large : tile
+      const piece = {
+        querySelector: () => source,
+        getBoundingClientRect:
+          kind === "resized piece"
+            ? () => ({ left: 0, top: TOP, width: 100_001, height: 1 })
+            : holder.getBoundingClientRect,
+      }
+      const background =
+        kind === "background" ? large : kind === "empty height" ? { ...question, naturalHeight: 0 } : question
+      expect(
+        await read(UnexpectedFrame, background, piece, () => {
+          canvasReads++
+          throw new Error("Invalid image reached the canvas")
+        }),
+      ).toBeUndefined()
+      expect(videoReads).toBe(0)
+      expect(canvasReads).toBe(0)
+    },
+  )
+
+  test("accepts a bounded source larger than the resized piece", async () => {
+    const source = image({ width: 512, height: 512, pixels: [] })
+    const puzzle = await read(ExactFrame, question, {
+      querySelector: () => source,
+      getBoundingClientRect: holder.getBoundingClientRect,
+    })
+    expect(puzzle?.piece.width).toBe(art.piece.width)
+    expect(puzzle?.piece.pixels.length).toBe(art.piece.width * art.piece.height * 4)
+  })
+
+  test("rejects a source that grows while another image is copied", async () => {
+    const source = image({ ...art.piece })
+    let tileDecodes = 0
+    class ChangingFrame extends ExactFrame {
+      constructor(input: typeof source) {
+        super(input)
+        if (input === source) tileDecodes++
+        const copy = this.copyTo
+        this.copyTo = async (data) => {
+          await copy(data)
+          source.naturalWidth = source.source.width = 1_000_001
+          source.naturalHeight = source.source.height = 1
+        }
+      }
+    }
+    expect(
+      await read(ChangingFrame, question, {
+        querySelector: () => source,
+        getBoundingClientRect: holder.getBoundingClientRect,
+      }),
+    ).toBeUndefined()
+    expect(tileDecodes).toBe(0)
+  })
+
+  test("rechecks source dimensions before the canvas fallback", async () => {
+    const background = image({ ...art.background })
+    let canvasReads = 0
+    class ChangedFrame {
+      constructor() {
+        background.naturalWidth = 1_000_001
+        background.naturalHeight = 1
+        throw new Error("Fixture decode failure")
+      }
+    }
+    expect(
+      await read(ChangedFrame, background, holder, () => {
+        canvasReads++
+        throw new Error("Invalid image reached the canvas")
+      }),
+    ).toBeUndefined()
+    expect(canvasReads).toBe(0)
   })
 })
 
