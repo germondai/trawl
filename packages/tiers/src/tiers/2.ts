@@ -380,7 +380,7 @@ async function runTier2Task(
     // responses, the network log or the MHTML archive.
     const icons = capture.favicons ? await capturePageFavicons(page, budget.remaining()) : undefined
 
-    const cookies: Cookie[] = toCookies(await activeContext.cookies())
+    const cookies: Cookie[] = toCookies(await activeContext.cookies(page.url()))
 
     const captured = await captureResponse(mainResponse.response)
 

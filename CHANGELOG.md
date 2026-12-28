@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Return only cookies applicable to the final page URL from Tier 2, keeping other sites' cookies out of native and FlareSolverr-compatible responses (#374).
 - Mark successful MCP tool outputs as untrusted external content and document client-side handling. Page content remains unchanged; the marker does not detect or block prompt injection (#370).
 
 ### Fixed
