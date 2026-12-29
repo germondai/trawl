@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Build the WAF evidence classifier with Go 1.27.5 and golang.org/x/net 0.64.0 for upstream security fixes.
 - Use htmlparser2 11 through linkedom to remove the obsolete domutils 3 dependency while preserving existing HTML extraction behavior.
 
 - Update node-forge to 1.6.0, Hono to 4.13.26 and the desktop zbus dependencies to 5.19.1 and 6.9.0 for upstream security fixes.
