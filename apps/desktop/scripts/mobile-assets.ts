@@ -56,6 +56,7 @@ const formatted = Bun.spawnSync(
     "x",
     "biome",
     "format",
+    "--json-formatter-enabled=true",
     "--write",
     ...["config.json", "catalog.json", "dns-providers.json"].map((name) => fileURLToPath(new URL(name, folder))),
   ],

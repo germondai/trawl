@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Enable JSON formatting explicitly when generating Android runtime assets so the build works with the shared formatter configuration.
 - Release HTTP response bodies after the Anubis helper checks their status, including unsuccessful responses (#360).
 - Check image dimensions before decoding and copying Baxia picture data (#369).
 - Move the pointer along a human path in the Baxia NC solver. It relied on Camoufox's `humanize`, which is no longer enabled, so every drag jumped.
