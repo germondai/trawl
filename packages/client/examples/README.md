@@ -1,14 +1,14 @@
 # TRAWL client examples
 
-The client package has not been published yet. Build it from the repository root:
+These examples use the local SDK build. Build it from the repository root:
 
 ```sh
 bun install --frozen-lockfile
 bun --cwd packages/client build
 ```
 
-The native `/read` and `/extract` endpoints require the new server implementation
-currently under Unreleased. Existing releases without them return 404.
+The native `/read` and `/extract` endpoints are available in TRAWL 1.10.0 or newer.
+Older servers without them return 404.
 
 ## Runnable demos
 

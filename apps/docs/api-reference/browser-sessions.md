@@ -135,7 +135,7 @@ against those challenges.
 
 ### Hover and mouse
 
-These endpoints require the unreleased server changes.
+These endpoints require TRAWL 2.1.0 or newer.
 
 `POST /sessions/:id/hover` scrolls the element matched by `selector` or `text` into view and moves
 the mouse onto it, resting off-centre inside it. `POST /sessions/:id/mouse` moves the mouse to the
