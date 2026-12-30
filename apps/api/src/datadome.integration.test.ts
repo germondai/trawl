@@ -116,6 +116,7 @@ describe.skipIf(process.env.TRAWL_DATADOME_TESTS !== "1")("DataDome browser inte
           imperva: unexpected,
           akamai: unexpected,
           ddosGuard: unexpected,
+          kasada: unexpected,
           awsWaf: unexpected,
           dataDome: (p, ms, url, initialCookies, signal) =>
             waitForDataDomeResolution(p, ms, url, { initialCookies, signal }),

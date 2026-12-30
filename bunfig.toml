@@ -1,0 +1,11 @@
+[fmt]
+printWidth = 120
+tabWidth = 2
+useTabs = false
+semi = false
+trailingComma = "all"
+sortImports = false
+ignorePatterns = ["**/*.vue", "**/*.md", "**/*.mdx", "**/*.yml", "**/*.yaml", "**/*.toml", "**/.data/**", "**/cache/**", "**/coverage/**"]
+
+[lint]
+ignorePatterns = ["**/.data/**", "**/cache/**", "**/coverage/**"]

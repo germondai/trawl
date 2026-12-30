@@ -276,13 +276,11 @@ export async function runCli(args: string[], io: CliIO): Promise<number> {
         try {
           if ((await client.health({ signal: io.signal })).status === "ok") ready++
         } catch (error) {
-          if (
-            !(
-              error instanceof TrawlError &&
-              error.status === 503 &&
-              (error.data as { status?: string } | undefined)?.status === "starting"
-            )
-          )
+          if (!(
+            error instanceof TrawlError &&
+            error.status === 503 &&
+            (error.data as { status?: string } | undefined)?.status === "starting"
+          ))
             throw error
         }
         samples.push(performance.now() - start)

@@ -1,5 +1,5 @@
 FROM node:26.14.0-alpine AS builder
-COPY --from=oven/bun:1.4.5-alpine /usr/local/bin/bun /usr/local/bin/bun
+COPY --from=oven/bun:1.5.0-alpine /usr/local/bin/bun /usr/local/bin/bun
 
 WORKDIR /app
 

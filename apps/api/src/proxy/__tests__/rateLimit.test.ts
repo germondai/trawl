@@ -14,6 +14,7 @@ const dir = mkdtempSync(join(tmpdir(), "trawl-429-test-"))
 const originalBody = "Please retry later."
 const solvedHtml = `<html><body>${"Search result. ".repeat(20)}</body></html>`
 const videoBody = Buffer.from([0, 255, 1, 2])
+const kasadaPage = `<!DOCTYPE html><html><head></head><body><script>window.KPSDK={};KPSDK.start=Date.now();</script><script src="/0c7b1f2e-5a4d-4e8b-9c3a-1f2e3d4c5b6a/7d8e9f0a-1b2c-4d3e-8f4a-5b6c7d8e9f0a/ips.js?KP_UIDz=0aB"></script></body></html>`
 beforeAll(async () => {
   await captures?.ready
 })
@@ -21,6 +22,8 @@ const origin = Bun.serve({
   port: 0,
   fetch(req) {
     const path = new URL(req.url).pathname
+    if (path === "/kasada")
+      return new Response(kasadaPage, { status: 429, headers: { "content-type": "text/html; charset=utf-8" } })
     const status = path === "/ok" ? 200 : path.startsWith("/status/") ? Number(path.split("/")[2]) : 429
     const video = path === "/video" || path === "/video-delayed"
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -166,6 +169,12 @@ describe("opt-in HTTP 429 escalation", () => {
     expect(responses[0]?.headers).toContain("retry-after: 60")
     expect(responses[0]?.body.toString()).toBe(originalBody)
     expect(acquired).toEqual([])
+  })
+  test("escalates a Kasada challenge page without the flag", async () => {
+    const { responses, acquired } = await scenario(undefined, "success", ["kasada"])
+    expect(acquired).toEqual(["acquire"])
+    expect(responses[0]?.status).toBe(200)
+    expect(responses[0]?.body.toString()).toBe(solvedHtml)
   })
   test("escalates 429 when enabled without marking the whole host as challenged", async () => {
     const { responses, acquired } = await scenario(true, "success", ["limited", "ok"])

@@ -15,6 +15,12 @@ interface Snapshot {
   at: string
   reason?: string
 }
+interface HistoryCapture {
+  observe: Observe | undefined
+  dispose(): void
+  commit(requestId: string, requestAt: string, result: ScrapeResult): void
+  failed(requestId: string, requestAt: string, evidence?: BlockedEvidence): void
+}
 let capturesInFlight = 0
 
 function fitsScreenshot(bytes: Uint8Array, limits: Readonly<HistoryScreenshotLimits>): boolean {
@@ -82,7 +88,7 @@ export function createHistoryCapture(
     operation: "scrape",
     parameters: request as unknown as Record<string, unknown>,
   },
-) {
+): HistoryCapture {
   let requestCapture = captureRequestInput(store, requestContext)
   let releaseInput = requestCapture.request
     ? store.reserveRequestInput(Buffer.byteLength(requestCapture.request))

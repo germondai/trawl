@@ -45,7 +45,8 @@ export function validateEnvironment(input: unknown): Environment {
     const setting = settingByName.get(name)
     if (!setting) throw new Error(`Unknown setting: ${name}`)
     if (!["string", "number", "boolean"].includes(typeof raw)) throw new Error(`${name} must be a scalar value`)
-    const value = String(raw).trim()
+    let value = String(raw).trim()
+    if (name === "STT_FORMAT") value = value.replace(/^\.(wav|flac)$/, "$1")
     if (value === "") {
       if (setting.default !== "" && (setting.kind !== "string" || name === "HOST"))
         throw new Error(`${name} cannot be empty`)

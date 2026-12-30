@@ -218,7 +218,11 @@ not replace browser CAPTCHA solving or guarantee higher success. The addon adds
 native memory and worker threads. Select it for workloads that benefit from it.
 
 Proxy routing, TLS verification, request deadlines and encoded response bytes
-are preserved. With node-wreq 3.2.2, cancelling a response also interrupts its pending
+are preserved. Unlike Bun's default fetch, `wreq` can route SOCKS5 proxies in Tier 1;
+plain Bun fetch supports HTTP(S) proxies only. With an explicit SOCKS5 proxy, plain Bun
+skips Tier 1 unless the API public egress tunnel (for example MCP's public-only egress)
+translates the upstream SOCKS5 proxy to a local HTTP proxy; it never falls back direct.
+With node-wreq 3.2.2, cancelling a response also interrupts its pending
 native body read and releases the connection. A rejected clearance replay
 keeps its shorter HTTP deadline before browser fallback.
 
@@ -898,12 +902,23 @@ speech recognition, and the GeeTest solver uses it during image processing.
 | `STT_URL`     | -           | Optional Whisper/OpenAI-compatible transcription endpoint    |
 | `STT_API_KEY` | -           | Optional bearer token sent only to `STT_URL`                 |
 | `STT_MODEL`   | `whisper-1` | Model name sent to `STT_URL`                                 |
+| `STT_FORMAT`  | -           | Convert audio for `STT_URL` to `wav` or `flac`; empty keeps the original audio |
 | `FFMPEG_PATH` | `ffmpeg`    | Executable name or absolute path used by the CAPTCHA solvers |
 
 Without `STT_URL`, reCAPTCHA audio uses Google's public speech-recognition endpoint. When `STT_URL`
 is configured, TRAWL sends a multipart transcription request with the `STT_MODEL` name and adds
 `Authorization: Bearer <STT_API_KEY>` when a key is present. Servers that expose several
 recognisers choose one by that name, so set it when the default is not the one you want.
+
+Set `STT_FORMAT=wav` for endpoints that require WAV, such as parakeet.cpp. `flac` is also
+supported, and `.wav` and `.flac` are accepted aliases. Conversion uses `FFMPEG_PATH` and
+produces mono 16 kHz audio, with signed 16-bit PCM for WAV. The multipart file has the
+matching extension and MIME type. This option applies only to `STT_URL`; leaving it empty
+preserves the original bytes and filename.
+
+Conversion accepts up to 2 MiB of input and 4 MiB of output, with a 15-second deadline
+or the caller's earlier cancellation. A failed conversion sends no transcription request.
+Temporary files are removed after the process exits. Restart TRAWL after changing the setting.
 
 ### AWS WAF CAPTCHA audio
 
@@ -998,7 +1013,7 @@ Screenshots of the challenge leave the host only when these variables are set. T
 
 ### `PROXY_URL`
 
-For `/scrape`, these environment-level proxies are escalation pools: direct Tier 1 and cached Tier 2 may complete before they are used. For sessionless `/v1` GET and POST requests, the datacenter pool is also the default route when the request omits `proxy` or sends `{}`. An explicit request proxy takes precedence. If the selected proxy fails or the pool has no available endpoint, the request fails without connecting directly. Named sessions still use their session's routing settings.
+For `/scrape`, these environment-level proxies are escalation pools: direct Tier 1 and cached Tier 2 may complete before they are used. A cached proxy-bound session can replay clearance over HTTP Tier 1 through its resolved proxy when the transport supports it (HTTP(S); SOCKS5 with `TIER1_TRANSPORT=wreq` or the public egress tunnel; plain Bun fetch skips SOCKS5 Tier 1). For sessionless `/v1` GET and POST requests, the datacenter pool is also the default route when the request omits `proxy` or sends `{}`. An explicit request proxy takes precedence. If the selected proxy fails or the pool has no available endpoint, the request fails without connecting directly. Named sessions still use their session's routing settings.
 
 **Default:** _(empty - no proxy)_
 
@@ -1089,7 +1104,8 @@ The supplied Compose files pass the proxy pool sources and selection policy into
 | `random`             | Randomly chooses a healthy endpoint whenever a request enters Tier 3 or Tier 4.                                                                                                     |
 
 Selection happens only when a request actually reaches a proxy-backed tier. A request completed by
-Tier 1 or cached Tier 2 does not advance the pool; use `SCRAPE_MIN_TIER=3` when every scrape must
+direct Tier 1 or cached Tier 2 does not advance the pool; a Tier 1 replay of a cached proxy-bound
+session keeps that entry's resolved proxy. Use `SCRAPE_MIN_TIER=3` when every scrape must
 enter proxy selection. The setting rotates configured endpoints, not the exit IP behind a single
 provider-managed rotating gateway. Rotation state is local to each TRAWL process and is not
 coordinated across replicas.
@@ -1098,6 +1114,27 @@ The selected proxy stays fixed for the whole tier attempt, including a headful r
 comes back `"blocked"`, the endpoint enters a 5-minute cooldown and that request retries once with
 the next available proxy before falling through (Tier 3 → Tier 4, or Tier 4 failing outright). The
 two-attempt limit prevents a large list from exhausting the request's `maxTimeout`.
+
+### `RESIDENTIAL_PROXY_RECONNECTS`
+
+**Default:** `0`
+
+Some residential providers expose a single rotating gateway that can assign a different exit IP
+to a new connection. `RESIDENTIAL_PROXY_RECONNECTS` allows up to that many additional GET/HEAD
+attempts through endpoints selected from the residential pool before the existing cooldown and
+failover logic runs. This allowance belongs to the whole request and is not reset when another
+endpoint is selected. Extra attempts do not count toward the two-endpoint pool limit, and all
+attempts share the original `maxTimeout`.
+
+This setting adds no reconnects for POST or other methods, caller-supplied proxies, or datacenter
+fallbacks. Each retry opens a fresh browser context. Whether the provider assigns a different
+exit IP depends on its rotation policy and credentials; TRAWL does not verify a change of exit IP.
+Leave the setting at `0` for sticky sessions.
+
+```ini
+RESIDENTIAL_PROXY_URL=http://user:pass@rotating-gateway.example.com:8080
+RESIDENTIAL_PROXY_RECONNECTS=3
+```
 
 ### Per-request override
 
@@ -1111,8 +1148,11 @@ FlareSolverr also accepts a proxy object with a `url` and optional credentials. 
 
 Sessionless requests through an explicit proxy can reuse a cached browser session for the same
 destination and proxy identity, including credentials. Proxied sessions are stored separately from
-direct sessions. If the proxy rotates its exit IP and the site rejects the cached clearance, TRAWL
-invalidates that entry and continues with a fresh solve through the requested proxy.
+direct sessions. Cached clearance can also replay over HTTP Tier 1 through that same proxy route
+when the transport supports it: HTTP(S) always, SOCKS5 with `TIER1_TRANSPORT=wreq` or the API public
+egress tunnel. Plain Bun fetch without that tunnel skips Tier 1 for SOCKS5, and direct requests
+never replay proxy-bound cookies. If the proxy rotates its exit IP and the site rejects the cached
+clearance, TRAWL invalidates that entry and continues with a fresh solve through the requested proxy.
 
 ### Test an endpoint
 

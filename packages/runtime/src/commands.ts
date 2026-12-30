@@ -5,7 +5,7 @@ import { manage } from "./management"
 import { runtimePaths } from "./paths"
 import { manageService } from "./services"
 
-const help = `TRAWL native server (unreleased)
+const help = `TRAWL native server
 
 Usage: trawl-server [serve] [--home <directory>] [server options]
        trawl-server setup [--home <directory>]

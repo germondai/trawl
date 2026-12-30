@@ -35,14 +35,7 @@ export interface ExecutionStage {
   reason?: string
 }
 export type FailureCause =
-  | "browser"
-  | "timeout"
-  | "network"
-  | "http"
-  | "security-block"
-  | "suspected-security-block"
-  | "capacity"
-  | "internal"
+  "browser" | "timeout" | "network" | "http" | "security-block" | "suspected-security-block" | "capacity" | "internal"
 export interface SessionActivity {
   id: string
   at: string

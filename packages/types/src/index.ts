@@ -14,7 +14,7 @@ export interface SessionData {
   savedAt: number
   // Opaque identity of the configured proxy that established this session.
   proxyId?: string
-  // Origin verified by a direct browser request. Absent on legacy/proxied sessions.
+  // Origin verified by a browser request, bound to proxyId when proxied. Absent on legacy/unverified entries.
   httpOrigin?: string
   // Same-URL document proof for HTTP replay without a recognized clearance cookie.
   httpReplay?: { url: string; contentHash: string }
@@ -55,9 +55,9 @@ export interface BrowserHandle {
   // Identifies this specific checkout. Pass it back to release() so a request that
   // outlived its checkout can't free a browser the pool has since reclaimed.
   lease: number
-  // biome-ignore lint/suspicious/noExplicitAny: see comment above
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- see comment above
   context: any
-  // biome-ignore lint/suspicious/noExplicitAny: see comment above
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- see comment above
   browser: any
   fingerprint: BrowserFingerprint
   retainBrowser?: () => () => void
@@ -80,6 +80,8 @@ export interface FlareSolverrScrapeRequest {
   returnScreenshot?: boolean
   // TRAWL extension: defaults to false; access challenges are always resolved.
   solveEmbeddedCaptchas?: boolean
+  // TRAWL extension: let request.post reuse browser-verified clearance over HTTP Tier 1.
+  httpReplay?: boolean
   url: string
   maxTimeout?: number
   postData?: string

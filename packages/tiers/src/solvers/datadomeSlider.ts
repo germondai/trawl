@@ -8,6 +8,7 @@
 
 import type { Frame, Page } from "patchright"
 import { sleep } from "../utils/deadline"
+import { humanPath, type Point } from "../utils/pointer"
 import { accepted, findFrame, hasWallFrame, isRestricted, present, settledAfterAccept } from "./datadomeWidget"
 
 export const SLIDER_HANDLE = "#captcha__element div.slider"
@@ -44,68 +45,10 @@ export const HUMAN_SLIDER_PACE: SliderPace = {
   snapBack: 1500,
 }
 
-export interface Point {
-  x: number
-  y: number
-}
-
-export interface Step extends Point {
-  // Pause after moving to this point, in milliseconds.
-  dt: number
-}
-
 type Random = () => number
 
 function between([min, max]: [number, number], random: Random): number {
   return min + random() * Math.max(0, max - min)
-}
-
-// Minimum-jerk profile: starts and ends at rest, fastest in the middle, like a reaching hand.
-function minimumJerk(t: number): number {
-  return 10 * t ** 3 - 15 * t ** 4 + 6 * t ** 5
-}
-
-// A path from `from` to `to` over about `durationMs`. The pointer overshoots a little and
-// corrects, wobbles off the straight line, and its samples are unevenly spaced. The wobble is
-// scaled to zero at both ends so the path starts at `from` and finishes exactly on `to`.
-export function humanPath(
-  from: Point,
-  to: Point,
-  durationMs: number,
-  random: Random = Math.random,
-  { overshoot = true, wobble = 3 }: { overshoot?: boolean; wobble?: number } = {},
-): Step[] {
-  const dx = to.x - from.x
-  const dy = to.y - from.y
-  const length = Math.hypot(dx, dy)
-  if (length < 1) return [{ ...to, dt: 0 }]
-
-  const count = Math.max(12, Math.round((durationMs / 16) * (0.6 + random() * 0.6)))
-  // Unevenly spaced timestamps, sorted, so the speed profile is not perfectly smooth.
-  const times = Array.from({ length: count }, () => random()).sort((a, b) => a - b)
-  const phases = [random() * Math.PI * 2, random() * Math.PI * 2]
-  const over = overshoot && length > 40 ? 3 + random() * 5 : 0
-  const settleAt = over > 0 ? 0.88 : 1
-
-  const steps: Step[] = []
-  let previous = 0
-  times.forEach((t, i) => {
-    const last = i === count - 1
-    const u = last ? 1 : t
-    // Phase one runs past the target, phase two eases back onto it.
-    const along =
-      u <= settleAt
-        ? (length + over) * minimumJerk(u / settleAt)
-        : length + over * (1 - minimumJerk((u - settleAt) / (1 - settleAt)))
-    const progress = Math.min(1, along / length)
-    const fade = Math.sin(Math.PI * Math.min(1, progress))
-    const noise = wobble * fade * (Math.sin(u * 7 + phases[0]) * 0.6 + Math.sin(u * 17 + phases[1]) * 0.4)
-    const x = from.x + (dx / length) * along + (-dy / length) * noise
-    const y = from.y + (dy / length) * along + (dx / length) * noise
-    steps.push({ x: last ? to.x : x, y: last ? to.y : y, dt: Math.max(0, (u - previous) * durationMs) })
-    previous = u
-  })
-  return steps
 }
 
 async function puzzleVisible(frame: Frame): Promise<boolean> {

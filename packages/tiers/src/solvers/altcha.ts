@@ -49,8 +49,7 @@ export async function solveAltcha(page: Page, timeoutMs = 30_000, signal?: Abort
     const invokedApi = await page
       .evaluate(() => {
         const widget = document.querySelector("altcha-widget") as
-          | (HTMLElement & { verify?: () => Promise<unknown> })
-          | null
+          (HTMLElement & { verify?: () => Promise<unknown> }) | null
         if (typeof widget?.verify !== "function") return false
         void widget.verify().catch(() => {})
         return true

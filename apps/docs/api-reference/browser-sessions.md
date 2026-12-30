@@ -104,7 +104,81 @@ selector must match a single element. It returns `{ "status": "ok" }`.
 returns `{ "attempted": [...], "solved": [...] }`. Detection normally starts from markers in the
 page HTML. A widget injected after a click may not be there yet, so `awaitTypes` names the types to
 wait for (up to 15 seconds each) regardless of the HTML: `turnstile`, `recaptcha`, `hcaptcha`,
-`geetest`, `altcha`, `friendly-captcha`, `cap`, `shumei`, `baxia-nc`.
+`geetest`, `altcha`, `friendly-captcha`, `cap`, `shumei`, `baxia-nc`, `captchafox`, `tcaptcha`, `funcaptcha`.
+
+Local CaptchaFox handling requires one unambiguous widget. Pages with multiple widgets
+are left unsolved. A response field records client state; this method does not check
+whether the target server accepts it.
+
+TCaptcha handling uses the request's remaining time and cancellation signal. Audio is read
+incrementally in the widget's document and rejected above 2,000,000 decoded bytes. Browser
+access rules, including CORS and CSP, can prevent that read; it does not fall back to a
+server-side download. Configured external profiles retain their own readiness checks, so a
+local pass does not suppress another widget's profile.
+
+Ordered-character graphic challenges and the demo's audio screen remain unsupported. The
+popup path has not been verified end to end. A client-side pass signal does not establish
+that the target server accepted it.
+
+FunCaptcha support is experimental and requires both `VISION_URL` and `VISION_MODEL`.
+Without them, an explicitly awaited FunCaptcha request returns no attempts without scrolling
+or probing the page. Local handling requires one unambiguous visible provider frame.
+Completion messages must come from that frame; another widget's result, a session token
+or navigation alone does not count as success.
+
+A completion can be retained between detection and handling while the same document remains
+loaded and its original frame remains the visible widget. Replacing, hiding or reloading that
+frame discards the completion. If navigation destroys an unread result, the adapter reports no confirmed success.
+Nested-frame message delivery and provider acceptance remain unverified. The original PR
+reported two unsuccessful live demo runs; local fixture tests do not establish effectiveness
+against those challenges.
+
+### Hover and mouse
+
+These endpoints require TRAWL 2.1.0 or newer.
+
+`POST /sessions/:id/hover` scrolls the element matched by `selector` or `text` into view and moves
+the mouse onto it, resting off-centre inside it. `POST /sessions/:id/mouse` moves the mouse to the
+viewport point `x`, `y`. Neither clicks. Both return `{ "status": "ok", "x": ..., "y": ... }` with
+the resting point in viewport pixels, accept the same optional `maxTimeout` and also take `frame`
+and `steps`.
+
+```sh
+curl -X POST http://localhost:8191/sessions/web/mouse   -H 'Content-Type: application/json'   -d '{"x":500,"y":300}'
+
+curl -X POST http://localhost:8191/sessions/web/hover   -H 'Content-Type: application/json'   -d '{"selector":"#checkbox","frame":"iframe[src*=\"frame=checkbox\"]"}'
+```
+
+`frame` reaches into iframes. It is a CSS selector for the iframe element, or a list of them from
+the outermost frame to the innermost for nested iframes. Hover then resolves `selector` or `text`
+inside that frame. For mouse, `x` and `y` become relative to the innermost frame's content edge,
+inside any border or padding, and count the frame's own pixels. That is how the framed document's
+own `clientX` and `clientY` count, also when a CSS transform scales the frame, and the point must
+fall inside the frame's content. A hover `selector` or `text` that matches more than one element,
+or a frame selector that matches more than one iframe, returns 422, so make it specific.
+
+The pointer does not jump to the target. It follows a curved path that starts and ends at rest,
+overshoots slightly before settling and reports at a steady but slightly irregular rate, so the page
+sees a stream of trusted `mousemove`/`pointermove` events, plus `mouseover`/`mouseenter` and their
+counterparts as the path crosses elements. A longer distance takes longer, and a movement never uses
+more than half of the remaining `maxTimeout`; when the browser is slow to take the moves, the path is
+cut short and finishes on the target. `steps` (1-500) sets how many points the path has; by default
+there is about one per frame. Hover waits for its element, and mouse for its frame, until shortly
+before `maxTimeout` runs out. A target that does not show up by then returns 422 and leaves the
+session usable. A frame whose content dimensions cannot be measured also returns 422;
+its border box is not used as a substitute for its content. Hover measures DOM clipping
+regions and containing frames, then confirms that the target receives the pointer.
+An obscured target returns 422. Mouse destinations are rounded to the nearest reachable
+whole viewport pixel, which can slightly change coordinates inside a scaled iframe.
+
+Each path starts where the previous click, type, hover or mouse call left the pointer when that
+position is known. A click that moves or replaces its own target clears the recorded position.
+A pointer the page has not seen yet enters from a random point a short distance from the target. The hCaptcha
+solver moves the mouse the same way and keeps track of the pointer, so a warm-up with hover and
+mouse runs straight into its approach to the checkbox. A scrape solves embedded CAPTCHAs as soon as
+the page loads, so load the page with `"solveEmbeddedCaptchas": false`, warm up, then call
+`solveCaptchas`. Other solvers and scrapes do not track the pointer, and after one the next path
+starts as if the pointer were unseen.
 
 ## FlareSolverr compatibility
 

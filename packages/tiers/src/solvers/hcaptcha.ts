@@ -1,4 +1,5 @@
 import { sleep } from "../utils/deadline"
+import { moveMouse, notePointer, wander } from "../utils/pointer"
 // hCaptcha solver - checkbox auto-pass, vision model, then audio STT fallback.
 //
 // Flow:
@@ -16,7 +17,9 @@ import { sleep } from "../utils/deadline"
 import type { FrameLocator, Locator, Page } from "patchright"
 import {
   type CanvasSample,
+  type CanvasSummary,
   type ClientRect,
+  canvasChange,
   grabPoints,
   locatePieces,
   MAX_HCAPTCHA_PIXELS,
@@ -137,6 +140,9 @@ const CHECKBOX_AIM_Y = 0.25
 // Press timing inside the challenge, and the pause between consecutive actions.
 const PRESS_HOLD_MS: [number, number] = [40, 100]
 const BETWEEN_ACTIONS_MS: [number, number] = [60, 140]
+// Longest single reach of the pointer, and how long it looks a puzzle over before answering.
+const REACH_MAX_MS = 1200
+const LOOK_OVER_MS: [number, number] = [700, 1600]
 
 // A point within `radius` px of `point`, so repeated presses do not hit the same pixel.
 function nudge(point: { x: number; y: number }, radius = 2) {
@@ -145,18 +151,20 @@ function nudge(point: { x: number; y: number }, radius = 2) {
   return { x: point.x + Math.cos(angle) * offset, y: point.y + Math.sin(angle) * offset }
 }
 
-// Moves to a point (Camoufox humanizes the path), settles briefly, then presses for a
-// human-length hold.
+// Glides from wherever the pointer is to a point near (x, y) within `reachMs`, settles briefly,
+// then presses for a human-length hold. Camoufox does not animate moves itself, so the path is
+// drawn here.
 async function humanClick(
   page: Page,
   x: number,
   y: number,
   signal: AbortSignal,
+  reachMs = REACH_MAX_MS,
   hold = PRESS_HOLD_MS,
   pause = jitter(30, 120),
 ): Promise<void> {
   const target = nudge({ x, y })
-  await page.mouse.move(target.x, target.y)
+  await moveMouse(page, target, { signal, maxMs: reachMs })
   await sleep(pause, signal)
   await page.mouse.down()
   try {
@@ -166,32 +174,83 @@ async function humanClick(
   }
 }
 
-// Grabs at `from`, holds, carries the piece to `to` and lets go there.
+// Reaches the piece at `from`, grabs it, holds, carries it to `to` along a hand's path and
+// lets go there. Each of the two movements takes at most `reachMs`.
 async function humanDrag(
   page: Page,
   from: { x: number; y: number },
   to: { x: number; y: number },
   signal: AbortSignal,
+  reachMs = REACH_MAX_MS,
 ): Promise<void> {
-  await page.mouse.move(from.x, from.y)
+  await moveMouse(page, from, { signal, maxMs: reachMs })
   await sleep(jitter(30, 120), signal)
   await page.mouse.down()
   try {
     await sleep(jitter(PRESS_HOLD_MS[0], PRESS_HOLD_MS[1]), signal)
-    await page.mouse.move(to.x, to.y, { steps: 14 + Math.floor(Math.random() * 5) })
+    await moveMouse(page, to, { signal, maxMs: reachMs })
   } finally {
     await page.mouse.up()
   }
+}
+
+// Presses a control the way the puzzle is answered: a glide onto it, then a held press. Falls
+// back to Playwright's own click, which jumps, when the control cannot be measured.
+async function pressControl(
+  page: Page,
+  control: Locator,
+  signal: AbortSignal,
+  timeoutMs: number,
+  force = false,
+): Promise<boolean> {
+  // One deadline for the whole press: each step gets only what the ones before it left.
+  const until = Date.now() + Math.max(1, timeoutMs)
+  const left = () => Math.max(1, until - Date.now())
+  // A forced press used to happen at once; do not hold it up waiting for the control to show.
+  const shown = await attempt(() =>
+    control.scrollIntoViewIfNeeded({ timeout: force ? Math.min(left(), 1000) : left() }).then(() => true),
+  )
+  const box = shown ? await attempt(() => control.boundingBox({ timeout: left() })) : undefined
+  if (box && box.width > 0 && box.height > 0) {
+    await humanClick(
+      page,
+      box.x + box.width / 2 + centered() * box.width * 0.2,
+      box.y + box.height / 2 + centered() * box.height * 0.2,
+      signal,
+      Math.min(REACH_MAX_MS, left() / 2),
+    )
+    return true
+  }
+  // A control that never showed would fail Playwright's click after the same wait.
+  if (!shown && !force) return false
+  notePointer(page, undefined)
+  return (await attempt(() => control.click({ timeout: left(), force }).then(() => true))) ?? false
 }
 
 async function clickCheckbox(page: Page, widget: FrameLocator, deadline: number, signal: AbortSignal): Promise<void> {
   const checkbox = widget.locator("#checkbox")
   const sinceLoad = await attempt(() => page.evaluate(() => performance.now()))
   const settle = Math.max(0, CHECKBOX_SETTLE_MS - (typeof sinceLoad === "number" ? sinceLoad : CHECKBOX_SETTLE_MS))
-  // Never let the pause eat more than a quarter of what is left for the whole solve.
-  await sleep(Math.min(settle + jitter(600, 1400), Math.max(0, (deadline - Date.now()) / 4)), signal)
   await checkbox.scrollIntoViewIfNeeded({ timeout: Math.max(1, Math.min(5000, deadline - Date.now())) })
-  const box = await attempt(() => checkbox.boundingBox({ timeout: Math.max(1, Math.min(5000, deadline - Date.now())) }))
+  const measure = () =>
+    attempt(() => checkbox.boundingBox({ timeout: Math.max(1, Math.min(5000, deadline - Date.now())) }))
+  // Never let the pause and the reach onto the box eat more than a quarter of what is left for
+  // the whole solve. The hand drifts around the widget meanwhile, rather than resting and then
+  // jumping onto the box.
+  const share = Math.max(0, (deadline - Date.now()) / 4)
+  const reachMs = Math.min(REACH_MAX_MS, share / 3)
+  const pause = Math.min(settle + jitter(600, 1400), share - reachMs)
+  const near = await measure()
+  if (near && near.width > 0 && near.height > 0)
+    await wander(
+      page,
+      { x: near.x - 220, y: near.y - 160, width: near.width + 440, height: near.height + 320 },
+      pause,
+      signal,
+    )
+  else await sleep(pause, signal)
+  // Measured again: the page can move while the hand drifts.
+  const box = await measure()
   if (box && box.width > 0 && box.height > 0) {
     const r = Math.random()
     await humanClick(
@@ -199,21 +258,34 @@ async function clickCheckbox(page: Page, widget: FrameLocator, deadline: number,
       box.x + box.width / 2 + centered() * box.width * CHECKBOX_AIM_X,
       box.y + box.height / 2 + centered() * box.height * CHECKBOX_AIM_Y,
       signal,
+      reachMs,
       [60, 120],
       40 + 220 * r * r,
     )
     return
   }
+  notePointer(page, undefined)
   await checkbox.click({ timeout: Math.max(1, Math.min(5000, deadline - Date.now())), force: true })
 }
 
 // Each submitted page counts, so a two-page challenge followed by a retry is four screens.
 const MAX_VISION_SCREENS = 8
-// Leave room for the screenshot, one model call and the submit before starting a screen.
+// Kept back from the model call for the paced answer: looking the puzzle over, gliding to each
+// point, the submit and a first look at the outcome.
+const ANSWER_RESERVE_MS = 6000
+// The answer's pace shrinks with the time left, so a short solve can hold back less.
+const answerReserve = (leftMs: number) => Math.min(ANSWER_RESERVE_MS, Math.max(3000, leftMs / 2))
+// Leave room for the screenshot, one model call and the answer before starting a screen.
 const MIN_VISION_SCREEN_MS = 8000
 const VISION_CALL_MAX_MS = 45_000
 // How long a freshly shown puzzle may take to render before it is replaced.
 const PUZZLE_READY_MS = 6000
+// Some canvas puzzles keep sprites fading in and out, so they never stop changing entirely.
+const SETTLED_CHANGE = 0.12
+const NEW_IMAGE_CHANGE = 0.2
+const MOVING_PUZZLE_MS = 2000
+// An animated puzzle is sent as three frames this far apart, so items faded out in one show in another.
+const ANIMATION_FRAME_MS = 900
 const PROMPT_TEXT = ".prompt-text, .challenge-prompt"
 const SUBMIT_BUTTON = ".button-submit"
 const REFRESH_CHALLENGE = ".refresh.button"
@@ -226,6 +298,7 @@ Hints for common puzzles:
 - "piece in the missing spot" or "complete the image": drag the loose piece onto the hole of the same shape.
 - "drag the correct item into the empty space": several candidate items are offered but only ONE fits the pattern. Return exactly one move, from that item to the empty space; never move the others.
 - "shape/object that is different": click the centre of the single odd one out.
+- "find/select the item related to/used in ...": cartoon stickers of everyday objects with faces, arms and legs sit on a photo, and some fade in and out. Identify each sticker carefully before choosing: a grey or silver body with a round ring or loop on top is a whistle (sports); a white oval head with strings and a handle is a racket (sports). Click the centre of the one sticker that matches the instruction.
 Reply with ONLY one JSON object, no prose, in one of these shapes:
 {"type":"click","points":[{"x":0,"y":0}]} - click exactly the spots the instruction asks for, one point per required click
 {"type":"drag","moves":[{"from":{"x":0,"y":0},"to":{"x":0,"y":0}}]} - drag each movable piece from its center to where its center belongs
@@ -314,20 +387,23 @@ async function readCanvasSample(
 }
 
 // Waits until the puzzle has rendered and stopped changing: a grid when every tile has its
-// image, a canvas when it is not blank and its content is unchanged for half a second.
-// Returns false when it never got there; a canvas that cannot be read gets the plain pause.
+// image, a canvas when it is not blank and barely changes for half a second. "animated" is a
+// canvas whose parts keep changing. A canvas that cannot be read gets the plain pause.
 async function waitForPuzzle(
   page: Page,
   challenge: FrameLocator,
   deadline: number,
   signal: AbortSignal,
-): Promise<boolean> {
+): Promise<"still" | "animated" | "blank"> {
   const until = Math.min(deadline, Date.now() + PUZZLE_READY_MS)
   const grid = ((await attempt(() => challenge.locator(".task-image").count())) ?? 0) > 1
-  let last: string | number | undefined
+  let last: string | CanvasSummary | undefined
   let since = 0
+  let shown: number | undefined
+  let moved = false
+  const counts = { visibleSamples: 0, blankSamples: 0, unavailableSamples: 0 }
   while (Date.now() < until && !signal.aborted) {
-    let current: string | number | undefined
+    let current: string | CanvasSummary | undefined
     if (grid) {
       current = await attempt(() =>
         challenge.locator(".task-image .image").evaluateAll(
@@ -369,24 +445,46 @@ async function waitForPuzzle(
     } else {
       const sample = await readCanvasSample(page, challenge, 8, until)
       if (!sample) {
+        counts.unavailableSamples++
         if (last === undefined && since === 0) {
+          console.log("[hcaptcha] canvas pixels unavailable, using screenshot fallback")
           await sleep(1200, signal)
-          return true
+          return "still"
         }
       } else {
         const summary = summarizeCanvas(sample)
-        current = summary.blank ? undefined : summary.signature
+        if (summary.blank) counts.blankSamples++
+        else counts.visibleSamples++
+        current = summary.blank ? undefined : summary
       }
+      shown = current === undefined ? undefined : (shown ?? Date.now())
     }
-    if (current !== undefined && current === last) {
-      if (Date.now() - since >= (grid ? 300 : 500)) return true
+    const change =
+      current === undefined || last === undefined
+        ? 1
+        : typeof current === "string" || typeof last === "string"
+          ? Number(current !== last)
+          : canvasChange(current, last)
+    if (current !== undefined && change <= SETTLED_CHANGE) {
+      moved ||= change > 0
+      if (Date.now() - since >= (grid ? 300 : 500)) return moved ? "animated" : "still"
     } else {
       last = current
       since = Date.now()
+      moved = false
     }
+    if (shown !== undefined && Date.now() - shown >= MOVING_PUZZLE_MS) return "animated"
     await sleep(150, signal)
   }
-  return false
+  if (!grid && !signal.aborted) {
+    const reason = counts.visibleSamples
+      ? "visible canvas did not settle"
+      : counts.unavailableSamples
+        ? "canvas pixels unavailable"
+        : "canvas remained blank"
+    console.log("[hcaptcha] canvas readiness timed out", { reason, ...counts })
+  }
+  return "blank"
 }
 
 // The submit button reads "Skip" (or turns grey in other languages) until the widget has
@@ -462,11 +560,24 @@ async function performVisionAnswer(
     y: box.y + point.y * box.height,
   })
   const pause = () => sleep(jitter(BETWEEN_ACTIONS_MS[0], BETWEEN_ACTIONS_MS[1]), signal)
+  // Paced like a hand, but within the deadline even after a slow model reply: a reach takes at
+  // most an even share of half the time left, with the submit counted as one more reach.
+  const reach = (reaches: number) => Math.min(REACH_MAX_MS, Math.max(0, deadline - Date.now()) / (2 * (reaches + 1)))
+  // Look the puzzle over before the first press: the hand drifts across the window first. Done
+  // after any reading of the puzzle's pixels, so hover effects cannot reach them.
+  const lookOver = () =>
+    wander(
+      page,
+      box,
+      Math.min(jitter(LOOK_OVER_MS[0], LOOK_OVER_MS[1]), Math.max(0, (deadline - Date.now()) / 8)),
+      signal,
+    )
 
   if (answer.type === "click") {
-    for (const point of answer.points) {
+    await lookOver()
+    for (const [index, point] of answer.points.entries()) {
       const { x, y } = at(point)
-      await humanClick(page, x, y, signal)
+      await humanClick(page, x, y, signal, reach(answer.points.length - index))
       await pause()
     }
     // A Skip button means the widget does not have enough points (a click next to a placed
@@ -490,8 +601,9 @@ async function performVisionAnswer(
       const onPage = { ...piece, left: origin.x + piece.left, top: origin.y + piece.top }
       return { x: onPage.left + piece.width / 2, y: onPage.top + piece.height / 2, box: onPage }
     })
+    await lookOver()
     for (const [index, move] of answer.moves.entries()) {
-      await humanDrag(page, grabs[index], at(move.to), signal)
+      await humanDrag(page, grabs[index], at(move.to), signal, reach(2 * (answer.moves.length - index)))
       await pause()
     }
     if (!(await submitIsSkip(challenge))) return "staged"
@@ -504,7 +616,7 @@ async function performVisionAnswer(
     if (answer.moves.length > 1 && !first.box) return "unstaged"
     const retryBox = first.box ?? { left: first.x - 10, top: first.y - 10, width: 20, height: 20 }
     for (const grab of grabPoints(retryBox)) {
-      await humanDrag(page, grab, nudge(at(answer.moves[0].to)), signal)
+      await humanDrag(page, grab, nudge(at(answer.moves[0].to)), signal, reach(2))
       await pause()
       if (!(await submitIsSkip(challenge))) return "staged"
     }
@@ -515,7 +627,8 @@ async function performVisionAnswer(
   const tiles = challenge.locator(".task-image")
   const count = (await attempt(() => tiles.count())) ?? 0
   if (count < 2 || answer.tiles.some((tile) => tile > count)) return "unstaged"
-  for (const tile of answer.tiles) {
+  await lookOver()
+  for (const [index, tile] of answer.tiles.entries()) {
     const tileBox = await attempt(() => tiles.nth(tile - 1).boundingBox())
     if (!tileBox) return "unstaged"
     await humanClick(
@@ -523,6 +636,7 @@ async function performVisionAnswer(
       tileBox.x + tileBox.width / 2 + centered() * tileBox.width * 0.25,
       tileBox.y + tileBox.height / 2 + centered() * tileBox.height * 0.25,
       signal,
+      reach(answer.tiles.length - index),
     )
     await pause()
   }
@@ -545,17 +659,16 @@ async function onLastPage(challenge: FrameLocator): Promise<boolean> {
 
 // Asks for another puzzle. Some layouts hide the refresh control; an unanswered Skip
 // button does the same job there.
-async function refreshChallenge(challenge: FrameLocator, deadline: number, signal: AbortSignal): Promise<void> {
-  const timeout = Math.max(1, Math.min(2000, deadline - Date.now()))
-  const refreshed = await attempt(() =>
-    challenge
-      .locator(REFRESH_CHALLENGE)
-      .first()
-      .click({ timeout })
-      .then(() => true),
-  )
+async function refreshChallenge(
+  page: Page,
+  challenge: FrameLocator,
+  deadline: number,
+  signal: AbortSignal,
+): Promise<void> {
+  const timeout = Math.min(2000, deadline - Date.now())
+  const refreshed = await pressControl(page, challenge.locator(REFRESH_CHALLENGE).first(), signal, timeout)
   if (!refreshed && (await submitIsSkip(challenge)))
-    await attempt(() => challenge.locator(SUBMIT_BUTTON).first().click({ timeout }))
+    await pressControl(page, challenge.locator(SUBMIT_BUTTON).first(), signal, timeout)
   await sleep(1500, signal)
 }
 
@@ -661,13 +774,14 @@ async function solveHcaptchaVision(
     }
     await attempt(() => frame.scrollIntoViewIfNeeded({ timeout: Math.max(1, Math.min(2000, left())) }))
     // Images fade in after the canvas appears; a puzzle that stays blank is replaced.
-    if (!(await waitForPuzzle(page, challenge, deadline, signal))) {
+    const puzzle = await waitForPuzzle(page, challenge, deadline, signal)
+    if (puzzle === "blank") {
       if (await solved()) {
         console.log("[hcaptcha] solved via vision ✓")
         return true
       }
       console.log(`[hcaptcha] vision screen ${screen}: puzzle did not render, requesting another`)
-      await refreshChallenge(challenge, deadline, signal)
+      await refreshChallenge(page, challenge, deadline, signal)
       continue
     }
     if (await solved()) {
@@ -695,30 +809,42 @@ async function solveHcaptchaVision(
       frameBox.width * frameBox.height > MAX_HCAPTCHA_PIXELS
     )
       return false
-    const image = await attempt(() =>
-      page.screenshot({
-        clip: frameBox,
-        type: "jpeg",
-        quality: 85,
-        scale: "css",
-        timeout: Math.max(1, Math.min(5000, left())),
-      }),
-    )
+    const shoot = () =>
+      attempt(() =>
+        page.screenshot({
+          clip: frameBox,
+          type: "jpeg",
+          quality: 85,
+          scale: "css",
+          timeout: Math.max(1, Math.min(5000, left())),
+        }),
+      )
+    const image = await shoot()
     if (!image || image.byteLength > MAX_VISION_IMAGE_BYTES) {
       console.log("[hcaptcha] vision: challenge window could not be captured")
       return false
     }
+    const images = [image]
+    while (puzzle === "animated" && images.length < 3 && left() > MIN_VISION_SCREEN_MS) {
+      await sleep(ANIMATION_FRAME_MS, signal)
+      const frameShot = await shoot()
+      if (!frameShot || frameShot.byteLength > MAX_VISION_IMAGE_BYTES) break
+      images.push(frameShot)
+    }
     const answer = await askVision(
-      image,
+      images,
       "image/jpeg",
       VISION_SYSTEM,
-      instruction ? `Instruction shown: "${instruction}". Solve it.` : "Solve this challenge.",
+      (instruction ? `Instruction shown: "${instruction}". Solve it.` : "Solve this challenge.") +
+        (images.length > 1
+          ? ` These ${images.length} screenshots of the same puzzle were taken about a second apart. Items fade in and out, so an item can be clear in one screenshot and faint or missing in another; nothing moves. Consider the items of every screenshot and give coordinates that are valid for all of them.`
+          : ""),
       signal,
-      Math.min(VISION_CALL_MAX_MS, left() - 3000),
+      Math.min(VISION_CALL_MAX_MS, left() - answerReserve(left())),
     )
     if (!answer || answer.type === "unsupported") {
       console.log(`[hcaptcha] vision screen ${screen}: ${answer ? "unsupported" : "no answer"}, requesting another`)
-      await refreshChallenge(challenge, deadline, signal)
+      await refreshChallenge(page, challenge, deadline, signal)
       continue
     }
     const size =
@@ -731,16 +857,12 @@ async function solveHcaptchaVision(
 
     if ((await performVisionAnswer(page, challenge, frame, frameBox, answer, signal, deadline)) === "unstaged") {
       console.log(`[hcaptcha] vision screen ${screen}: the widget did not take the answer, requesting another`)
-      await refreshChallenge(challenge, deadline, signal)
+      await refreshChallenge(page, challenge, deadline, signal)
       continue
     }
     const lastPage = await onLastPage(challenge)
-    const answered = await canvasSignature(page, challenge, left())
-    await challenge
-      .locator(SUBMIT_BUTTON)
-      .first()
-      .click({ timeout: Math.max(1, Math.min(3000, left())) })
-      .catch(() => {})
+    const answered = await canvasSnapshot(page, challenge, left())
+    await pressControl(page, challenge.locator(SUBMIT_BUTTON).first(), signal, Math.min(3000, left()))
 
     // Verification is a server round trip; an earlier page only swaps the image.
     if (await awaitOutcome(page, challenge, solved, answered, Math.min(lastPage ? 8000 : 4000, left()), signal)) {
@@ -767,9 +889,13 @@ async function isChecked(checkbox: FrameLocator, waitMs = 0): Promise<boolean> {
 }
 
 // Notice a new rendered puzzle without depending on canvas readback permissions.
-async function canvasSignature(page: Page, challenge: FrameLocator, timeoutMs: number): Promise<string | undefined> {
+async function canvasSnapshot(
+  page: Page,
+  challenge: FrameLocator,
+  timeoutMs: number,
+): Promise<CanvasSummary | undefined> {
   const sample = await readCanvasSample(page, challenge, 8, Date.now() + Math.max(0, timeoutMs))
-  return sample ? `px:${summarizeCanvas(sample).signature}` : undefined
+  return sample ? summarizeCanvas(sample) : undefined
 }
 
 // After a submit, waits until the widget is checked (true), or the challenge shows a
@@ -778,7 +904,7 @@ async function awaitOutcome(
   page: Page,
   challenge: FrameLocator,
   solved: SolvedProbe,
-  answered: string | undefined,
+  answered: CanvasSummary | undefined,
   waitMs: number,
   signal: AbortSignal,
 ): Promise<boolean> {
@@ -793,8 +919,8 @@ async function awaitOutcome(
       .isVisible()
       .catch(() => false)
     if (!open) return solved(Math.max(1, Math.min(1500, until - Date.now())))
-    const current = answered ? await canvasSignature(page, challenge, until - Date.now()) : undefined
-    if (current && current !== answered) {
+    const current = answered ? await canvasSnapshot(page, challenge, until - Date.now()) : undefined
+    if (current && answered && canvasChange(current, answered) >= NEW_IMAGE_CHANGE) {
       // A new image can also be the success animation; give the checkbox a moment.
       return solved(Math.max(1, Math.min(800, until - Date.now())))
     }
@@ -826,10 +952,7 @@ async function solveHcaptchaAudio(
     console.log("[hcaptcha] audio challenge not available for this sitekey")
     return false
   }
-  await widget
-    .locator(AUDIO_BUTTON)
-    .click({ timeout: Math.max(1, Math.min(5000, deadline - Date.now())), force: true })
-    .catch(() => {})
+  await pressControl(page, widget.locator(AUDIO_BUTTON), signal, Math.min(5000, deadline - Date.now()), true)
   console.log("[hcaptcha] switching to audio challenge")
 
   let attempt = 0
@@ -858,10 +981,7 @@ async function solveHcaptchaAudio(
 
     if (!audioHref || audioHref.startsWith("blob:")) {
       console.log(`[hcaptcha] audio URL not usable: ${audioHref?.slice(0, 60) ?? "empty"}`)
-      await widget
-        .locator(RELOAD_BUTTON)
-        .click({ timeout: Math.max(1, Math.min(3000, deadline - Date.now())), force: true })
-        .catch(() => {})
+      await pressControl(page, widget.locator(RELOAD_BUTTON), signal, Math.min(3000, deadline - Date.now()), true)
       await sleep(2000, signal)
       continue
     }
@@ -873,10 +993,7 @@ async function solveHcaptchaAudio(
 
     if (!answer) {
       console.log(`[hcaptcha] transcription empty, reloading audio`)
-      await widget
-        .locator(RELOAD_BUTTON)
-        .click({ timeout: Math.max(1, Math.min(3000, deadline - Date.now())), force: true })
-        .catch(() => {})
+      await pressControl(page, widget.locator(RELOAD_BUTTON), signal, Math.min(3000, deadline - Date.now()), true)
       await sleep(1500, signal)
       continue
     }
@@ -888,10 +1005,7 @@ async function solveHcaptchaAudio(
       .locator(AUDIO_RESPONSE)
       .fill(answer, { timeout: Math.max(1, Math.min(3000, deadline - Date.now())) })
       .catch(() => {})
-    await widget
-      .locator(AUDIO_SUBMIT)
-      .click({ timeout: Math.max(1, Math.min(3000, deadline - Date.now())) })
-      .catch(() => {})
+    await pressControl(page, widget.locator(AUDIO_SUBMIT), signal, Math.min(3000, deadline - Date.now()))
     await sleep(2000, signal)
 
     if (await solved()) {
@@ -901,10 +1015,7 @@ async function solveHcaptchaAudio(
 
     // Wrong answer - reload the challenge and try again
     console.log(`[hcaptcha] wrong answer, reloading challenge`)
-    await widget
-      .locator(RELOAD_BUTTON)
-      .click({ timeout: Math.max(1, Math.min(3000, deadline - Date.now())), force: true })
-      .catch(() => {})
+    await pressControl(page, widget.locator(RELOAD_BUTTON), signal, Math.min(3000, deadline - Date.now()), true)
     await sleep(1500, signal)
   }
 

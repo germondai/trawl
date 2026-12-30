@@ -68,4 +68,11 @@ describe("shared settings", () => {
     expect(defaults.BROWSER_COLD_BOOT).toBe("false")
     expect(profiles.economy).toMatchObject({ BROWSER_COLD_BOOT: "true", BROWSER_IDLE_TIMEOUT_MS: "1800000" })
   })
+  test("validates STT audio formats and normalizes extension aliases", () => {
+    expect(defaults.STT_FORMAT).toBe("")
+    expect(validateEnvironment({ STT_FORMAT: ".wav" }).STT_FORMAT).toBe("wav")
+    expect(validateEnvironment({ STT_FORMAT: ".flac" }).STT_FORMAT).toBe("flac")
+    for (const value of ["mp4", "../wav", ".", "wav -i file"])
+      expect(() => validateEnvironment({ STT_FORMAT: value })).toThrow("STT_FORMAT has an invalid enum value")
+  })
 })

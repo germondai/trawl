@@ -10,6 +10,7 @@ export type ChallengeType =
   | "imperva"
   | "akamai"
   | "ddos-guard"
+  | "kasada"
   | "aws-waf"
   | "datadome"
   | "duckduckgo"
@@ -17,7 +18,10 @@ export type ChallengeType =
   | "altcha"
   | "friendly-captcha"
   | "shumei"
+  | "funcaptcha"
   | "baxia"
+  | "captchafox"
+  | "tcaptcha"
   | "none"
 
 export function isCloudflareErrorUrl(url: string): boolean {
@@ -231,12 +235,35 @@ const RECAPTCHA_V2_SHELL = /class\s*=\s*["'][^"']*\bg-recaptcha\b|recaptcha\/(?:
 
 export function hasRecaptcha(html: string): boolean {
   if (RECAPTCHA_V2_SHELL.test(html)) return true
-  for (const [script] of html.matchAll(RECAPTCHA_SCRIPT)) {
+  const weakShell = [...html.matchAll(RECAPTCHA_SCRIPT)].some(([script]) => {
     // A site key selects v3; explicit/onload are v2 modes, even without static markup.
     const render = /[?&](?:amp;)?render=([^&]*)/i.exec(script)?.[1]
-    if (!render || /^(?:explicit|onload)$/i.test(render)) return true
+    return !render || /^(?:explicit|onload)$/i.test(render)
+  })
+  if (!weakShell) return false
+  // A site-wide script on a full page is passive (form captcha); only a page with
+  // no meaningful visible content is the JS-only challenge shell.
+  const { document } = parseHTML(html)
+  for (const element of document.querySelectorAll("head, title, script, style, template, noscript, svg"))
+    element.remove()
+  // shortcut: hidden declarations win conservatively; render the page if full CSS cascade support is required.
+  for (const element of document.querySelectorAll("*")) {
+    if (
+      htmlAttribute(element, "hidden") !== undefined ||
+      /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse))\s*(?:!important\s*)?(?:;|$)/i.test(
+        htmlAttribute(element, "style") ?? "",
+      )
+    )
+      element.remove()
   }
-  return false
+  // Omitted document tags leave multiple top-level nodes in LinkeDOM.
+  const text = [...document.childNodes]
+    .filter((node) => node.nodeType === 1 || node.nodeType === 3)
+    .map((node) => node.textContent ?? "")
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim()
+  return text.length < 200
 }
 
 export function hasCapChallenge(html: string): boolean {
@@ -290,6 +317,95 @@ export function hasShumei(html: string): boolean {
         isActiveScript(script) &&
         (/\/smcp(?:\.min)?\.js(?:[?#]|$)/i.test(htmlAttribute(script, "src") ?? "") ||
           /\binitSMCaptcha\s*\(/.test(script.textContent ?? "")),
+    )
+  )
+}
+
+// CaptchaFox: behavior and proof-of-work check. Detect the widget container by its class
+// (the documented embed also carries a data-sitekey), the loader script from any
+// captchafox.com host (cdn.captchafox.com/api.js), an explicit render call, or its frame.
+export function hasCaptchaFox(html: string): boolean {
+  if (!/captchafox/i.test(html)) return false
+  const { document } = parseHTML(html)
+  const isProviderUrl = (value: string | undefined) => {
+    try {
+      const url = new URL(value ?? "", "https://example.test/")
+      return (
+        /^https?:$/.test(url.protocol) &&
+        (url.hostname === "captchafox.com" || url.hostname.endsWith(".captchafox.com"))
+      )
+    } catch {
+      return false
+    }
+  }
+  return (
+    [...document.querySelectorAll(".captchafox")].some(isActiveElement) ||
+    [...document.querySelectorAll("script")].some(
+      (script) =>
+        isActiveScript(script) &&
+        (isProviderUrl(htmlAttribute(script, "src")) ||
+          /\bcaptchafox\s*\.\s*render\s*\(/i.test(script.textContent ?? "")),
+    ) ||
+    [...document.querySelectorAll("iframe")].some(
+      (iframe) => isActiveElement(iframe) && isProviderUrl(htmlAttribute(iframe, "src")),
+    )
+  )
+}
+
+// Tencent serves the TCaptcha SDK, its challenge frames and its verify endpoint from these
+// hosts (turing.captcha.qcloud.com, ssl.captcha.qq.com, t.captcha.qq.com, captcha.gtimg.com).
+export function isTcaptchaUrl(value: string): boolean {
+  try {
+    const url = new URL(value, "https://example.test/")
+    return /^https?:$/.test(url.protocol) && /(?:^|\.)captcha\.(?:qq|gtimg|qcloud)\.com$/i.test(url.hostname)
+  } catch {
+    return false
+  }
+}
+
+// Tencent TCaptcha (TJCaptcha) - slider/image/audio CAPTCHA used by QQ, WeChat and
+// many Chinese sites. Detect either the popup iframe or the embedded dynamic widget.
+// Only Tencent's own tokens count: a bare "tcaptcha" substring also occurs in getcaptcha,
+// textcaptcha, botcaptcha, smartcaptcha and MTCaptcha markup.
+export function hasTcaptcha(html: string): boolean {
+  if (!/tcaptcha_|tencent-captcha-dy|TencentCaptcha|captcha\.(?:qq|gtimg|qcloud)\.com/i.test(html)) return false
+  const { document } = parseHTML(html)
+  return (
+    [...document.querySelectorAll("[id^='tcaptcha_'], [class*='tencent-captcha-dy']")].some(isActiveElement) ||
+    [...document.querySelectorAll("script")].some(
+      (script) =>
+        isActiveScript(script) &&
+        (isTcaptchaUrl(htmlAttribute(script, "src") ?? "") ||
+          /\bnew\s+TencentCaptcha\s*\(/.test(script.textContent ?? "")),
+    ) ||
+    [...document.querySelectorAll("iframe")].some(
+      (iframe) => isActiveElement(iframe) && isTcaptchaUrl(htmlAttribute(iframe, "src") ?? ""),
+    )
+  )
+}
+
+export function isArkoseUrl(value: string): boolean {
+  try {
+    const url = new URL(value, "https://example.test/")
+    return /^https?:$/.test(url.protocol) && /(?:^|\.)(?:arkoselabs|funcaptcha)\.com$/i.test(url.hostname)
+  } catch {
+    return false
+  }
+}
+
+// Arkose Labs FunCaptcha widgets and their active resources.
+export function hasFunCaptcha(html: string): boolean {
+  if (!/arkoselabs|funcaptcha|ArkoseEnforcement/i.test(html)) return false
+  const { document } = parseHTML(html)
+  return (
+    [...document.querySelectorAll("[class*='funcaptcha'], [class*='arkose'], [id*='funcaptcha'], [id*='arkose']")].some(
+      isActiveElement,
+    ) ||
+    [...document.querySelectorAll("script")].some(
+      (script) => isActiveScript(script) && isArkoseUrl(htmlAttribute(script, "src") ?? ""),
+    ) ||
+    [...document.querySelectorAll("iframe")].some(
+      (iframe) => isActiveElement(iframe) && isArkoseUrl(htmlAttribute(iframe, "src") ?? ""),
     )
   )
 }
@@ -375,6 +491,17 @@ export function hasDdosGuardChallenge(html: string, _headers: Record<string, str
   if (/id=["']ddg-l10n-(title|description)["']|id=["']ddg-img-loading["']/i.test(html)) return true
   if (/check\.ddos-guard\.net\/check\.js/i.test(html)) return true
   return false
+}
+
+// Kasada's challenge page runs ips.js, which sets the clearance cookies and reloads the page.
+// Ordinary pages of a protected site also define KPSDK, but never load ips.js.
+export function hasKasadaChallenge(html: string): boolean {
+  if (!/\bKPSDK\b/.test(html) || !/\/ips\.js\b/i.test(html)) return false
+  const scripts = [...parseHTML(html).document.querySelectorAll("script")].filter(isActiveScript)
+  return (
+    scripts.some((script) => /\bKPSDK\b/.test(script.textContent ?? "")) &&
+    scripts.some((script) => /\/ips\.js(?:[?#]|$)/i.test(htmlAttribute(script, "src") ?? ""))
+  )
 }
 
 // DuckDuckGo's anomaly wall is an interactive image CAPTCHA. Require either its
@@ -479,6 +606,7 @@ export function detectChallengeType(
   if (hasDataDomeChallenge(html, headers, status)) return "datadome"
   if (hasTurnstile(html)) return "cloudflare-turnstile"
   if (hasDdosGuardChallenge(html, headers)) return "ddos-guard"
+  if (hasKasadaChallenge(html)) return "kasada"
   if (hasDuckDuckGoChallenge(html, headers)) return "duckduckgo"
   if (hasAnubisChallenge(html)) return "anubis"
   if (hasAltcha(html)) return "altcha"
@@ -490,6 +618,9 @@ export function detectChallengeType(
   if (hasRecaptcha(html)) return "recaptcha"
   if (hasCapChallenge(html)) return "cap"
   if (hasShumei(html)) return "shumei"
+  if (hasCaptchaFox(html)) return "captchafox"
+  if (hasTcaptcha(html)) return "tcaptcha"
+  if (hasFunCaptcha(html)) return "funcaptcha"
   if (hasBaxiaPunish(html, headers)) return "baxia"
   return "none"
 }
@@ -501,6 +632,7 @@ export function isBlocked(status: number, html: string): boolean {
   if (hasImpervaChallenge(html)) return true
   if (hasAkamaiChallenge(html)) return true
   if (hasDdosGuardChallenge(html)) return true
+  if (hasKasadaChallenge(html)) return true
   if (hasDataDomeChallenge(html)) return true
   if (hasDuckDuckGoChallenge(html)) return true
   if (hasAnubisChallenge(html)) return true
@@ -513,6 +645,7 @@ export function needsJs(html: string, headers: Record<string, string>): boolean 
     hasImpervaChallenge(html, headers) ||
     hasAkamaiChallenge(html, headers) ||
     hasDdosGuardChallenge(html, headers) ||
+    hasKasadaChallenge(html) ||
     hasDataDomeChallenge(html, headers) ||
     hasDuckDuckGoChallenge(html, headers) ||
     hasAnubisChallenge(html) ||
@@ -520,6 +653,9 @@ export function needsJs(html: string, headers: Record<string, string>): boolean 
     hasFriendlyCaptcha(html) ||
     hasCapChallenge(html) ||
     hasShumei(html) ||
+    hasCaptchaFox(html) ||
+    hasTcaptcha(html) ||
+    hasFunCaptcha(html) ||
     hasBaxiaPunish(html, headers)
   )
 }
@@ -532,6 +668,7 @@ const LEAN_BODY_THRESHOLDS: Partial<Record<ChallengeType, number>> = {
   "cloudflare-interstitial": 3000,
   imperva: 5000,
   "ddos-guard": 3000,
+  kasada: 3000,
 }
 
 export function hasChallengeWallMarkers(html: string): boolean {

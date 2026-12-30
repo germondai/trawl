@@ -5,13 +5,19 @@ import { scrapeRoute } from "./scrape"
 
 let requests = 0
 const html = `<html><head><title>Owned article</title></head><body><article><h1>Owned article</h1><p>${"Useful readable content. ".repeat(40)}</p><div class="card"><h2>First</h2><a href="/first">Link</a></div><div class="card"><h2>Second</h2></div></article></body></html>`
+const parserPages: Record<string, string> = {
+  "/legacy-script":
+    '<html><head><title>Legacy script fixture</title><script src="/fixture.js" type="module" async defer referrerpolicy="no-referrer"/></head><body></body></html>',
+  "/entities":
+    '<html><head><title>Entity fixture</title></head><body><article><h2>Český &amp; text &#x2000B;</h2><a href="/detail?one=1&amp;two=2">Detail</a></article></body></html>',
+}
 const origin = Bun.serve({
   port: 0,
   fetch(request) {
     requests++
     return new URL(request.url).pathname === "/raw"
       ? new Response("  alpha\r\n\r\nbeta  ", { headers: { "content-type": "text/plain" } })
-      : new Response(html, { headers: { "content-type": "text/html" } })
+      : new Response(parserPages[new URL(request.url).pathname] ?? html, { headers: { "content-type": "text/html" } })
   },
 })
 const store = new MetricsStore()
@@ -45,6 +51,26 @@ afterAll(() => {
 })
 
 describe("native page content", () => {
+  test("extracts an empty legacy self-closing script without returning closing markup as text", async () => {
+    const response = await send("/extract", {
+      url: `${url}legacy-script`,
+      maxTier: 1,
+      fields: { src: { selector: "script", attribute: "src" }, content: { selector: "script" } },
+    })
+    expect(response.status).toBe(200)
+    expect((await response.json()).items).toEqual([{ src: "/fixture.js", content: null }])
+  })
+
+  test("preserves Unicode and decoded text and attribute entities during extraction", async () => {
+    const response = await send("/extract", {
+      url: `${url}entities`,
+      maxTier: 1,
+      fields: { title: { selector: "h2" }, link: { selector: "a", attribute: "href" } },
+    })
+    expect(response.status).toBe(200)
+    expect((await response.json()).items).toEqual([{ title: "Český & text \u{2000b}", link: "/detail?one=1&two=2" }])
+  })
+
   test("reads bounded markdown without returning raw HTML, cookies or navigation bytes", async () => {
     const response = await send("/read", { url, maxCharacters: 80 })
     expect(response.status).toBe(200)

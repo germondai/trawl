@@ -34,7 +34,7 @@ export function sanitizeHeaders(headers?: Record<string, string>): Record<string
     const name = rawName.trim()
     if (!name || RESERVED_HEADER_NAMES.has(name.toLowerCase())) continue
     const value = String(rawValue ?? "")
-      // biome-ignore lint/suspicious/noControlCharactersInRegex: NUL/CR/LF are exactly what we want to strip from header values
+      // eslint-disable-next-line no-control-regex -- NUL/CR/LF are exactly what we want to strip from header values
       .replace(/[\x00\r\n]/g, "")
       .trim()
     // An empty Accept-Encoding explicitly requests an unencoded response.
@@ -81,7 +81,7 @@ export function proxySanitizeHeaders(headers?: Record<string, string>): Record<s
     if (!name) continue
     if (HOP_BY_HOP_HEADERS.has(name.toLowerCase())) continue
     const value = String(rawValue ?? "")
-      // biome-ignore lint/suspicious/noControlCharactersInRegex: NUL/CR/LF are exactly what we want to strip from header values
+      // eslint-disable-next-line no-control-regex -- NUL/CR/LF are exactly what we want to strip from header values
       .replace(/[\x00\r\n]/g, "")
       .trim()
     if (!value && name.toLowerCase() !== "accept-encoding") continue

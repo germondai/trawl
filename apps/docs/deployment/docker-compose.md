@@ -149,8 +149,8 @@ All supplied Compose files publish port `8192` and mount the `trawl_proxy_ca` vo
 does not start until `MITM_ENABLED=true`. See [Proxy Configuration](/proxy/configuration).
 
 All supplied Compose files also pass `SCRAPE_PROXY_SELECTION`, `PROXY_URL`, `PROXY_LIST_FILE`,
-`RESIDENTIAL_PROXY_URL`, and `RESIDENTIAL_PROXY_LIST_FILE` from the local environment or `.env`
-file. For a single residential endpoint:
+`RESIDENTIAL_PROXY_URL`, `RESIDENTIAL_PROXY_LIST_FILE`, and `RESIDENTIAL_PROXY_RECONNECTS` from the
+local environment or `.env` file. For a single residential endpoint:
 
 ```ini
 # .env

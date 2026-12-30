@@ -14,8 +14,7 @@ export function useRequestTabDrag(move: (id: string, index: number) => boolean) 
   const dragging = shallowRef("")
   const offset = shallowRef(0)
   let press:
-    | { id: string; x: number; y: number; element: HTMLElement; pointer: number; grab: number; point: number }
-    | undefined
+    { id: string; x: number; y: number; element: HTMLElement; pointer: number; grab: number; point: number } | undefined
   let hold: ReturnType<typeof setTimeout> | undefined
   let suppressClick = false
   let scrolling = 0

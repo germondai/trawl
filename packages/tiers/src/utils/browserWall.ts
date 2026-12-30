@@ -8,6 +8,7 @@ import {
   hasDdosGuardChallenge,
   hasDuckDuckGoChallenge,
   hasImpervaChallenge,
+  hasKasadaChallenge,
   isBlocked,
   isCloudflarePage,
   terminalResponseFailure,
@@ -36,6 +37,7 @@ export function persistentBrowserWall(
   if (hasImpervaChallenge(html)) return { reason: "imperva-persistent" }
   if (hasAkamaiChallenge(html)) return { reason: "akamai-persistent" }
   if (hasDdosGuardChallenge(html)) return { reason: "ddos-guard-persistent" }
+  if (hasKasadaChallenge(html)) return { reason: "kasada-persistent" }
   if (hasDataDomeChallenge(html)) return { reason: "datadome-persistent", challenge: "datadome" }
   if (hasDuckDuckGoChallenge(html)) return { reason: "duckduckgo-persistent" }
   // Still on the punish page (or its stub) after the solver ran: the slide did not pass, or the

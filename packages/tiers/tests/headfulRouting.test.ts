@@ -2,6 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test"
 import type { BrowserHandle } from "@trawl/browser"
 import type { AcquireOptions, OrchestratorDeps } from "../src/orchestrator"
 import { scrape } from "../src/orchestrator"
+import { ProxyPool } from "../src/utils/proxyRotator"
 import { tier1Transport } from "../src/utils/tier1Transport"
 import { DATADOME_INTERSTITIAL } from "./fixtures/datadome"
 
@@ -50,6 +51,18 @@ function recordingDeps() {
     invalidateSession: async () => {},
   }
   return { deps, acquired }
+}
+
+function residentialDeps(pool: ProxyPool, reconnects: number): OrchestratorDeps {
+  return {
+    acquireBrowser: async (_domain, _budget, options) => browserHandle(options?.headful === true),
+    releaseBrowser: () => {},
+    loadSession: async () => undefined,
+    saveSession: async () => {},
+    invalidateSession: async () => {},
+    residentialProxyPool: pool,
+    residentialProxyReconnects: reconnects,
+  }
 }
 
 describe("headful pool routing", () => {
@@ -240,5 +253,199 @@ describe("headful pool routing", () => {
     })
     expect(result.tier).toBe(4)
     expect(proxies).toEqual(["http://residential.test:8080", "http://residential.test:8080"])
+  })
+
+  test("reconnects a residential proxy after a block until an exit passes", async () => {
+    const proxies: string[] = []
+    const markedBad: string[] = []
+    const deps: OrchestratorDeps = {
+      acquireBrowser: async (_domain, _budget, options) => browserHandle(options?.headful === true),
+      releaseBrowser: () => {},
+      loadSession: async () => undefined,
+      saveSession: async () => {},
+      invalidateSession: async () => {},
+      residentialProxyReconnects: 3,
+      residentialProxyPool: {
+        hasAvailable: () => true,
+        next: () => "http://residential.test:8080",
+        markBad: (url: string) => markedBad.push(url),
+      } as unknown as OrchestratorDeps["residentialProxyPool"],
+    }
+    const result = await scrape({ url: "https://example.test", skipHttp: true }, deps, {
+      tier3: async () => ({ tier: 3, status: "blocked", durationMs: 1, reason: "other-wall" }),
+      tier4: async (_url, _handle, _timeout, proxy) => {
+        proxies.push(proxy)
+        return proxies.length < 3
+          ? { tier: 4, status: "blocked", durationMs: 1, reason: "cloudflare-persistent" }
+          : { tier: 4, status: "success", durationMs: 1, html: "<html>ok</html>", statusCode: 200 }
+      },
+    })
+    expect(result.tier).toBe(4)
+    expect(proxies).toEqual([
+      "http://residential.test:8080",
+      "http://residential.test:8080",
+      "http://residential.test:8080",
+    ])
+    expect(markedBad).toEqual([])
+  })
+
+  test("without reconnects a blocked residential proxy is marked bad and the next one is used", async () => {
+    const picked = ["http://first.test:8080", "http://second.test:8080"]
+    const markedBad: string[] = []
+    const pool = new ProxyPool(picked)
+    const attempts: string[] = []
+    const deps: OrchestratorDeps = {
+      acquireBrowser: async (_domain, _budget, options) => browserHandle(options?.headful === true),
+      releaseBrowser: () => {},
+      loadSession: async () => undefined,
+      saveSession: async () => {},
+      invalidateSession: async () => {},
+      residentialProxyPool: {
+        hasAvailable: () => pool.hasAvailable(),
+        next: (domain?: string) => pool.next(domain),
+        markBad: (url: string) => {
+          markedBad.push(url)
+          pool.markBad(url)
+        },
+      } as unknown as OrchestratorDeps["residentialProxyPool"],
+    }
+    const result = await scrape({ url: "https://example.test", skipHttp: true }, deps, {
+      tier3: async () => ({ tier: 3, status: "blocked", durationMs: 1, reason: "other-wall" }),
+      tier4: async (_url, _handle, _timeout, proxy) => {
+        attempts.push(proxy)
+        return proxy === picked[0]
+          ? { tier: 4, status: "blocked", durationMs: 1, reason: "cloudflare-persistent" }
+          : { tier: 4, status: "success", durationMs: 1, html: "<html>ok</html>", statusCode: 200 }
+      },
+    })
+    expect(result.tier).toBe(4)
+    expect(attempts).toEqual(picked)
+    expect(markedBad).toEqual([picked[0]])
+  })
+
+  test("residential reconnects do not resend a POST", async () => {
+    const deps = residentialDeps(new ProxyPool(["http://residential.test:8080"]), 1)
+    deps.minTier = 4
+    const writes: unknown[] = []
+    await expect(
+      scrape(
+        {
+          url: "https://example.test",
+          method: "POST",
+          body: "value=fixture",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        },
+        deps,
+        {
+          tier4: async (_url, _handle, _timeout, _proxy, _headers, method, body) => {
+            writes.push({ method, body })
+            return { tier: 4, status: "blocked", statusCode: 403, durationMs: 1, reason: "fixture-access-denied" }
+          },
+        },
+      ),
+    ).rejects.toThrow("All tiers exhausted")
+    expect(writes).toEqual([{ method: "POST", body: "value=fixture" }])
+  })
+
+  test("residential reconnects do not repeat a datacenter fallback while the residential pool is cooling down", async () => {
+    const residential = "http://residential.test:8080"
+    const datacenter = "http://datacenter.test:8080"
+    const pool = new ProxyPool([residential])
+    pool.markBad(residential)
+    const deps = residentialDeps(pool, 1)
+    deps.proxyFromPool = true
+    deps.proxyPool = new ProxyPool([datacenter, "http://other-datacenter.test:8080"])
+    const attempts: string[] = []
+    await expect(
+      scrape({ url: "https://example.test", proxy: datacenter, skipHttp: true }, deps, {
+        tier3: async () => ({
+          tier: 3,
+          status: "blocked",
+          statusCode: 403,
+          durationMs: 1,
+          reason: "fixture-access-denied",
+        }),
+        tier4: async (_url, _handle, _timeout, proxy) => {
+          attempts.push(proxy)
+          return { tier: 4, status: "blocked", statusCode: 403, durationMs: 1, reason: "fixture-access-denied" }
+        },
+      }),
+    ).rejects.toThrow()
+    expect(attempts).toEqual([datacenter])
+  })
+
+  test.each(["GET", "HEAD"] as const)(
+    "%s reconnects share one allowance across residential endpoints",
+    async (method) => {
+      const endpoints = ["http://first.test:8080", "http://second.test:8080"]
+      const deps = residentialDeps(new ProxyPool(endpoints), 2)
+      deps.minTier = 4
+      const attempts: string[] = []
+      await expect(
+        scrape({ url: "https://example.test", method }, deps, {
+          tier4: async (_url, _handle, _timeout, proxy) => {
+            attempts.push(proxy)
+            return { tier: 4, status: "blocked", statusCode: 403, durationMs: 1, reason: "fixture-access-denied" }
+          },
+        }),
+      ).rejects.toThrow()
+      expect(attempts).toEqual([endpoints[0], endpoints[0], endpoints[0], endpoints[1]])
+    },
+  )
+
+  test("residential reconnects do not add attempts for a caller-supplied proxy", async () => {
+    const deps = residentialDeps(new ProxyPool(["http://residential.test:8080"]), 3)
+    deps.minTier = 4
+    const attempts: string[] = []
+    const proxy = "http://caller.test:8080"
+    await expect(
+      scrape({ url: "https://example.test", proxy }, deps, {
+        tier4: async (_url, _handle, _timeout, selected) => {
+          attempts.push(selected)
+          return { tier: 4, status: "blocked", statusCode: 403, durationMs: 1, reason: "fixture-access-denied" }
+        },
+      }),
+    ).rejects.toThrow()
+    expect(attempts).toEqual([proxy])
+  })
+
+  test("cancelling during a residential reconnect prevents another attempt and releases the lease", async () => {
+    const controller = new AbortController()
+    const deps = residentialDeps(new ProxyPool(["http://residential.test:8080"]), 3)
+    deps.minTier = 4
+    deps.signal = controller.signal
+    let attempts = 0
+    let releases = 0
+    deps.releaseBrowser = () => releases++
+    await expect(
+      scrape({ url: "https://example.test" }, deps, {
+        tier4: async () => {
+          if (++attempts === 2) controller.abort(new Error("fixture-cancelled"))
+          return { tier: 4, status: "blocked", statusCode: 403, durationMs: 1, reason: "fixture-access-denied" }
+        },
+      }),
+    ).rejects.toThrow("fixture-cancelled")
+    expect(attempts).toBe(2)
+    expect(releases).toBe(1)
+  })
+
+  test("residential reconnects keep the original deadline and do not resume after a late result", async () => {
+    const deps = residentialDeps(new ProxyPool(["http://residential.test:8080"]), 3)
+    deps.minTier = 4
+    let attempts = 0
+    let releases = 0
+    deps.releaseBrowser = () => releases++
+    await expect(
+      scrape({ url: "https://example.test", maxTimeout: 200 }, deps, {
+        tier4: async () => {
+          attempts++
+          await Bun.sleep(250)
+          return { tier: 4, status: "blocked", statusCode: 403, durationMs: 1, reason: "fixture-access-denied" }
+        },
+      }),
+    ).rejects.toThrow()
+    await Bun.sleep(70)
+    expect(attempts).toBe(1)
+    expect(releases).toBe(1)
   })
 })

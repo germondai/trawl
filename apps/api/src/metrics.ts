@@ -439,8 +439,7 @@ export class MetricsStore {
     const total =
       (
         this.db?.query(`SELECT COUNT(*) AS total FROM session_activity WHERE ${where}`).get(...parameters) as
-          | { total: number }
-          | undefined
+          { total: number } | undefined
       )?.total ?? 0
     const current = Math.max(1, Math.min(Math.floor(page), Math.ceil(total / count)))
     const rows = this.db
@@ -491,8 +490,10 @@ export class MetricsStore {
       if (!db) return
       db.transaction(() => {
         const inserted = db
-          .query(`INSERT INTO events(at, domain, source, duration_ms, success, tier, tier_status, status_code, category, severity, waf_json, request_id, method, diagnostics_json)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+          .query(
+            `INSERT INTO events(at, domain, source, duration_ms, success, tier, tier_status, status_code, category, severity, waf_json, request_id, method, diagnostics_json)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          )
           .run(
             at,
             domainOf(event.url),
@@ -568,9 +569,11 @@ export class MetricsStore {
       range <= 60 ? 60_000 : range <= 1440 ? 30 * 60_000 : range <= 10080 ? 4 * 60 * 60_000 : 24 * 60 * 60_000
     const groups = db
       ? (db
-          .query(`SELECT (at / ?) * ? AS at, source, tier,
+          .query(
+            `SELECT (at / ?) * ? AS at, source, tier,
       COUNT(*) AS requests, SUM(success) AS successes, SUM(duration_ms) AS duration_ms, MAX(duration_ms) AS maximum_ms FROM events WHERE at >= ?
-      GROUP BY (at / ?), source, tier`)
+      GROUP BY (at / ?), source, tier`,
+          )
           .all(step, step, from, step) as (Pick<StoredEvent, "at" | "source" | "tier" | "duration_ms"> & {
           requests: number
           successes: number
@@ -579,8 +582,10 @@ export class MetricsStore {
       : []
     const failureGroups = db
       ? (db
-          .query(`SELECT category, severity, COUNT(*) AS count FROM events
-          WHERE at >= ? AND success = 0 GROUP BY category, severity`)
+          .query(
+            `SELECT category, severity, COUNT(*) AS count FROM events
+          WHERE at >= ? AND success = 0 GROUP BY category, severity`,
+          )
           .all(from) as {
           category: FailureCategory | null
           severity: Severity | null
@@ -603,11 +608,13 @@ export class MetricsStore {
       : []
     const wafGroups = db
       ? (db
-          .query(`SELECT json_extract(waf_json, '$.state') AS state,
+          .query(
+            `SELECT json_extract(waf_json, '$.state') AS state,
           json_extract(waf_json, '$.reason') AS reason, COUNT(*) AS count,
           SUM(json_extract(waf_json, '$.durationMs')) AS duration,
           COUNT(json_extract(waf_json, '$.durationMs')) AS timed
-          FROM events WHERE at >= ? AND waf_json IS NOT NULL GROUP BY state, reason`)
+          FROM events WHERE at >= ? AND waf_json IS NOT NULL GROUP BY state, reason`,
+          )
           .all(from) as {
           state: WafDetection["state"]
           reason: WafDetection["reason"]
@@ -618,15 +625,19 @@ export class MetricsStore {
       : []
     const providers = db
       ? (db
-          .query(`SELECT p.value AS product, COUNT(*) AS requests, SUM(1 - e.success) AS failures
+          .query(
+            `SELECT p.value AS product, COUNT(*) AS requests, SUM(1 - e.success) AS failures
           FROM events e, json_each(e.waf_json, '$.products') p WHERE e.at >= ?
-          GROUP BY p.value ORDER BY requests DESC, product LIMIT 256`)
+          GROUP BY p.value ORDER BY requests DESC, product LIMIT 256`,
+          )
           .all(from) as WafTotals["providers"])
       : []
     const captchaRows = db
       ? (db
-          .query(`SELECT kind, COUNT(*) AS attempts, SUM(solved) AS solved FROM captcha_attempts
-          WHERE at >= ? GROUP BY kind ORDER BY attempts DESC, kind LIMIT 32`)
+          .query(
+            `SELECT kind, COUNT(*) AS attempts, SUM(solved) AS solved FROM captcha_attempts
+          WHERE at >= ? GROUP BY kind ORDER BY attempts DESC, kind LIMIT 32`,
+          )
           .all(from) as { kind: string; attempts: number; solved: number }[])
       : []
     const captchaKinds = captchaRows.map((row) => ({
@@ -676,8 +687,10 @@ export class MetricsStore {
     const bySeverity: Record<Severity, number> = { warning: 0, error: 0 }
     const domains = db
       ? (db
-          .query(`SELECT domain, COUNT(*) AS requests, SUM(1 - success) AS failures FROM events
-      WHERE at >= ? GROUP BY domain ORDER BY failures DESC, MAX(id) DESC LIMIT 20`)
+          .query(
+            `SELECT domain, COUNT(*) AS requests, SUM(1 - success) AS failures FROM events
+      WHERE at >= ? GROUP BY domain ORDER BY failures DESC, MAX(id) DESC LIMIT 20`,
+          )
           .all(from) as { domain: string; requests: number; failures: number }[])
       : []
     let requests = 0

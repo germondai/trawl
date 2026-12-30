@@ -4,6 +4,7 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { downloadVerified } from "../../src/assets"
+import { uboAsset } from "../../src/browser-assets"
 
 const directory = await mkdtemp(join(tmpdir(), "trawl-download-"))
 const destination = join(directory, "asset")
@@ -36,6 +37,29 @@ try {
   globalThis.fetch = Object.assign(interrupted, { preconnect: () => {} })
   await assert.rejects(downloadVerified(asset, destination, controller.signal), /Interrupted|abort/i)
   assert.equal(await readFile(destination, "utf8"), "previous installation")
+  assert.deepEqual(await readdir(directory), ["asset"])
+
+  const unavailable = "https://addons.mozilla.org/firefox/downloads/file/5282683/ublock_origin-1.76.6.xpi"
+  const upstream = "https://github.com/gorhill/uBlock/releases/download/1.76.6/uBlock0_1.76.6.firefox.signed.xpi"
+  const requests: string[] = []
+  globalThis.fetch = Object.assign(
+    async (url: Parameters<typeof fetch>[0]) => {
+      requests.push(String(url))
+      if (String(url) === unavailable) return new Response("Unavailable For Legal Reasons", { status: 451 })
+      assert.equal(String(url), upstream)
+      return new Response(body)
+    },
+    { preconnect: () => {} },
+  )
+  await assert.rejects(downloadVerified({ ...asset, url: unavailable }, destination), /HTTP 451/)
+  assert.deepEqual(requests, [unavailable])
+  assert.equal(await readFile(destination, "utf8"), "previous installation")
+  assert.deepEqual(await readdir(directory), ["asset"])
+  requests.length = 0
+  // Keep the fixture small while exercising the configured add-on URL.
+  await downloadVerified({ ...uboAsset, size: asset.size, sha256: asset.sha256 }, destination)
+  assert.deepEqual(requests, [upstream])
+  assert.deepEqual(await readFile(destination), body)
   assert.deepEqual(await readdir(directory), ["asset"])
   console.log("Verified size, hash, interruption cleanup and preservation of previous assets")
 } finally {

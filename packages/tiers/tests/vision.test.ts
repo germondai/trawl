@@ -274,6 +274,68 @@ test("vision rejects oversized images before sending them", async () => {
   expect(calls).toBe(0)
 })
 
+test("vision sends one or several images over HTTP and rejects invalid batches", async () => {
+  const requests: unknown[] = []
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      expect(request.method).toBe("POST")
+      expect(request.headers.get("content-type")).toBe("application/json")
+      requests.push(await request.json())
+      return reply('{"type":"unsupported"}')
+    },
+  })
+  setEnv({ VISION_URL: `http://127.0.0.1:${server.port}`, VISION_MODEL: "fixture", VISION_API_KEY: undefined })
+  try {
+    const first = new Uint8Array([0, 1])
+    const second = new Uint8Array([2, 3])
+    const third = new Uint8Array([4, 5])
+    for (const image of [first, [first, second, third]])
+      expect(await vision.askVision(image, "image/png", "Owned fixture", "Inspect the images")).toEqual({
+        type: "unsupported",
+      })
+    expect(requests).toEqual([
+      expect.objectContaining({
+        model: "fixture",
+        messages: [
+          { role: "system", content: "Owned fixture" },
+          {
+            role: "user",
+            content: [
+              { type: "image_url", image_url: { url: "data:image/png;base64,AAE=" } },
+              { type: "text", text: "Inspect the images" },
+            ],
+          },
+        ],
+      }),
+      expect.objectContaining({
+        model: "fixture",
+        messages: [
+          { role: "system", content: "Owned fixture" },
+          {
+            role: "user",
+            content: [
+              { type: "image_url", image_url: { url: "data:image/png;base64,AAE=" } },
+              { type: "image_url", image_url: { url: "data:image/png;base64,AgM=" } },
+              { type: "image_url", image_url: { url: "data:image/png;base64,BAU=" } },
+              { type: "text", text: "Inspect the images" },
+            ],
+          },
+        ],
+      }),
+    ])
+    for (const images of [[], [first, new Uint8Array(vision.MAX_VISION_IMAGE_BYTES + 1)]])
+      expect(await vision.askVision(images, "image/png", "Owned fixture", "Inspect the images")).toBeUndefined()
+    expect(
+      await vision.askVision([first, second], "image/png", "Owned fixture", "Inspect the images", AbortSignal.abort()),
+    ).toBeUndefined()
+    expect(requests).toHaveLength(2)
+  } finally {
+    await server.stop(true)
+  }
+})
+
 test("vision cancels a stalled response body at the deadline", async () => {
   setEnv({ VISION_URL: "http://vision.test/x", VISION_MODEL: "m" })
   let cancelled = false

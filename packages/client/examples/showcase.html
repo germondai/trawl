@@ -4,182 +4,182 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>TRAWL SDK — skutečné výsledky</title>
   <style>
-  :root {
-    color-scheme: light dark;
-    font:
-      14px / 1.5 system-ui,
-      sans-serif;
-    --ink: #e8e8e8;
-    --paper: #191a1c;
-    --panel: #222427;
-    --line: #393c41;
-    --muted: #afb3bb;
-    --accent: #82cfcb;
-  }
-  * {
-    box-sizing: border-box;
-  }
-  body {
-    margin: 0;
-    background: var(--paper);
-    color: var(--ink);
-  }
-  main {
-    max-width: 1180px;
-    margin: auto;
-    padding: 32px;
-  }
-  header {
-    padding-bottom: 24px;
-    border-bottom: 1px solid var(--line);
-  }
-  h1 {
-    font-size: 30px;
-    margin: 4px 0 8px;
-    letter-spacing: -0.025em;
-  }
-  h2 {
-    font-size: 18px;
-    margin: 0;
-  }
-  h3 {
-    font-size: 13px;
-    margin: 0 0 8px;
-  }
-  p {
-    margin: 8px 0;
-  }
-  .muted,
-  small {
-    color: var(--muted);
-  }
-  .layout {
-    display: grid;
-    grid-template-columns: 220px minmax(0, 1fr);
-    gap: 24px;
-    padding-top: 24px;
-  }
-  nav {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-  }
-  button {
-    font: inherit;
-    text-align: left;
-    cursor: pointer;
-    border: 1px solid transparent;
-    border-radius: 6px;
-    padding: 10px 12px;
-    background: transparent;
-    color: inherit;
-  }
-  button:hover {
-    background: var(--panel);
-  }
-  button[aria-current="true"] {
-    border-color: var(--line);
-    background: var(--panel);
-    color: var(--accent);
-  }
-  a {
-    color: var(--accent);
-  }
-  button:focus-visible,
-  a:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 3px;
-  }
-  .status {
-    display: inline-block;
-    font:
-      11px ui-monospace,
-      monospace;
-    color: var(--muted);
-    margin-right: 8px;
-  }
-  .passed {
-    color: #a7d6a8;
-  }
-  .failed {
-    color: #efa7a7;
-  }
-  section {
-    min-width: 0;
-  }
-  .section-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 16px;
-    margin-bottom: 20px;
-  }
-  pre {
-    background: var(--panel);
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    margin: 0 0 20px;
-    padding: 16px;
-    font:
-      12px / 1.6 ui-monospace,
-      SFMono-Regular,
-      Consolas,
-      monospace;
-    overflow: auto;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-    max-height: 480px;
-  }
-  #response {
-    min-height: 160px;
-  }
-  img {
-    max-width: 100%;
-    max-height: 300px;
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    margin: 0 0 16px;
-  }
-  .note {
-    border-left: 2px solid var(--accent);
-    padding-left: 12px;
-    margin-top: 24px;
-  }
-  @media (prefers-color-scheme: light) {
     :root {
-      --ink: #24272b;
-      --paper: #fafafa;
-      --panel: #f0f1f3;
-      --line: #d5d8dd;
-      --muted: #606773;
-      --accent: #176c68;
+      color-scheme: light dark;
+      font:
+        14px / 1.5 system-ui,
+        sans-serif;
+      --ink: #e8e8e8;
+      --paper: #191a1c;
+      --panel: #222427;
+      --line: #393c41;
+      --muted: #afb3bb;
+      --accent: #82cfcb;
     }
-    .passed {
-      color: #326839;
+    * {
+      box-sizing: border-box;
     }
-    .failed {
-      color: #a23535;
+    body {
+      margin: 0;
+      background: var(--paper);
+      color: var(--ink);
     }
-  }
-  @media (max-width: 680px) {
     main {
-      padding: 20px;
+      max-width: 1180px;
+      margin: auto;
+      padding: 32px;
     }
-    .layout {
-      grid-template-columns: 1fr;
-      gap: 16px;
-    }
-    nav {
-      flex-direction: row;
-      overflow: auto;
-    }
-    nav button {
-      white-space: nowrap;
+    header {
+      padding-bottom: 24px;
+      border-bottom: 1px solid var(--line);
     }
     h1 {
-      font-size: 25px;
+      font-size: 30px;
+      margin: 4px 0 8px;
+      letter-spacing: -0.025em;
     }
-  }
+    h2 {
+      font-size: 18px;
+      margin: 0;
+    }
+    h3 {
+      font-size: 13px;
+      margin: 0 0 8px;
+    }
+    p {
+      margin: 8px 0;
+    }
+    .muted,
+    small {
+      color: var(--muted);
+    }
+    .layout {
+      display: grid;
+      grid-template-columns: 220px minmax(0, 1fr);
+      gap: 24px;
+      padding-top: 24px;
+    }
+    nav {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    button {
+      font: inherit;
+      text-align: left;
+      cursor: pointer;
+      border: 1px solid transparent;
+      border-radius: 6px;
+      padding: 10px 12px;
+      background: transparent;
+      color: inherit;
+    }
+    button:hover {
+      background: var(--panel);
+    }
+    button[aria-current="true"] {
+      border-color: var(--line);
+      background: var(--panel);
+      color: var(--accent);
+    }
+    a {
+      color: var(--accent);
+    }
+    button:focus-visible,
+    a:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 3px;
+    }
+    .status {
+      display: inline-block;
+      font:
+        11px ui-monospace,
+        monospace;
+      color: var(--muted);
+      margin-right: 8px;
+    }
+    .passed {
+      color: #a7d6a8;
+    }
+    .failed {
+      color: #efa7a7;
+    }
+    section {
+      min-width: 0;
+    }
+    .section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      margin-bottom: 20px;
+    }
+    pre {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      margin: 0 0 20px;
+      padding: 16px;
+      font:
+        12px / 1.6 ui-monospace,
+        SFMono-Regular,
+        Consolas,
+        monospace;
+      overflow: auto;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      max-height: 480px;
+    }
+    #response {
+      min-height: 160px;
+    }
+    img {
+      max-width: 100%;
+      max-height: 300px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      margin: 0 0 16px;
+    }
+    .note {
+      border-left: 2px solid var(--accent);
+      padding-left: 12px;
+      margin-top: 24px;
+    }
+    @media (prefers-color-scheme: light) {
+      :root {
+        --ink: #24272b;
+        --paper: #fafafa;
+        --panel: #f0f1f3;
+        --line: #d5d8dd;
+        --muted: #606773;
+        --accent: #176c68;
+      }
+      .passed {
+        color: #326839;
+      }
+      .failed {
+        color: #a23535;
+      }
+    }
+    @media (max-width: 680px) {
+      main {
+        padding: 20px;
+      }
+      .layout {
+        grid-template-columns: 1fr;
+        gap: 16px;
+      }
+      nav {
+        flex-direction: row;
+        overflow: auto;
+      }
+      nav button {
+        white-space: nowrap;
+      }
+      h1 {
+        font-size: 25px;
+      }
+    }
   </style>
   <main>
     <header>
@@ -226,50 +226,50 @@
     </aside>
   </main>
   <script>
-  const data = /* SDK_RESULTS */ null
-  if (data) {
-    const $ = (id) => document.getElementById(id)
-    $("summary").textContent =
-      `${data.sdk} ${data.version} · ${data.platform} · ${new Date(data.generatedAt).toLocaleString("cs-CZ")} · ${data.entries.filter((e) => e.status === "passed").length}/${data.entries.length} prošlo`
-    let download
-    const select = (entry, button) => {
-      for (const item of document.querySelectorAll("nav button")) item.removeAttribute("aria-current")
-      button.setAttribute("aria-current", "true")
-      $("title").textContent = entry.title
-      $("code").textContent = entry.code
-      $("response").textContent = JSON.stringify(
-        entry.value,
-        (_, value) =>
-          typeof value === "string" && value.length > 900
-            ? `${value.slice(0, 900)}… [${value.length} znaků; plná hodnota v JSON]`
-            : value,
-        2,
-      )
-      if (download) URL.revokeObjectURL(download)
-      download = URL.createObjectURL(new Blob([JSON.stringify(entry.value, null, 2)], { type: "application/json" }))
-      $("download").href = download
-      $("download").download = `${entry.id}.json`
-      const screenshot = entry.value?.screenshot
-      $("image").hidden = typeof screenshot !== "string"
-      if (typeof screenshot === "string") $("image").src = `data:image/jpeg;base64,${screenshot}`
-      else $("image").removeAttribute("src")
+    const data = /* SDK_RESULTS */ null
+    if (data) {
+      const $ = (id) => document.getElementById(id)
+      $("summary").textContent =
+        `${data.sdk} ${data.version} · ${data.platform} · ${new Date(data.generatedAt).toLocaleString("cs-CZ")} · ${data.entries.filter((e) => e.status === "passed").length}/${data.entries.length} prošlo`
+      let download
+      const select = (entry, button) => {
+        for (const item of document.querySelectorAll("nav button")) item.removeAttribute("aria-current")
+        button.setAttribute("aria-current", "true")
+        $("title").textContent = entry.title
+        $("code").textContent = entry.code
+        $("response").textContent = JSON.stringify(
+          entry.value,
+          (_, value) =>
+            typeof value === "string" && value.length > 900
+              ? `${value.slice(0, 900)}… [${value.length} znaků; plná hodnota v JSON]`
+              : value,
+          2,
+        )
+        if (download) URL.revokeObjectURL(download)
+        download = URL.createObjectURL(new Blob([JSON.stringify(entry.value, null, 2)], { type: "application/json" }))
+        $("download").href = download
+        $("download").download = `${entry.id}.json`
+        const screenshot = entry.value?.screenshot
+        $("image").hidden = typeof screenshot !== "string"
+        if (typeof screenshot === "string") $("image").src = `data:image/jpeg;base64,${screenshot}`
+        else $("image").removeAttribute("src")
+      }
+      for (const entry of data.entries) {
+        const button = document.createElement("button")
+        const state = document.createElement("span")
+        state.className = `status ${entry.status}`
+        state.textContent = entry.status === "passed" ? "PASS" : entry.status === "failed" ? "FAIL" : "SKIP"
+        button.append(state, document.createTextNode(entry.title))
+        button.onclick = () => select(entry, button)
+        $("cases").append(button)
+      }
+      if (data.entries.length) {
+        const initial = Math.max(
+          0,
+          data.entries.findIndex((entry) => entry.id === "extract"),
+        )
+        select(data.entries[initial], $("cases").children[initial])
+      }
     }
-    for (const entry of data.entries) {
-      const button = document.createElement("button")
-      const state = document.createElement("span")
-      state.className = `status ${entry.status}`
-      state.textContent = entry.status === "passed" ? "PASS" : entry.status === "failed" ? "FAIL" : "SKIP"
-      button.append(state, document.createTextNode(entry.title))
-      button.onclick = () => select(entry, button)
-      $("cases").append(button)
-    }
-    if (data.entries.length) {
-      const initial = Math.max(
-        0,
-        data.entries.findIndex((entry) => entry.id === "extract"),
-      )
-      select(data.entries[initial], $("cases").children[initial])
-    }
-  }
   </script>
 </html>

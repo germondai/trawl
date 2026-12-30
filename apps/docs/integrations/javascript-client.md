@@ -6,7 +6,7 @@ description: Use TRAWL's native API from Node.js, Bun, Deno and browser applicat
 # JavaScript client
 
 `@trawltools/client` is the independently versioned SDK. Install it with
-`npm install @trawltools/client@1.0.0` or `bun add @trawltools/client@1.0.0`.
+`npm install @trawltools/client@1.1.0` or `bun add @trawltools/client@1.1.0`.
 For source builds and local tarballs, see the [package guide](https://github.com/germondai/trawl/blob/main/packages/client/README.md).
 
 The SDK uses ofetch with automatic retries disabled. It supports Node.js 22+, Bun,
@@ -90,10 +90,18 @@ try {
 The handle represents a remote [browser session](/api-reference/browser-sessions).
 Keep operations within one session sequential. Existing session IDs can be used
 through `trawl.sessions.scrape(id, options)`, `.eval(id, expression)`, `.cookies(id)`,
-`.click(id, target)`, `.type(id, input)`, `.solveCaptchas(id, options)` and `.destroy(id)`.
+`.click(id, target)`, `.type(id, input)`, `.hover(id, target)`, `.mouse(id, point)`,
+`.solveCaptchas(id, options)` and `.destroy(id)`.
 Selectors in these snippets are illustrative; derive them from a page you control.
 Click targets are one selector, exact text, or viewport CSS pixel coordinates.
 Typing clears the field first; both actions resolve without a return value.
+`hover({ selector | text, frame?, steps? })` and `mouse({ x, y, frame?, steps? })` move
+the real mouse along a human-paced path without clicking and resolve to
+`{ status, x, y }`, where the pointer rests in viewport CSS pixels.
+Destinations use whole viewport pixels, so scaled iframe coordinates can be rounded.
+
+`hover()` and `mouse()` require TRAWL 2.1.0 or newer and SDK 1.1.0 or newer.
+They are not available in SDK 1.0.0.
 
 `solveCaptchas({ awaitTypes?, maxTimeout? })` returns separate `attempted` and
 `solved` lists. Use it with applications you maintain and provider-supported test

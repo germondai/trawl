@@ -42,8 +42,10 @@ export interface ScreenshotResponse extends ScrapeResponse {
   screenshot: string
 }
 
-export interface InspectRequest
-  extends Omit<ScrapeRequest, "maxTier" | "skipHttp" | "consoleLogs" | "networkLogs" | "redirectChain"> {
+export interface InspectRequest extends Omit<
+  ScrapeRequest,
+  "maxTier" | "skipHttp" | "consoleLogs" | "networkLogs" | "redirectChain"
+> {
   maxTier?: 2 | 3 | 4
 }
 

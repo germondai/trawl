@@ -43,6 +43,7 @@ const ALPHA_VISIBLE = 40
 const MIN_DISTINCT_COLORS = 24
 const SIGNATURE_COLS = 32
 const SIGNATURE_ROWS = 24
+const CELL_CHANGE = 24
 
 const alphaAt = (img: RgbaImage, x: number, y: number) => img.pixels[(y * img.width + x) * 4 + 3] ?? 0
 const quantized = (img: RgbaImage, i: number) =>
@@ -67,23 +68,29 @@ function opaqueBounds(img: RgbaImage) {
   return maxX < minX ? undefined : { minX, minY, maxX, maxY }
 }
 
+export interface CanvasSummary {
+  blank: boolean
+  cells: Uint32Array
+}
+
 /**
- * Whether the canvas holds a rendered puzzle, and a signature of its content that changes
- * when the challenge moves to another image. `colorStride` is the sampling distance, in
- * sample pixels, used to count distinct colours.
+ * Whether the canvas holds a rendered puzzle, and its colour at a grid of points to compare
+ * with {@link canvasChange}. `colorStride` is the sampling distance, in sample pixels, used
+ * to count distinct colours.
  */
-export function summarizeCanvas(img: RgbaImage, colorStride = 1): { blank: boolean; signature: number } {
-  if (!validImage(img)) return { blank: true, signature: 0 }
-  let signature = 2166136261
+export function summarizeCanvas(img: RgbaImage, colorStride = 1): CanvasSummary {
+  const cells = new Uint32Array(SIGNATURE_COLS * SIGNATURE_ROWS)
+  if (!validImage(img)) return { blank: true, cells }
   for (let row = 0; row < SIGNATURE_ROWS; row++) {
     const y = Math.min(img.height - 1, Math.floor(((row + 0.5) * img.height) / SIGNATURE_ROWS))
     for (let col = 0; col < SIGNATURE_COLS; col++) {
       const x = Math.min(img.width - 1, Math.floor(((col + 0.5) * img.width) / SIGNATURE_COLS))
-      signature = Math.imul(signature ^ quantized(img, (y * img.width + x) * 4), 16777619) >>> 0
+      const i = (y * img.width + x) * 4
+      cells[row * SIGNATURE_COLS + col] = (img.pixels[i] << 16) | (img.pixels[i + 1] << 8) | img.pixels[i + 2]
     }
   }
   const bounds = opaqueBounds(img)
-  if (!bounds) return { blank: true, signature }
+  if (!bounds) return { blank: true, cells }
   const colors = new Set<number>()
   const stride = Math.max(1, Math.round(colorStride))
   for (let y = bounds.minY; y <= bounds.maxY && colors.size < MIN_DISTINCT_COLORS; y += stride) {
@@ -92,7 +99,24 @@ export function summarizeCanvas(img: RgbaImage, colorStride = 1): { blank: boole
       if (img.pixels[i + 3] !== 0) colors.add(quantized(img, i))
     }
   }
-  return { blank: colors.size < MIN_DISTINCT_COLORS, signature }
+  return { blank: colors.size < MIN_DISTINCT_COLORS, cells }
+}
+
+/** The share of grid points (0 to 1) whose colour moved noticeably between two summaries. */
+export function canvasChange(a: CanvasSummary, b: CanvasSummary): number {
+  if (a.cells.length !== b.cells.length || !a.cells.length) return 1
+  let changed = 0
+  for (let i = 0; i < a.cells.length; i++) {
+    const x = a.cells[i]
+    const y = b.cells[i]
+    if (
+      Math.abs((x >> 16) - (y >> 16)) > CELL_CHANGE ||
+      Math.abs(((x >> 8) & 255) - ((y >> 8) & 255)) > CELL_CHANGE ||
+      Math.abs((x & 255) - (y & 255)) > CELL_CHANGE
+    )
+      changed++
+  }
+  return changed / a.cells.length
 }
 
 interface Blob {

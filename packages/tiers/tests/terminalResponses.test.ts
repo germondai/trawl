@@ -107,6 +107,7 @@ describe("terminal response classification", () => {
         {
           cloudflare: unexpected,
           ddosGuard: unexpected,
+          kasada: unexpected,
           imperva: unexpected,
           akamai: unexpected,
           awsWaf: unexpected,

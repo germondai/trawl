@@ -8,6 +8,14 @@ on:
         required: false
         type: boolean
         default: true
+      container_matrix:
+        description: Verify standard and baseline images on AMD64 and ARM64 without publishing
+        type: boolean
+        default: false
+      android_apk:
+        description: Build unsigned Android verification APKs for ARM64 and ARMv7
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       ref:
@@ -39,7 +47,7 @@ jobs:
         run: python3 scripts/ci-scope.py
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
       - uses: actions/setup-node@v7
         with:
           node-version: 26.14.0
@@ -93,7 +101,7 @@ jobs:
         run: bun scripts/check-cli-package.ts
 
   browser-smoke:
-    if: ${{ inputs.resource_tests }}
+    if: ${{ inputs.resource_tests && !inputs.container_matrix }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -106,3 +114,154 @@ jobs:
         env:
           TRAWL_POOL_RESOURCE_TESTS: "1"
         run: bash scripts/browser-checks.sh trawl-smoke
+
+  container-verify:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.container_matrix }}
+    permissions:
+      contents: read
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        arch: [amd64, arm64]
+        variant: [standard, baseline]
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v4
+      - name: Build verification image without publishing
+        id: image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ${{ matrix.variant == 'baseline' && 'apps/api/Dockerfile.baseline' || 'apps/api/Dockerfile' }}
+          platforms: linux/${{ matrix.arch }}
+          tags: trawl-verify:local
+          push: false
+          load: true
+          provenance: false
+          cache-from: type=gha,scope=${{ matrix.variant == 'baseline' && 'trawl-baseline' || 'trawl-release-default' }}-linux/${{ matrix.arch }}
+      - name: Record source and image identity
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+          BUILD_METADATA: ${{ steps.image.outputs.metadata }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/trawl-verify"
+          git rev-parse HEAD > "$RUNNER_TEMP/trawl-verify/source-sha.txt"
+          docker image inspect --format '{{.Id}}' trawl-verify:local > "$RUNNER_TEMP/trawl-verify/image-id.txt"
+          architecture=$(docker image inspect --format '{{.Architecture}}' trawl-verify:local)
+          test "$architecture" = "$EXPECTED_ARCH"
+          printf '%s\n' "$architecture" > "$RUNNER_TEMP/trawl-verify/architecture.txt"
+          printf '%s\n' "$BUILD_METADATA" > "$RUNNER_TEMP/trawl-verify/build-metadata.json"
+      - name: Check health and compatibility endpoint
+        run: |
+          set -o pipefail
+          bash scripts/runtime-smoke.sh trawl-verify:local | tee "$RUNNER_TEMP/trawl-verify/runtime-smoke.log"
+      - name: Check owned browser and resource fixtures once
+        if: ${{ inputs.resource_tests && matrix.arch == 'amd64' && matrix.variant == 'standard' }}
+        env:
+          TRAWL_POOL_RESOURCE_TESTS: "1"
+        run: |
+          set -o pipefail
+          bash scripts/browser-checks.sh trawl-verify:local | tee "$RUNNER_TEMP/trawl-verify/browser-checks.log"
+      - name: Scan the built image
+        env:
+          ARCH: ${{ matrix.arch }}
+          GOMAXPROCS: "1"
+        run: |
+          case "$ARCH" in
+            amd64)
+              asset=Linux-64bit
+              checksum=c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
+              ;;
+            arm64)
+              asset=Linux-ARM64
+              checksum=fd74c0251b136a68532f1cdbe38c3a52c2da1b4f11b0b81f643babfbc36ca595
+              ;;
+            *) exit 1 ;;
+          esac
+          curl --fail --location --retry 2 --max-time 120 \
+            "https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_${asset}.tar.gz" \
+            --output "$RUNNER_TEMP/trivy.tar.gz"
+          printf '%s  %s\n' "$checksum" "$RUNNER_TEMP/trivy.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/trivy.tar.gz" -C "$RUNNER_TEMP" trivy
+          nice -n 10 "$RUNNER_TEMP/trivy" image --image-src docker --scanners vuln --parallel 1 --timeout 10m \
+            --format json --output "$RUNNER_TEMP/trawl-verify/trivy.json" trawl-verify:local
+      - name: Retain verification evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: container-report-${{ matrix.variant }}-${{ matrix.arch }}
+          path: ${{ runner.temp }}/trawl-verify/
+          retention-days: 7
+          if-no-files-found: warn
+
+  android-verify:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.android_apk }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      CARGO_BUILD_JOBS: "2"
+      GRADLE_OPTS: -Dorg.gradle.workers.max=2 -Dorg.gradle.daemon=false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26.14.0
+      - name: Select installed Android toolchain
+        run: |
+          test -x "$JAVA_HOME_21_X64/bin/java"
+          test -d "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64"
+          test -f "$ANDROID_HOME/platforms/android-36/android.jar"
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_21_X64/bin" >> "$GITHUB_PATH"
+          echo "NDK_HOME=$ANDROID_NDK_HOME" >> "$GITHUB_ENV"
+          rustup target add aarch64-linux-android armv7-linux-androideabi
+      - run: bun install --frozen-lockfile
+      - run: bun --cwd packages/client build
+      - name: Build unsigned Android verification APKs
+        run: bun --cwd apps/desktop android:build
+      - name: Check APK architectures and record identity
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, subprocess, zipfile
+          root = pathlib.Path('apps/desktop/src-tauri/gen/android/app/build/outputs/apk')
+          apks = sorted(root.rglob('*.apk'))
+          expected = {'arm64-v8a', 'armeabi-v7a'}
+          found = set()
+          rows = []
+          assert apks, 'No Android APKs produced'
+          for apk in apks:
+              with zipfile.ZipFile(apk) as archive:
+                  abis = {name.split('/')[1] for name in archive.namelist() if name.startswith('lib/') and name.endswith('/libtrawl_desktop.so')}
+              assert abis and abis <= expected, (str(apk), sorted(abis))
+              found.update(abis)
+              rows.append({'file': str(apk), 'abis': sorted(abis), 'sha256': hashlib.sha256(apk.read_bytes()).hexdigest(), 'bytes': apk.stat().st_size})
+          assert found == expected, sorted(found)
+          report = {'source': subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(), 'signing': 'unsigned verification artifacts', 'apks': rows}
+          output = pathlib.Path(os.environ['RUNNER_TEMP']) / 'android-verification.json'
+          output.write_text(json.dumps(report, indent=2) + '\n')
+          PY
+      - uses: actions/upload-artifact@v7
+        with:
+          name: trawl-android-unsigned
+          path: |
+            apps/desktop/src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+            ${{ runner.temp }}/android-verification.json
+          retention-days: 7
+          if-no-files-found: error

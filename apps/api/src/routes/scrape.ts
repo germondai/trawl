@@ -11,6 +11,7 @@ import { requestId } from "../logger"
 import { type MetricsStore, metrics } from "../metrics"
 import { preparePageOperation } from "../pageContent/options"
 import { runLoggedScrape } from "../requestLogging"
+import { serializeResponseBody } from "../responseBody"
 import { requestUrl, validateScrapeRequest } from "../validation"
 
 // Native TRAWL API - richer response (tier, timings, sessionCached).
@@ -80,7 +81,7 @@ export function scrapeRoute(
           parameters: sessionId === undefined ? (body as unknown as Record<string, unknown>) : { ...body, sessionId },
         },
       )
-      return { ...(output ?? result), requestId: id }
+      return { ...(output ?? serializeResponseBody(result, req.responseBody)), requestId: id }
     } catch (err) {
       if (err instanceof RequestValidationError) {
         set.status = err.statusCode

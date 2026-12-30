@@ -37,7 +37,7 @@ import {
   sanitizeHeaders,
 } from "./utils/sanitize"
 import { prepareTargetRequest } from "./utils/targetRequest"
-import { tier1UserAgent } from "./utils/tier1Transport"
+import { TIER1_TRANSPORT, tier1UserAgent } from "./utils/tier1Transport"
 import { traceStage } from "./utils/trace"
 import { snapshotWafEvidence, type WafEvidence, wafUnavailable } from "./utils/waf"
 
@@ -96,6 +96,8 @@ export interface OrchestratorDeps {
   // The caller pinned req.proxy to a configured pool endpoint for this request.
   proxyFromPool?: boolean
   residentialProxyPool?: ProxyPool
+  // Extra GET/HEAD attempts across selected residential pool endpoints for one request.
+  residentialProxyReconnects?: number
   // Deployment-wide lower bound for the escalation ladder. API request flags may
   // raise this floor, but never lower it.
   minTier?: TierResult["tier"]
@@ -292,7 +294,12 @@ async function scrapeWithinBudget(
   const domain = extractDomain(req.url)
   const explicitProxy = req.proxy
   const callerProxy = deps.proxyFromPool ? undefined : explicitProxy
-  const tier1Proxy = explicitProxy && /^https?:\/\//i.test(explicitProxy) ? explicitProxy : undefined
+  // Bun's fetch routes HTTP(S) proxies only; node-wreq and the local HTTP public-egress
+  // tunnel also carry SOCKS5 without falling back direct.
+  const tier1SupportsSocks = TIER1_TRANSPORT === "wreq" || Boolean(deps.networkProxy)
+  const tier1AcceptsProxy = (proxy: string | undefined) =>
+    Boolean(proxy && (/^https?:\/\//i.test(proxy) || (/^socks5:\/\//i.test(proxy) && tier1SupportsSocks)))
+  const tier1Proxy = explicitProxy && tier1AcceptsProxy(explicitProxy) ? explicitProxy : undefined
   const trustedProxyCa = explicitProxy ? await deps.trustedProxyCa?.(explicitProxy) : undefined
   const skipTier1ForProxy = Boolean(explicitProxy && !tier1Proxy)
 
@@ -545,12 +552,13 @@ async function scrapeWithinBudget(
   const safeMethod = !req.method || req.method === "GET" || req.method === "HEAD"
   const httpReplayPost = req.method === "POST" && req.httpReplay === true
   const replayJar = httpReplayPost ? HttpSessionCookies.fromClearance : HttpSessionCookies.from
+  // A proxy-bound session replays only over the same resolved route, never direct.
+  const replayProxy = session?.proxyId && tier1AcceptsProxy(sessionProxy) ? sessionProxy : undefined
+  const tier1RequestProxy = replayProxy ?? tier1Proxy
   const httpSession =
     minTier === 1 &&
     !ignoreCertificateErrors &&
-    !explicitProxy &&
-    !deps.proxyPool &&
-    !session?.proxyId &&
+    (session?.proxyId ? replayProxy !== undefined : !explicitProxy && !deps.proxyPool) &&
     (safeMethod || httpReplayPost) &&
     !req.screenshot &&
     !req.consoleLogs &&
@@ -576,7 +584,7 @@ async function scrapeWithinBudget(
     const clientUserAgent =
       (deps.trustedProxyHeaders && sanitizedHeaders?.["user-agent"]) || tier1UserAgent(tier1Fingerprint.userAgent)
     const tier1Runner = runners.tier1 ?? runTier1
-    const tier1NetworkProxy = networkProxy ? await budget.run(async () => networkProxy(tier1Proxy)) : undefined
+    const tier1NetworkProxy = networkProxy ? await budget.run(async () => networkProxy(tier1RequestProxy)) : undefined
     const fetchHttp = (userAgent: string, jar?: HttpSessionCookies) => {
       const boundedReplay = Boolean(jar) && !httpReplayPost
       const httpTimeout = boundedReplay
@@ -587,7 +595,7 @@ async function scrapeWithinBudget(
         { ...sanitizedHeaders, "User-Agent": userAgent },
         req.method,
         target.body,
-        tier1Proxy,
+        tier1RequestProxy,
         deps.validateOutboundUrl,
         ignoreCertificateErrors,
         trustedProxyCa,
@@ -642,7 +650,9 @@ async function scrapeWithinBudget(
     }
     capture.anubisDetected = t1.reason === "anubis-challenge"
     if (ignoreCertificateErrors) certificateError = t1.certificateError
-    const crossed1 = hasUsablePayload(t1) ? await refuseCrossed(t1.effectiveUrl, httpUserAgent, tier1Proxy) : undefined
+    const crossed1 = hasUsablePayload(t1)
+      ? await refuseCrossed(t1.effectiveUrl, httpUserAgent, tier1RequestProxy)
+      : undefined
     emit(crossed1 ? crossedTiming(t1, crossed1) : t1)
     if (t1.status === "error" && t1.reason?.match(/^cloudflare-origin-http-52[0-6]$/)) throw failure(t1.reason)
     if (explicitProxy && t1.status === "error" && t1.reason?.startsWith("proxy-")) {
@@ -665,7 +675,7 @@ async function scrapeWithinBudget(
         sessionCached: Boolean(jar),
         timings,
         totalMs: Date.now() - totalStart,
-        proxyUsed: Boolean(tier1Proxy),
+        proxyUsed: Boolean(tier1RequestProxy),
         certificateError,
         body: t1.body,
         responseHeaders: t1.responseHeaders,
@@ -787,9 +797,9 @@ async function scrapeWithinBudget(
             cookies: t2.cookies,
             userAgent: session.userAgent,
             savedAt: Date.now(),
-            httpOrigin: sessionProxy ? undefined : httpOrigin(t2.effectiveUrl),
+            httpOrigin: httpOrigin(t2.effectiveUrl),
             httpReplay:
-              !sessionProxy && httpOrigin(t2.effectiveUrl) && isHtmlContentType(t2.contentType)
+              httpOrigin(t2.effectiveUrl) && isHtmlContentType(t2.contentType)
                 ? httpReplayProof(t2.effectiveUrl ?? req.url, t2.html ?? "", t2.cookies)
                 : undefined,
           })
@@ -905,9 +915,9 @@ async function scrapeWithinBudget(
             userAgent: t3.userAgent ?? handle.fingerprint.userAgent,
             savedAt: Date.now(),
             proxyId: proxy3 ? proxyIdentity(proxy3) : undefined,
-            httpOrigin: proxy3 ? undefined : httpOrigin(t3.effectiveUrl),
+            httpOrigin: httpOrigin(t3.effectiveUrl),
             httpReplay:
-              !proxy3 && httpOrigin(t3.effectiveUrl) && isHtmlContentType(t3.contentType)
+              httpOrigin(t3.effectiveUrl) && isHtmlContentType(t3.contentType)
                 ? httpReplayProof(t3.effectiveUrl ?? req.url, t3.html ?? "", cookies)
                 : undefined,
           })
@@ -948,7 +958,10 @@ async function scrapeWithinBudget(
 
     // Tier 4: residential proxy escalation - requires at least one residential proxy,
     // supplied either per-request (req.proxy) or via the configured residential pool.
-    let proxy4 = forcedTier4Proxy ?? callerProxy ?? deps.residentialProxyPool?.next(domain) ?? explicitProxy
+    const selectedResidential =
+      callerProxy !== undefined ? undefined : (forcedTier4Proxy ?? deps.residentialProxyPool?.next(domain))
+    let proxy4 = callerProxy ?? selectedResidential ?? explicitProxy
+    let fromResidentialPool = selectedResidential !== undefined
     if (!proxy4) {
       throw failure(
         tier3Failure
@@ -959,6 +972,8 @@ async function scrapeWithinBudget(
 
     let t4: Awaited<ReturnType<typeof runTier4>>
     const runTier4Lazy = runners.tier4 ?? (await import("./tiers/4")).runTier4
+    // Reconnects have their own budget: a blocked exit does not use up MAX_PROXY_ATTEMPTS.
+    let reconnectsLeft = Math.max(deps.residentialProxyReconnects ?? 0, 0)
     for (let attempt = 0; ; attempt++) {
       console.log(`[orchestrator] Tier 4 via residential proxy: ${proxy4.replace(/\/\/[^@]*@/, "//**@")}`)
       budget.check()
@@ -1001,12 +1016,27 @@ async function scrapeWithinBudget(
         continue
       }
       const pool = deps.residentialProxyPool
-      if (t4.status !== "blocked" || callerProxy || !pool || attempt + 1 >= MAX_PROXY_ATTEMPTS) break
+      if (t4.status !== "blocked" || callerProxy || !pool) break
+      if (
+        reconnectsLeft > 0 &&
+        fromResidentialPool &&
+        (req.method === undefined || req.method === "GET" || req.method === "HEAD")
+      ) {
+        await checkPostReplay(t4)
+        reconnectsLeft--
+        attempt--
+        console.log(
+          `[orchestrator] Tier 4 blocked, reconnecting residential proxy ${proxy4.replace(/\/\/[^@]*@/, "//**@")}`,
+        )
+        continue
+      }
+      if (attempt + 1 >= MAX_PROXY_ATTEMPTS) break
       await checkPostReplay(t4)
       pool.markBad(proxy4)
       const next = pool.next(domain)
       if (!next || next === proxy4) break
       proxy4 = next
+      fromResidentialPool = true
     }
     const crossed4 = hasUsablePayload(t4) ? await refuseCrossed(t4.effectiveUrl, t4.userAgent, proxy4) : undefined
     emit(crossed4 ? crossedTiming(t4, crossed4) : t4)
@@ -1018,6 +1048,11 @@ async function scrapeWithinBudget(
           userAgent: t4.userAgent ?? handle.fingerprint.userAgent,
           savedAt: Date.now(),
           proxyId: proxyIdentity(proxy4),
+          httpOrigin: httpOrigin(t4.effectiveUrl),
+          httpReplay:
+            httpOrigin(t4.effectiveUrl) && isHtmlContentType(t4.contentType)
+              ? httpReplayProof(t4.effectiveUrl ?? req.url, t4.html ?? "", cookies)
+              : undefined,
         })
       }
       return {

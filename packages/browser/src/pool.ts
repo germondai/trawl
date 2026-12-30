@@ -9,9 +9,9 @@ import { toPlaywrightProxy } from "./proxy"
 // The pool accepts any structurally-compatible browser (Playwright OR patchright) -
 // browsers exported from one aren't structurally assignable to the other in their
 // own TypeScript types, so `any` is the pragmatic escape hatch here.
-// biome-ignore lint/suspicious/noExplicitAny: see comment above
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- see comment above
 type Browser = any
-// biome-ignore lint/suspicious/noExplicitAny: see comment above
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- see comment above
 type BrowserContext = any
 
 // Closing a Camoufox browser or context can hang indefinitely when a content process is
@@ -174,8 +174,7 @@ export class BrowserPool {
   private exhaustedTotal = 0
   private acquireWaitMsTotal = 0
   private memoryUsage?: () =>
-    | { currentBytes: number | null; limitBytes: number | null; workingSetBytes?: number }
-    | undefined
+    { currentBytes: number | null; limitBytes: number | null; workingSetBytes?: number } | undefined
 
   constructor({
     poolSize,
@@ -1206,9 +1205,9 @@ export class BrowserPool {
 
 // These preserve the caller's Playwright or Patchright types; the two libraries are
 // structurally incompatible even though both expose the same runtime methods.
-// biome-ignore lint/suspicious/noExplicitAny: see comment above
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- see comment above
 type FreshBrowser = any
-// biome-ignore lint/suspicious/noExplicitAny: see comment above
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- see comment above
 type FreshContext = any
 export const newFreshContext = async (
   browser: FreshBrowser,

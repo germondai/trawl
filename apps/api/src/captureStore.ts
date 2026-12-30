@@ -246,9 +246,11 @@ export class CaptureStore {
       this.rowCount--
     }
     this.db
-      ?.query(`INSERT INTO captures VALUES(?,?,?,?,?,?,?,?)
+      ?.query(
+        `INSERT INTO captures VALUES(?,?,?,?,?,?,?,?)
       ON CONFLICT(request_id) DO UPDATE SET request_at=excluded.request_at, created=excluded.created,
-      mode=excluded.mode,data=excluded.data,stored_bytes=excluded.stored_bytes,files=excluded.files,pending=excluded.pending`)
+      mode=excluded.mode,data=excluded.data,stored_bytes=excluded.stored_bytes,files=excluded.files,pending=excluded.pending`,
+      )
       .run(
         manifest.requestId,
         manifest.requestAt,
@@ -503,8 +505,10 @@ export class CaptureStore {
       .all(this.now() - this.policy.retentionMs) as Row[]
     for (const row of expired) await this.expire(row, "expired", "retention-age")
     const old = this.db
-      .query(`SELECT * FROM captures WHERE created < ? OR request_id IN (
-      SELECT request_id FROM captures ORDER BY created DESC,request_id DESC LIMIT -1 OFFSET ?)`)
+      .query(
+        `SELECT * FROM captures WHERE created < ? OR request_id IN (
+      SELECT request_id FROM captures ORDER BY created DESC,request_id DESC LIMIT -1 OFFSET ?)`,
+      )
       .all(this.now() - INDEX_RETENTION_MS, INDEX_RECORDS) as Row[]
     for (const row of old) {
       await this.removeFiles(row)
@@ -513,8 +517,7 @@ export class CaptureStore {
     }
     while (this.used > this.policy.totalBytes || this.readyRecords() > this.policy.records) {
       const row = this.db.query("SELECT * FROM captures WHERE files > 0 ORDER BY created,request_id LIMIT 1").get() as
-        | Row
-        | undefined
+        Row | undefined
       if (!row) break
       await this.expire(row, "expired", "storage-quota")
     }

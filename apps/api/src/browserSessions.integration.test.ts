@@ -8,7 +8,8 @@ import { scrapeRoute } from "./routes/scrape"
 import { sessionsRoute } from "./routes/sessions"
 import { v1Route } from "./routes/v1"
 
-const createApi = () => new Elysia().use(sessionsRoute()).use(scrapeRoute()).use(v1Route()).listen(0)
+const createApi = () =>
+  new Elysia().use(sessionsRoute()).use(scrapeRoute()).use(v1Route()).listen({ hostname: "127.0.0.1", port: 0 })
 
 describe.skipIf(process.env.TRAWL_BROWSER_SESSION_TESTS !== "1")("persistent browser session integration", () => {
   let fixture: ReturnType<typeof Bun.serve>
@@ -31,6 +32,7 @@ describe.skipIf(process.env.TRAWL_BROWSER_SESSION_TESTS !== "1")("persistent bro
   }
   beforeAll(async () => {
     fixture = Bun.serve({
+      hostname: "127.0.0.1",
       port: 0,
       async fetch(request) {
         const path = new URL(request.url).pathname
@@ -85,6 +87,47 @@ describe.skipIf(process.env.TRAWL_BROWSER_SESSION_TESTS !== "1")("persistent bro
       await fixture?.stop(true)
     }
   }, 60000)
+
+  test.each([
+    {
+      id: "svg",
+      html: '<svg width="200" height="200" style="overflow:hidden"><rect id="target" x="20" y="20" width="80" height="80" fill="blue"/></svg>',
+    },
+    {
+      id: "fixed",
+      html: '<div style="width:100px;height:100px;overflow:hidden"><button id="target" style="position:fixed;left:300px;top:200px;width:80px;height:40px">Owned</button></div>',
+    },
+    {
+      id: "tall-frame",
+      html: '<div style="height:600px"></div><iframe id="frame" style="width:400px;height:1400px" srcdoc="&lt;!doctype html&gt;&lt;body style=&quot;margin:0&quot;&gt;&lt;button id=&quot;target&quot; style=&quot;position:absolute;left:20px;top:1200px;width:80px;height:40px&quot;&gt;Owned&lt;/button&gt;&lt;/body&gt;"></iframe>',
+    },
+  ])("hover reaches visible $id targets with overflow ancestors", async ({ id, html }) => {
+    const sessionId = `pointer-${id}`
+    expect((await send("/sessions", { id: sessionId, keepPage: true })).status).toBe(201)
+    try {
+      // Keep about:blank in quirks mode to cover its special handling of a bare :hover selector.
+      expect(
+        (await send(`/sessions/${sessionId}/eval`, { expression: `document.body.innerHTML = ${JSON.stringify(html)}` }))
+          .status,
+      ).toBe(200)
+      const hovered = await send(`/sessions/${sessionId}/hover`, {
+        selector: "#target",
+        ...(id === "tall-frame" ? { frame: "#frame" } : {}),
+        steps: 1,
+        maxTimeout: 2000,
+      })
+      expect(hovered.status, JSON.stringify(hovered.body)).toBe(200)
+      const observed = await send(`/sessions/${sessionId}/eval`, {
+        expression:
+          id === "tall-frame"
+            ? 'document.querySelector("#frame").contentDocument.querySelector("#target").matches(":scope:hover")'
+            : 'document.querySelector("#target").matches(":scope:hover")',
+      })
+      expect(observed.body.value).toBe(true)
+    } finally {
+      expect((await send(`/sessions/${sessionId}`, undefined, "DELETE")).status).toBe(200)
+    }
+  })
 
   test("native login persists through /v1, isolates sessions and never enters the shared cache", async () => {
     expect((await send("/sessions", { id: "login" })).status).toBe(201)

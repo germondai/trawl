@@ -121,6 +121,7 @@ function handleWithProxyChallenges(
     },
     off: () => {},
     mainFrame: () => page,
+    isClosed: () => false,
     setExtraHTTPHeaders: async () => {},
     goto: async () => {
       emit(challenges, 407)
@@ -156,6 +157,17 @@ function handleWithProxyChallenges(
 }
 
 describe("browser proxy authentication", () => {
+  test("a proxy rejection keeps its authentication reason when the page also closes", async () => {
+    const handle = handleWithProxyChallenges(2, {
+      navigationError: "page.goto: Target page, context or browser has been closed",
+    })
+    handle.page.isClosed = () => true
+    const result = await runTier3("https://target.example/", handle, 1000, "http://user:wrong@proxy.example:8080")
+    expect(result.status).toBe("error")
+    expect(result.reason).toBe("proxy-authentication-failed")
+    expect(result.html).toBeUndefined()
+  })
+
   test("a pending reload's first challenge does not reject the previous settled page", async () => {
     const handle = handleWithProxyChallenges(0, {
       pageUrl: "https://target.example/",
