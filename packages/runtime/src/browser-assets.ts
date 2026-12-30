@@ -42,6 +42,6 @@ export const geoipAsset: Download = {
 }
 export const uboAsset: Download = {
   size: 6371851,
-  url: "https://addons.mozilla.org/firefox/downloads/file/5282683/ublock_origin-1.76.6.xpi",
+  url: "https://github.com/gorhill/uBlock/releases/download/1.76.6/uBlock0_1.76.6.firefox.signed.xpi",
   sha256: "debffadf7d5117bd2d4e9218e27bfdf3112544fd2e87f14882d274a11dc95375",
 }
