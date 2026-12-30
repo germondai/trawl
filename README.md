@@ -89,23 +89,23 @@ Measured **2026-10-17** on a development build after v1.8.0. These are verified 
 
 Use a native app for a managed local instance or a remote connection. For a server deployment, use the [Docker quick start](#quick-start) or a headless runtime.
 
-Packages below are from [v2.0.1](https://github.com/germondai/trawl/releases/tag/v2.0.1).
+Packages below are from [v2.1.0](https://github.com/germondai/trawl/releases/tag/v2.1.0).
 
 | System | Architecture | App installer | Runtime ZIP |
 | --- | --- | --- | --- |
-| macOS | ARM64 (Apple Silicon) | [DMG](https://github.com/germondai/trawl/releases/download/v2.0.1/TRAWL_2.0.1_darwin-aarch64.dmg) | [ZIP](https://github.com/germondai/trawl/releases/download/v2.0.1/trawl-runtime-darwin-arm64.zip) |
-| macOS | x64 (Intel) | [DMG](https://github.com/germondai/trawl/releases/download/v2.0.1/TRAWL_2.0.1_darwin-x86_64.dmg) | [ZIP](https://github.com/germondai/trawl/releases/download/v2.0.1/trawl-runtime-darwin-x64.zip) |
-| Windows | x64 (AMD64) | [EXE](https://github.com/germondai/trawl/releases/download/v2.0.1/TRAWL_2.0.1_windows-x86_64.exe) | [ZIP](https://github.com/germondai/trawl/releases/download/v2.0.1/trawl-runtime-win32-x64.zip) |
-| Linux | AMD64 (x86_64) | [DEB](https://github.com/germondai/trawl/releases/download/v2.0.1/TRAWL_2.0.1_linux-x86_64.deb) | [ZIP](https://github.com/germondai/trawl/releases/download/v2.0.1/trawl-runtime-linux-x64.zip) |
-| Linux | ARM64 (aarch64) | [DEB](https://github.com/germondai/trawl/releases/download/v2.0.1/TRAWL_2.0.1_linux-aarch64.deb) | [ZIP](https://github.com/germondai/trawl/releases/download/v2.0.1/trawl-runtime-linux-arm64.zip) |
-| Android | ARM64 | [APK](https://github.com/germondai/trawl/releases/download/v2.0.1/TRAWL_2.0.1_android-aarch64.apk) | Not published |
-| Android | ARMv7 (32-bit) | [APK](https://github.com/germondai/trawl/releases/download/v2.0.1/TRAWL_2.0.1_android-armv7.apk) | Not published |
+| macOS | ARM64 (Apple Silicon) | [DMG](https://github.com/germondai/trawl/releases/download/v2.1.0/TRAWL_2.1.0_darwin-aarch64.dmg) | [ZIP](https://github.com/germondai/trawl/releases/download/v2.1.0/trawl-runtime-darwin-arm64.zip) |
+| macOS | x64 (Intel) | [DMG](https://github.com/germondai/trawl/releases/download/v2.1.0/TRAWL_2.1.0_darwin-x86_64.dmg) | [ZIP](https://github.com/germondai/trawl/releases/download/v2.1.0/trawl-runtime-darwin-x64.zip) |
+| Windows | x64 (AMD64) | [EXE](https://github.com/germondai/trawl/releases/download/v2.1.0/TRAWL_2.1.0_windows-x86_64.exe) | [ZIP](https://github.com/germondai/trawl/releases/download/v2.1.0/trawl-runtime-win32-x64.zip) |
+| Linux | AMD64 (x86_64) | [DEB](https://github.com/germondai/trawl/releases/download/v2.1.0/TRAWL_2.1.0_linux-x86_64.deb) | [ZIP](https://github.com/germondai/trawl/releases/download/v2.1.0/trawl-runtime-linux-x64.zip) |
+| Linux | ARM64 (aarch64) | [DEB](https://github.com/germondai/trawl/releases/download/v2.1.0/TRAWL_2.1.0_linux-aarch64.deb) | [ZIP](https://github.com/germondai/trawl/releases/download/v2.1.0/trawl-runtime-linux-arm64.zip) |
+| Android | ARM64 | [APK](https://github.com/germondai/trawl/releases/download/v2.1.0/TRAWL_2.1.0_android-aarch64.apk) | Not published |
+| Android | ARMv7 (32-bit) | [APK](https://github.com/germondai/trawl/releases/download/v2.1.0/TRAWL_2.1.0_android-armv7.apk) | Not published |
 
 Linux app installers are DEB packages for Debian and Ubuntu. Android's on-device runtime is included in the APK.
 
 See the [installation guide](INSTALLATION.md) for platform requirements, upgrade instructions and publisher-signing limitations, and the [CLI and runtime guide](apps/docs/getting-started/cli.md) for headless setup. The headless x64 bundles use the standard Bun runtime; Linux hosts needing the compatibility build can use the [baseline Docker image](#docker-images).
 
-The [CLI](packages/cli/README.md) and [TypeScript SDK](packages/client/README.md) use independent `1.0.0` versions.
+The [CLI](packages/cli/README.md) uses version `1.0.0`; the [TypeScript SDK](packages/client/README.md) uses version `1.1.0`. They are versioned independently from the application.
 
 ## Quick start
 
@@ -120,14 +120,14 @@ docker run -d --name trawl \
   -e MCP_ENABLED=true \
   -e METRICS_DASHBOARD_ENABLED=true \
   -v trawl_metrics:/data/metrics \
-  ghcr.io/germondai/trawl:2.0.1
+  ghcr.io/germondai/trawl:2.1.0
 
 curl http://localhost:8191/health
 ```
 
 Open [the local dashboard](http://localhost:8191/dashboard). Keep the API and MCP endpoint on a trusted network; dashboard history survives container recreation through the mounted volume.
 
-For Redis and Compose deployments, see the [quick-start guide](apps/docs/getting-started/quick-start.md) and [Compose examples](apps/docs/deployment/docker-compose.md). Use `:2.0.1-baseline` on older CPUs or NAS hardware.
+For Redis and Compose deployments, see the [quick-start guide](apps/docs/getting-started/quick-start.md) and [Compose examples](apps/docs/deployment/docker-compose.md). Use `:2.1.0-baseline` on older CPUs or NAS hardware.
 
 <details>
 <summary>Dashboard preview</summary>
@@ -156,7 +156,7 @@ Returns HTML, cookies, the winning tier and timings. Set `solveEmbeddedCaptchas:
 
 The `packages/client` workspace provides a typed client for Node.js, Bun, Deno and
 browser applications, including scrape options, session handles and structured errors.
-Install it with `npm install @trawltools/client@1.0.0`. [Client guide](packages/client/README.md).
+Install it with `npm install @trawltools/client@1.1.0`. [Client guide](packages/client/README.md).
 
 ### Prowlarr, Jackett and FlareSolverr clients
 
@@ -218,8 +218,8 @@ Enable `MITM_ENABLED=true` and point your HTTP-compatible client at port `8192`.
 
 | Tags | Architectures | Use case |
 | --- | --- | --- |
-| `:latest`, `:2.0.1` | AMD64, ARM64 | Standard release for modern hardware |
-| `:baseline`, `:2.0.1-baseline` | AMD64, ARM64 | Older x86 CPUs and NAS kernels |
+| `:latest`, `:2.1.0` | AMD64, ARM64 | Standard release for modern hardware |
+| `:baseline`, `:2.1.0-baseline` | AMD64, ARM64 | Older x86 CPUs and NAS kernels |
 | `:nightly`, `:nightly-<dev-sha>` | AMD64, ARM64 | Development builds from `dev` |
 
 All tags use `ghcr.io/germondai/trawl`. Both release variants are published for Linux AMD64 and ARM64. [Standalone containers and source builds](apps/docs/deployment/standalone.md).

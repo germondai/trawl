@@ -7,13 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-29
+
 ### Security
+
+- Build the WAF evidence classifier with Go 1.27.5 and golang.org/x/net 0.64.0 for upstream security fixes.
+- Use htmlparser2 11 through linkedom to remove the obsolete domutils 3 dependency while preserving existing HTML extraction behavior.
+
+- Update node-forge to 1.6.0, Hono to 4.13.26 and the desktop zbus dependencies to 5.19.1 and 6.9.0 for upstream security fixes.
 
 - Return only cookies applicable to the final page URL from Tier 2, keeping other sites' cookies out of native and FlareSolverr-compatible responses (#374).
 - Mark successful MCP tool outputs as untrusted external content and document client-side handling. Page content remains unchanged; the marker does not detect or block prompt injection (#370).
 
 ### Fixed
 
+- Enable JSON formatting explicitly when generating Android runtime assets so the build works with the shared formatter configuration.
 - Download the pinned uBlock Origin add-on from its official GitHub release so managed browser setup does not depend on Mozilla AMO availability (#376).
 - Release HTTP response bodies after the Anubis helper checks their status, including unsuccessful responses (#360).
 - Check image dimensions before decoding and copying Baxia picture data (#369).
@@ -44,6 +52,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `/scrape` and `/sessions/:id/scrape` no longer return `body` when `html` already carries the page. Text responses had shipped every source byte a second time as a JSON object keyed by byte index, which made a 677 KB HTML page a 1.6 MB response and a 4 MB PDF a 55 MB response. Binary responses keep the byte array. The new `responseBody` request option restores it (`"raw"`) or returns a base64 string with `bodyEncoding: "base64"` (`"base64"`).
 
 - Move the mouse along human-shaped paths throughout the hCaptcha solver instead of jumping to each target. Camoufox no longer animates pointer moves since the launcher migration. The pointer drifts around the widget during the pause before the checkbox and looks an image puzzle over before answering. Clicks, drags and the submit, refresh and audio controls glide onto their targets. The vision model's reply must now leave 6 seconds of the solve instead of 3, so the paced answer fits, and glides shorten as the deadline nears.
+
+### Compatibility
+
+- SDK 1.1.0 adds session `hover()` and `mouse()` methods and accepts base64 response bodies. These session methods require TRAWL 2.1.0 or newer. CLI 1.0.0 remains compatible and keeps its existing version.
+- Native HTML responses omit the duplicate `body` by default. Use `html` for page text or request `responseBody: "raw"` for the previous byte representation. The default binary representation and FlareSolverr response contract are unchanged.
+- FunCaptcha handling remains experimental. Provider acceptance and the actual `wreq` plus SOCKS5 network path remain unverified in the recorded local checks.
+
 
 ## [2.0.1] - 2026-12-16
 

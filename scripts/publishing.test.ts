@@ -330,7 +330,7 @@ test("ordinary pushes cannot start another full CI run", async () => {
   expect(ci.on.push).toBeUndefined()
   expect(ci.on.pull_request.branches).toEqual(["main", "dev"])
   // eslint-disable-next-line no-template-curly-in-string -- literal GitHub Actions expression.
-  expect(ci.jobs["browser-smoke"].if).toBe("${{ inputs.resource_tests }}")
+  expect(ci.jobs["browser-smoke"].if).toBe("${{ inputs.resource_tests && !inputs.container_matrix }}")
 })
 
 test("standard and baseline releases share one verification and publication gate", async () => {

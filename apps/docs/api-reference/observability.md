@@ -12,7 +12,7 @@ malformed or temporarily untrackable proposals are replaced by a server ID.
 Always use the final response header/body as confirmation. This does not make
 requests idempotent or safe to retry automatically.
 
-These resources are part of the unreleased v2 work. Older instances may not offer them;
+These resources are available in TRAWL 2.0.0 or newer. Older instances may not offer them;
 the desktop keeps using existing dashboard metrics where available.
 
 ## Enable access
@@ -227,7 +227,7 @@ On macOS/Windows hosts with an interactive graphical session, configure
 browser capacity; the normal headless pool remains separate. Open headed debug session
 creates a named retained session through the existing session API and selects it in
 New request. Sending a request then uses that session's visible window on the **host**.
-The unpublished SDK can also use `trawl.sessions.create({ headful: true, keepPage: true })`.
+The SDK can also use `trawl.sessions.create({ headful: true, keepPage: true })`.
 
 Desktop-created sessions have a `desktop-debug-…` ID and offer Close debug session
 while idle. They remain visible/listed until closed or expired; leaving the view or
@@ -241,7 +241,7 @@ a window on your client computer. Use the inspector preview; remote desktop/VNC 
 outside this feature. Native platform/signing verification remains required before
 public v2 distribution.
 
-## Unpublished SDK
+## SDK
 
 ```ts
 const capabilities = await trawl.capabilities()

@@ -6,8 +6,8 @@ TypeScript declarations. The client does not install or launch a browser.
 
 ## Install
 
-Install with `npm install @trawltools/client@1.0.0`, `bun add @trawltools/client@1.0.0`
-or `deno add npm:@trawltools/client@1.0.0`.
+Install with `npm install @trawltools/client@1.1.0`, `bun add @trawltools/client@1.1.0`
+or `deno add npm:@trawltools/client@1.1.0`.
 
 ## Build and install locally
 
@@ -17,7 +17,7 @@ From the repository root:
 bun install --frozen-lockfile
 bun --cwd packages/client build
 npm pack ./packages/client --ignore-scripts
-npm install ./trawltools-client-1.0.0.tgz
+npm install ./trawltools-client-1.1.0.tgz
 ```
 
 ## Scrape
@@ -44,8 +44,8 @@ byte representation or returned as base64. See [Response body bytes](#response-b
 Offline WAF provider metadata appears in `page.waf` by default on supported servers.
 Set `detectWaf: false` to opt out, or disable it instance-wide with `WAF_DETECTION_ENABLED=false`.
 It identifies signatures without changing challenge solving. Failures retain the
-metadata in `TrawlError.waf`. This feature requires the server changes
-under Unreleased and its local wafmeow helper; older servers may omit the field.
+metadata in `TrawlError.waf`. The server needs its local wafmeow helper; older
+servers may omit the field.
 
 ### Send JSON to the target
 
@@ -167,8 +167,8 @@ from that frame's content edge. Both resolve to `{ status: "ok", x, y }`, where 
 pointer rests in viewport CSS pixels.
 Destinations use whole viewport pixels, so scaled iframe coordinates can be rounded.
 
-These two methods require the unreleased server and SDK changes. The published
-`@trawltools/client@1.0.0` does not provide `hover()` or `mouse()`.
+These two methods require TRAWL 2.1.0 or newer and SDK 1.1.0 or newer.
+SDK 1.0.0 does not provide `hover()` or `mouse()`.
 
 `solveCaptchas({ awaitTypes?, maxTimeout? })` returns `{ attempted: string[],
 solved: string[] }`. An empty result means no widget was attempted; an attempted
@@ -270,15 +270,13 @@ the server returns HTTP 503; its parsed readiness response is available in `erro
 
 Use `info()`, `health()` and `stats()` for the current instance. MCP and the MITM
 forward-proxy protocol use their own integrations; this package calls the native
-JSON API. Core SDK operations target TRAWL 1.9.1 and newer. The new `read()` and
-`extract()` endpoints require the server changes currently under Unreleased;
-earlier releases return HTTP 404. The client does not silently repeat the operation
+JSON API. Core SDK operations target TRAWL 1.9.1 and newer. The `read()` and
+`extract()` endpoints require TRAWL 1.10.0 or newer; earlier releases return HTTP 404. The client does not silently repeat the operation
 through another endpoint.
 
 ## Response body bytes
 
-`scrape().html` is the decoded document. On servers with the response-body changes
-under Unreleased, `responseBody: "auto"` is the default: `body` is omitted when
+`scrape().html` is the decoded document. On TRAWL 2.1.0 or newer, `responseBody: "auto"` is the default: `body` is omitted when
 `html` is non-empty. Binary responses keep the legacy numeric-keyed object or
 `{ type: "Buffer", data: number[] }` representation. Use `responseBody: "raw"`
 to retain that representation for text responses too.
@@ -288,9 +286,8 @@ The SDK validates and retains each wire form without converting it. These are
 the target's original representation bytes, which may still be compressed;
 check `responseHeaders["content-encoding"]` before decoding them as text.
 
-The published SDK 1.0.0 accepts the default HTML and legacy binary responses,
-but rejects base64 response bodies. Use a client containing the response-body
-changes before requesting that mode. Older servers may ignore `responseBody`
+SDK 1.0.0 accepts the default HTML and legacy binary responses, but rejects
+base64 response bodies. Use SDK 1.1.0 or newer before requesting that mode. Older servers may ignore `responseBody`
 and return the legacy representation. Use `html` for ordinary text processing.
 
 ## Dashboard metrics
@@ -306,7 +303,7 @@ The server must have its dashboard enabled. Supply its dashboard token as `apiKe
 
 ## Instance observability
 
-The unpublished client also supports `capabilities()`, read-only `settings()`,
+The client also supports `capabilities()`, read-only `settings()`,
 `requests.list()` / `requests.get()` / `requests.events()` and
 `logs.list()` / `logs.events()`. These require compatible server support and the
 appropriate observability token. Stream iterators accept an AbortSignal and replay
