@@ -6,8 +6,8 @@ import { runTier2 } from "../src/tiers/2"
 const session: SessionData = {
   cookies: [
     {
-      name: "cf_clearance",
-      value: "cached-token",
+      name: "session_id",
+      value: "cached-session",
       domain: ".example.com",
       path: "/",
       expires: 2_000_000_000,
@@ -47,13 +47,19 @@ describe("runTier2", () => {
     expect(result.reason).toBe(playwrightError)
   })
 
-  test("uses the acquired pool context, injects session cookies, and returns content", async () => {
+  test.each([
+    ["same-origin", "https://example.com/final?ok=1"],
+    ["cross-origin", "https://other.example/final?ok=1"],
+  ])("returns only final-page cookies after %s navigation", async (_kind, finalUrl) => {
     let injectedCookies: unknown
     let userAgent: Record<string, string> | undefined
     let pageClosed = false
+    let cookieUrl: string | string[] | undefined
+    const otherCookie = { ...session.cookies[0]!, domain: "other.example", value: "other-site-session" }
+    const expectedCookies = finalUrl.startsWith("https://example.com/") ? session.cookies : [otherCookie]
     const lifecycle: string[] = []
     const page = {
-      url: () => "https://example.com/final?ok=1",
+      url: () => finalUrl,
       setExtraHTTPHeaders: async (headers: Record<string, string>) => {
         userAgent = headers
       },
@@ -71,7 +77,10 @@ describe("runTier2", () => {
       addCookies: async (cookies: unknown) => {
         injectedCookies = cookies
       },
-      cookies: async () => session.cookies,
+      cookies: async (urls?: string | string[]) => {
+        cookieUrl = urls
+        return urls === finalUrl ? expectedCookies : [...session.cookies, otherCookie]
+      },
     }
 
     const result = await runTier2(
@@ -85,6 +94,7 @@ describe("runTier2", () => {
       undefined,
       undefined,
       {
+        solveEmbeddedCaptchas: false,
         observePage: (observed, tier, browser, remaining) => {
           expect(observed as unknown).toBe(page)
           expect(tier).toBe(2)
@@ -100,7 +110,9 @@ describe("runTier2", () => {
 
     expect(result.status).toBe("success")
     expect(result.html).toContain("pool context content")
-    expect(result.effectiveUrl).toBe("https://example.com/final?ok=1")
+    expect(result.effectiveUrl).toBe(finalUrl)
+    expect(result.cookies).toEqual(expectedCookies)
+    expect(cookieUrl).toBe(finalUrl)
     expect(injectedCookies).toEqual(session.cookies)
     expect(userAgent).toEqual({ "User-Agent": session.userAgent })
     expect(pageClosed).toBe(true)

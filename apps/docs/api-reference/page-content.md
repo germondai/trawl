@@ -7,7 +7,7 @@ description: Read page content as Markdown or text and extract bounded records w
 
 These native endpoints use the same scraper, sessions, proxy routing and error
 responses as `/scrape`. Content processing is shared with the MCP `read` and
-`extract` tools. They are additions under Unreleased and are not present in older
+`extract` tools. They are available in TRAWL 1.10.0 or newer and are not present in older
 server releases.
 
 ## POST /read

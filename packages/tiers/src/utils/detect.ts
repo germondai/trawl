@@ -235,12 +235,35 @@ const RECAPTCHA_V2_SHELL = /class\s*=\s*["'][^"']*\bg-recaptcha\b|recaptcha\/(?:
 
 export function hasRecaptcha(html: string): boolean {
   if (RECAPTCHA_V2_SHELL.test(html)) return true
-  for (const [script] of html.matchAll(RECAPTCHA_SCRIPT)) {
+  const weakShell = [...html.matchAll(RECAPTCHA_SCRIPT)].some(([script]) => {
     // A site key selects v3; explicit/onload are v2 modes, even without static markup.
     const render = /[?&](?:amp;)?render=([^&]*)/i.exec(script)?.[1]
-    if (!render || /^(?:explicit|onload)$/i.test(render)) return true
+    return !render || /^(?:explicit|onload)$/i.test(render)
+  })
+  if (!weakShell) return false
+  // A site-wide script on a full page is passive (form captcha); only a page with
+  // no meaningful visible content is the JS-only challenge shell.
+  const { document } = parseHTML(html)
+  for (const element of document.querySelectorAll("head, title, script, style, template, noscript, svg"))
+    element.remove()
+  // shortcut: hidden declarations win conservatively; render the page if full CSS cascade support is required.
+  for (const element of document.querySelectorAll("*")) {
+    if (
+      htmlAttribute(element, "hidden") !== undefined ||
+      /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse))\s*(?:!important\s*)?(?:;|$)/i.test(
+        htmlAttribute(element, "style") ?? "",
+      )
+    )
+      element.remove()
   }
-  return false
+  // Omitted document tags leave multiple top-level nodes in LinkeDOM.
+  const text = [...document.childNodes]
+    .filter((node) => node.nodeType === 1 || node.nodeType === 3)
+    .map((node) => node.textContent ?? "")
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim()
+  return text.length < 200
 }
 
 export function hasCapChallenge(html: string): boolean {

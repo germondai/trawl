@@ -1,18 +1,18 @@
-# Install TRAWL 2.0.1
+# Install TRAWL 2.1.0
 
-Download packages from the official [TRAWL GitHub Releases](https://github.com/germondai/trawl/releases). The packages below belong to `v2.0.1`.
+Download packages from the official [TRAWL GitHub Releases](https://github.com/germondai/trawl/releases). The packages below belong to `v2.1.0`.
 
 ## Choose your package
 
 | System | Architecture | Installer |
 | --- | --- | --- |
-| macOS | Apple Silicon | `TRAWL_2.0.1_darwin-aarch64.dmg` |
-| macOS | Intel | `TRAWL_2.0.1_darwin-x86_64.dmg` |
-| Windows | x64 | `TRAWL_2.0.1_windows-x86_64.exe` |
-| Debian / Ubuntu | AMD64 | `TRAWL_2.0.1_linux-x86_64.deb` |
-| Debian / Ubuntu | ARM64 | `TRAWL_2.0.1_linux-aarch64.deb` |
-| Android | ARM64 | `TRAWL_2.0.1_android-aarch64.apk` |
-| Android | ARMv7 | `TRAWL_2.0.1_android-armv7.apk` |
+| macOS | Apple Silicon | `TRAWL_2.1.0_darwin-aarch64.dmg` |
+| macOS | Intel | `TRAWL_2.1.0_darwin-x86_64.dmg` |
+| Windows | x64 | `TRAWL_2.1.0_windows-x86_64.exe` |
+| Debian / Ubuntu | AMD64 | `TRAWL_2.1.0_linux-x86_64.deb` |
+| Debian / Ubuntu | ARM64 | `TRAWL_2.1.0_linux-aarch64.deb` |
+| Android | ARM64 | `TRAWL_2.1.0_android-aarch64.apk` |
+| Android | ARMv7 | `TRAWL_2.1.0_android-armv7.apk` |
 
 The Windows installer is an x64 build. There is no native Windows ARM64 installer in this release. Android requires Android 7.0 / API 24 or newer. This release has no AppImage or native Arch Linux package; other Linux distributions can use the [headless runtime and CLI](apps/docs/getting-started/cli.md) or [Docker](apps/docs/getting-started/quick-start.md).
 
@@ -23,19 +23,19 @@ Download `SHA256SUMS` from the same official release and compare the selected pa
 macOS shell, for example:
 
 ```sh
-shasum -a 256 ./TRAWL_2.0.1_darwin-aarch64.dmg
+shasum -a 256 ./TRAWL_2.1.0_darwin-aarch64.dmg
 ```
 
 Windows PowerShell:
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\TRAWL_2.0.1_windows-x86_64.exe
+Get-FileHash -Algorithm SHA256 .\TRAWL_2.1.0_windows-x86_64.exe
 ```
 
 Linux shell, for example:
 
 ```sh
-sha256sum ./TRAWL_2.0.1_linux-x86_64.deb
+sha256sum ./TRAWL_2.1.0_linux-x86_64.deb
 ```
 
 Use the filename matching your download. Stop if the checksum differs.
@@ -58,12 +58,12 @@ Install the package matching your CPU, using one of these commands from its down
 
 ```sh
 # AMD64
-sudo apt install ./TRAWL_2.0.1_linux-x86_64.deb
+sudo apt install ./TRAWL_2.1.0_linux-x86_64.deb
 ```
 
 ```sh
 # ARM64
-sudo apt install ./TRAWL_2.0.1_linux-aarch64.deb
+sudo apt install ./TRAWL_2.1.0_linux-aarch64.deb
 ```
 
 Use the same package-manager route for subsequent manual upgrades. Preserve the existing application profile and back it up before updating.
@@ -80,7 +80,7 @@ On desktop, choose **Install browser** for a managed local instance, then start 
 
 ## CLI and SDK
 
-The CLI and SDK have independent versions, both `1.0.0`. Install the CLI with:
+The CLI uses version `1.0.0` and the SDK uses version `1.1.0`. They are versioned independently from the application. Install the CLI with:
 
 ```sh
 npm install -g @trawltools/cli@1.0.0
@@ -89,7 +89,7 @@ npm install -g @trawltools/cli@1.0.0
 For a JavaScript / TypeScript project:
 
 ```sh
-npm install @trawltools/client@1.0.0
+npm install @trawltools/client@1.1.0
 ```
 
 The published packages require Node.js 22 or newer. See the [CLI guide](apps/docs/getting-started/cli.md) and [SDK guide](packages/client/README.md). Installing the CLI does not install a runtime or browser; `trawl install` provides the separate interactive setup after the matching runtime archives are published.

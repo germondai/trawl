@@ -3,7 +3,7 @@ import type { BrowserHandle } from "@trawl/browser"
 import type { SessionData } from "@trawl/types"
 import { type OrchestratorDeps, ScrapeError, scrape } from "../src/orchestrator"
 import { ProxyPool, proxyIdentity } from "../src/utils/proxyRotator"
-import { tier1Transport } from "../src/utils/tier1Transport"
+import { TIER1_TRANSPORT, tier1Transport } from "../src/utils/tier1Transport"
 
 function unusedBrowserDeps(overrides: Partial<OrchestratorDeps> = {}): OrchestratorDeps {
   return {
@@ -72,13 +72,13 @@ describe("explicit proxy routing", () => {
     }
   })
 
-  test("never invokes direct Tier 1 for an explicit SOCKS proxy", async () => {
+  test("never falls back to direct fetching for an explicit SOCKS proxy", async () => {
     const originalFetch = tier1Transport.fetch
-    let fetchCalls = 0
-    tier1Transport.fetch = (async () => {
-      fetchCalls++
-      throw new Error("direct fetch must not run")
-    }) as unknown as typeof fetch
+    const proxies: (string | undefined)[] = []
+    tier1Transport.fetch = async (_url, init) => {
+      proxies.push(init?.proxy)
+      throw new Error("Fixture proxy failure")
+    }
     try {
       await expect(
         scrape(
@@ -86,7 +86,7 @@ describe("explicit proxy routing", () => {
           unusedBrowserDeps(),
         ),
       ).rejects.toBeInstanceOf(ScrapeError)
-      expect(fetchCalls).toBe(0)
+      expect(proxies).toEqual(TIER1_TRANSPORT === "wreq" ? ["socks5://proxy.example:1080"] : [])
     } finally {
       tier1Transport.fetch = originalFetch
     }

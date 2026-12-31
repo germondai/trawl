@@ -13,7 +13,7 @@ Terminal results use readable labels and installation steps with a known total s
 To test local tarballs before publication, install both in the same project:
 
 ```sh
-npm install ./trawltools-client-1.0.0.tgz ./trawltools-cli-1.0.0.tgz
+npm install ./trawltools-client-1.1.0.tgz ./trawltools-cli-1.0.0.tgz
 npm exec -- trawl --help
 ```
 
