@@ -7,15 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-29
+
+### Security
+
+- Build the WAF evidence classifier with Go 1.27.5 and golang.org/x/net 0.64.0 for upstream security fixes.
+- Use htmlparser2 11 through linkedom to remove the obsolete domutils 3 dependency while preserving existing HTML extraction behavior.
+
+- Update node-forge to 1.6.0, Hono to 4.13.26 and the desktop zbus dependencies to 5.19.1 and 6.9.0 for upstream security fixes.
+
+- Return only cookies applicable to the final page URL from Tier 2, keeping other sites' cookies out of native and FlareSolverr-compatible responses (#374).
+- Mark successful MCP tool outputs as untrusted external content and document client-side handling. Page content remains unchanged; the marker does not detect or block prompt injection (#370).
+
 ### Fixed
 
+- Enable JSON formatting explicitly when generating Android runtime assets so the build works with the shared formatter configuration.
+- Download the pinned uBlock Origin add-on from its official GitHub release so managed browser setup does not depend on Mozilla AMO availability (#376).
+- Release HTTP response bodies after the Anubis helper checks their status, including unsuccessful responses (#360).
+- Check image dimensions before decoding and copying Baxia picture data (#369).
+- Move the pointer along a human path in the Baxia NC solver. It relied on Camoufox's `humanize`, which is no longer enabled, so every drag jumped.
 - Return browser errors promptly when a page closes during navigation instead of waiting for the request deadline (#343).
 - Solve hCaptcha canvas puzzles whose sprites keep fading in and out instead of replacing every screen as "puzzle did not render". A puzzle counts as rendered when only a small part of it still moves, or when it has stayed visible for two seconds without settling, and that motion no longer reads as a new image after submitting. The vision model now gets three frames of such a puzzle, a second apart, because the item it needs can be faded out in any single one, and the prompt describes these sticker puzzles so the model recognises items such as whistles. Readiness timeouts report visible, blank and unavailable sample counts (#338).
 - Keep session hover points inside clipped visible regions, reject unavailable frame geometry, and clear stale pointer state when a click moves its target (#331).
-- Ignore a `cf_clearance` cookie that was already in the browser before a Cloudflare solve. An old one sent by the client counted as newly obtained, so the page was reloaded in the middle of the running check and the attempt could end as `challenge-persisted` (#367).
+- Keep pages with a site-wide reCAPTCHA script on Tier 1 when meaningful content is present in the existing inspection preview. Handle omitted document tags and exclude explicitly hidden text; script-only shells remain detected (#366).
 
 ### Added
 
+- Replay cached browser-verified clearance and cookies for proxy-bound sessions over Tier 1 HTTP through the same proxy route when Tier 1 can route it: HTTP(S), and SOCKS5 via the API public egress tunnel or `TIER1_TRANSPORT=wreq` (plain Bun fetch still skips SOCKS5 Tier 1). Add the optional `/v1` `httpReplay: true` field on `request.post` to opt POST requests into the same HTTP clearance replay (#365).
+- Submit Anubis proofs from the browser tiers, using the same solver as Tier 1, instead of only waiting on the page's own script. The calling tier handles a failed helper; Tier 2 can return `anubis-session-expired` while the page still shows the challenge.
+- Solve Baxia's puzzle-piece slider (`action=captchacappuzzle`), which chat.qwen.ai serves in place of the NC slider. The piece is matched by the outline of its hole and dropped on a human path; it is reported as `baxia-nc` and, like NC, only counts when a new `x5sec` cookie is issued. When a verdict is lost, the widget is reloaded; the operation can start over once within its original deadline. Pictures are read through a `VideoFrame`, since Camoufox adds noise to canvas readbacks under a Windows or macOS profile on another host.
 - Solve CaptchaFox widgets in the browser tiers. Detection follows the documented embed (a `.captchafox` container or any captchafox.com script), and pages that load it leave the HTTP tier for the browser. The solver presses the widget's own checkbox with a human-paced click, starts hidden widgets through the page's `captchafox.execute()`, and counts a solve only once the `cf-captcha-response` token is filled. Local handling stops on cancellation and leaves pages with multiple widgets unsolved.
 - Handle Kasada's challenge page, the `ips.js` page that sites such as costco.com and realestate.com.au serve with HTTP 429. The browser tier waits for the challenge to reload the page instead of returning the first 429 as a block, and the MITM proxy hands the page to the browser without `MITM_ESCALATE_429` (#340).
 - Add opt-in `RESIDENTIAL_PROXY_RECONNECTS` for bounded extra GET/HEAD attempts through selected residential pool endpoints within the original request deadline. Default to `0` and exclude POST, caller-supplied proxies and datacenter fallbacks (#349).
@@ -26,11 +46,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Document Valkey and KiviDB as Redis-compatible session cache backends (#363).
 - Upgrade the development, CI and Docker runtime to Bun 1.5.0. Use its formatter outside Vue, JavaScript/TypeScript linter and workspace type checker. Retain Nuxt component typechecks, Biome Vue formatting and Biome lint coverage for Vue, HTML, CSS and JSON.
 
 - `/scrape` and `/sessions/:id/scrape` no longer return `body` when `html` already carries the page. Text responses had shipped every source byte a second time as a JSON object keyed by byte index, which made a 677 KB HTML page a 1.6 MB response and a 4 MB PDF a 55 MB response. Binary responses keep the byte array. The new `responseBody` request option restores it (`"raw"`) or returns a base64 string with `bodyEncoding: "base64"` (`"base64"`).
 
 - Move the mouse along human-shaped paths throughout the hCaptcha solver instead of jumping to each target. Camoufox no longer animates pointer moves since the launcher migration. The pointer drifts around the widget during the pause before the checkbox and looks an image puzzle over before answering. Clicks, drags and the submit, refresh and audio controls glide onto their targets. The vision model's reply must now leave 6 seconds of the solve instead of 3, so the paced answer fits, and glides shorten as the deadline nears.
+
+### Compatibility
+
+- SDK 1.1.0 adds session `hover()` and `mouse()` methods and accepts base64 response bodies. These session methods require TRAWL 2.1.0 or newer. CLI 1.0.0 remains compatible and keeps its existing version.
+- Native HTML responses omit the duplicate `body` by default. Use `html` for page text or request `responseBody: "raw"` for the previous byte representation. The default binary representation and FlareSolverr response contract are unchanged.
+- FunCaptcha handling remains experimental. Provider acceptance and the actual `wreq` plus SOCKS5 network path remain unverified in the recorded local checks.
+
 
 ## [2.0.1] - 2026-12-16
 
