@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Index tier attempts by request so history retention does not repeatedly scan the entire attempts table when deleting old requests. Existing databases receive the index on startup.
+- Treat `"postData": null` in `/v1` requests as omitted, matching FlareSolverr, instead of failing with HTTP 500. FanFicFare sends it on every GET (#380).
 
 ## [2.1.0] - 2026-12-29
 
