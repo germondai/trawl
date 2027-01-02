@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Index tier attempts by request so history retention does not repeatedly scan the entire attempts table when deleting old requests. Existing databases receive the index on startup.
+
 ## [2.1.0] - 2026-12-29
 
 ### Security
