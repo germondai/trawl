@@ -3,6 +3,7 @@ import type { Page } from "patchright"
 import type { ExternalCaptchaSession } from "../src/solvers/externalCaptcha"
 import { waitForAwsWafResolution } from "../src/utils/awsWafWait"
 import { routeChallengeWait } from "../src/utils/challengeRouter"
+import { snapshotChallengeCookies } from "../src/utils/cookies"
 import { waitForDataDomeResolution } from "../src/utils/datadomeWait"
 import { DATADOME_CAPTCHA, DATADOME_INTERSTITIAL, DATADOME_JSON_HARD_BLOCK } from "./fixtures/datadome"
 import { DDOS_GUARD_INTERSTITIAL } from "./fixtures/ddosGuard"
@@ -93,6 +94,39 @@ describe("browser challenge routing", () => {
 
     expect(result.challengeType).toBe("cloudflare-interstitial")
     expect(calls).toEqual(["cloudflare"])
+  })
+
+  test("tells the Cloudflare waiter which clearances predate the solve", async () => {
+    const unexpected = async () => {
+      throw new Error("Unexpected waiter")
+    }
+    const initialCookies = snapshotChallengeCookies([
+      { name: "cf_clearance", domain: "example.test", value: "stale" },
+      { name: "session", domain: "example.test", value: "kept" },
+    ])
+    let received: ReadonlySet<string> | undefined
+    await routeChallengeWait(
+      {} as Page,
+      DDOS_GUARD_INTERSTITIAL,
+      { "cf-mitigated": "challenge" },
+      100,
+      "https://example.test/",
+      {
+        cloudflare: async (_page, _timeout, _url, _headers, initialClearances) => {
+          received = initialClearances
+          return "ok"
+        },
+        ddosGuard: unexpected,
+        kasada: unexpected,
+        imperva: unexpected,
+        akamai: unexpected,
+        awsWaf: unexpected,
+        dataDome: unexpected,
+      },
+      403,
+      initialCookies,
+    )
+    expect([...(received ?? [])]).toEqual(["example.test:stale"])
   })
 
   test("routes DDoS-Guard markers to the dedicated waiter without the CF header", async () => {

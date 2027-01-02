@@ -87,6 +87,7 @@ export function toCookies(rawCookies: RawCookie[]): Cookie[] {
 // nothing by finding one: it has to find a value that was not there before the run.
 export interface ChallengeCookieSnapshot {
   awsWaf: ReadonlySet<string>
+  cloudflare: ReadonlySet<string>
   dataDome: ReadonlySet<string>
 }
 
@@ -94,10 +95,12 @@ export function snapshotChallengeCookies(
   rawCookies: Array<{ name: string; domain: string; value: string }>,
 ): ChallengeCookieSnapshot {
   const awsWaf = new Set<string>()
+  const cloudflare = new Set<string>()
   const dataDome = new Set<string>()
   for (const cookie of rawCookies) {
     if (cookie.name === "aws-waf-token") awsWaf.add(`${cookie.domain}:${cookie.value}`)
+    else if (cookie.name === "cf_clearance") cloudflare.add(`${cookie.domain}:${cookie.value}`)
     else if (cookie.name === "datadome") dataDome.add(`${cookie.domain}:${cookie.value}`)
   }
-  return { awsWaf, dataDome }
+  return { awsWaf, cloudflare, dataDome }
 }

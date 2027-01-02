@@ -34,6 +34,7 @@ interface ChallengeWaiters {
     timeoutMs: number,
     originalUrl?: string,
     responseHeaders?: () => Record<string, string>,
+    initialClearances?: ReadonlySet<string>,
   ) => Promise<Resolution>
   imperva: Waiter
   akamai: Waiter
@@ -134,7 +135,7 @@ async function routeLocalChallengeWait(
               ? await waiters.awsWaf(page, timeoutMs, originalUrl, initialCookies?.awsWaf)
               : challengeType === "datadome"
                 ? await waiters.dataDome(page, timeoutMs, originalUrl, initialCookies?.dataDome)
-                : await waiters.cloudflare(page, timeoutMs, originalUrl, responseHeaders)
+                : await waiters.cloudflare(page, timeoutMs, originalUrl, responseHeaders, initialCookies?.cloudflare)
   return { challengeType, resolution }
 }
 

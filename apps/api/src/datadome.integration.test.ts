@@ -131,7 +131,7 @@ describe.skipIf(process.env.TRAWL_DATADOME_TESTS !== "1")("DataDome browser inte
             ),
         },
         200,
-        { dataDome: new Set(), awsWaf: new Set() },
+        { dataDome: new Set(), awsWaf: new Set(), cloudflare: new Set() },
         undefined,
         undefined,
         undefined,

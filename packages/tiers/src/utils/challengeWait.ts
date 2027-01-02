@@ -14,6 +14,7 @@ export async function waitForChallengeResolution(
   timeoutMs: number,
   originalUrl?: string,
   responseHeaders: () => Record<string, string> = () => ({}),
+  initialClearances?: ReadonlySet<string>,
 ): Promise<"ok" | "ip-blocked" | "timeout"> {
   const deadline = Date.now() + Math.max(timeoutMs, 0)
   let lastClickAttempt = 0
@@ -79,6 +80,7 @@ export async function waitForChallengeResolution(
       const domainClearance = cookies.find(
         (c) =>
           c.name === "cf_clearance" &&
+          !initialClearances?.has(`${c.domain}:${c.value}`) &&
           targetHost &&
           (c.domain === targetHost ||
             c.domain === `.${targetHost}` ||
