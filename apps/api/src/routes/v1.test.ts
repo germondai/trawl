@@ -371,6 +371,22 @@ describe("POST /v1 cookie handoff", () => {
     }
   })
 
+  test("treats null postData as omitted", async () => {
+    const requests: ScrapeRequest[] = []
+    const client = setup(async (req) => {
+      requests.push(req)
+      return { ...http, cookies: [cookie] }
+    })
+    try {
+      const response = await client.send({ postData: null })
+      expect(response.status).toBe(200)
+      expect((await response.json()).status).toBe("ok")
+      expect(requests[0]?.body).toBeUndefined()
+    } finally {
+      client.metrics.close()
+    }
+  })
+
   test("keeps usable HTTP cookies on the fast path", async () => {
     let attempts = 0
     const client = setup(async () => {

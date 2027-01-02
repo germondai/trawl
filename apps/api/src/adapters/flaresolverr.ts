@@ -116,7 +116,7 @@ export function buildScrapeRequestFromFlareSolverr(req: FlareSolverrScrapeReques
     maxTimeout: req.maxTimeout,
     headers,
     method,
-    body: req.postData,
+    body: req.postData ?? undefined,
     // Prowlarr's Cardigann flow serializes proxy as {url, username, password};
     // other callers may send a plain URL string. Normalize to a single URL string
     // here so downstream Playwright/Camoufox `newContext({proxy})` calls receive
