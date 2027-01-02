@@ -228,6 +228,7 @@ export class MetricsStore {
     )
     this.db.run("CREATE INDEX IF NOT EXISTS events_domain_summary ON events(domain, at, success)")
     this.db.run("CREATE INDEX IF NOT EXISTS attempts_at ON tier_attempts(at)")
+    this.db.run("CREATE INDEX IF NOT EXISTS attempts_event ON tier_attempts(event_id)")
     this.db.run(
       "CREATE TABLE IF NOT EXISTS session_activity (id TEXT PRIMARY KEY, at INTEGER NOT NULL, session_id TEXT NOT NULL, data TEXT NOT NULL)",
     )

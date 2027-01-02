@@ -87,6 +87,45 @@ const waf = {
   durationMs: 2.5,
 }
 
+test("existing history uses indexed retention cascades and preserves current and unlinked attempts", () => {
+  const dir = mkdtempSync(join(tmpdir(), "trawl-retention-"))
+  const path = join(dir, "events.sqlite")
+  let reopened: MetricsStore | undefined
+  let database: Database | undefined
+  try {
+    new MetricsStore(true, path).close()
+    database = new Database(path)
+    database.run("DROP INDEX IF EXISTS attempts_event")
+    const now = Date.now()
+    const insert = database.query(
+      "INSERT INTO events(id, at, domain, source, duration_ms, success, request_id) VALUES (?, ?, 'owned.example', 'native', 1, 1, ?)",
+    )
+    insert.run(1, now, "current")
+    insert.run(2, now - 31 * 24 * 60 * 60_000, "expired")
+    database
+      .query("INSERT INTO tier_attempts(at, event_id, tier) VALUES (?, 1, 1), (?, 2, 2), (?, NULL, 0)")
+      .run(now, now, now)
+    database.close()
+    database = undefined
+
+    reopened = new MetricsStore(true, path)
+    expect(reopened.history().entries.map(({ id }) => id)).toEqual(["current"])
+    database = new Database(path, { readonly: true })
+    database.run("PRAGMA foreign_keys = ON")
+    expect(database.query("SELECT event_id, tier FROM tier_attempts ORDER BY id").all()).toEqual([
+      { event_id: 1, tier: 1 },
+      { event_id: null, tier: 0 },
+    ])
+    const plan = database.query("EXPLAIN QUERY PLAN DELETE FROM events WHERE at < ?").all(now) as { detail: string }[]
+    expect(plan.some(({ detail }) => detail.startsWith("SEARCH tier_attempts "))).toBe(true)
+    expect(plan.some(({ detail }) => detail === "SCAN tier_attempts")).toBe(false)
+  } finally {
+    database?.close()
+    reopened?.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 describe("local metrics", () => {
   test("includes the first partial bucket in the selected range", () => {
     const now = Date.parse("2026-11-11T12:34:30Z")
