@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Ignore a `cf_clearance` cookie that was already in the browser before a Cloudflare solve. An old one sent by the client counted as newly obtained, so the page was reloaded in the middle of the running check and the attempt could end as `challenge-persisted` (#367).
+- Index tier attempts by request so history retention does not repeatedly scan the entire attempts table when deleting old requests. Existing databases receive the index on startup.
 
 ## [2.1.0] - 2026-12-29
 
